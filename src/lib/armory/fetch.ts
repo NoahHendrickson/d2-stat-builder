@@ -15,6 +15,7 @@ import { abilitySockets } from "@/lib/loadouts/subclass";
 import { normalizeArmory, type ArmorPiece } from "./normalize";
 import { normalizeWeapons, type LoadoutWeapon } from "./weapons";
 import { artifactUnlocksForCharacter } from "./artifact";
+import { fashionUnlocksFromProfile } from "./fashion-unlocks";
 import { artifactsForCharacter, type OwnedArtifact } from "./artifact-items";
 import type { DimArtifactUnlocks } from "@/lib/dim/loadout-link";
 
@@ -53,6 +54,11 @@ export interface Armory {
    * full-cost one. Omitted when Bungie sends no plug-set data.
    */
   insertablePlugs?: ReadonlySet<number>;
+  /**
+   * Every ornament and shader the player has unlocked (see fashionUnlocksFromProfile).
+   * Omitted when Bungie sends no plug-set data, and on an armory cached before fashion.
+   */
+  fashionUnlocks?: ReadonlySet<number>;
 }
 
 /** Union of every `canInsert && enabled` plug across the profile and character plug sets. */
@@ -185,10 +191,12 @@ export function buildArmory(
   });
 
   const insertablePlugs = insertablePlugsFromProfile(profile);
+  const fashionUnlocks = fashionUnlocksFromProfile(profile, manifest, pieces);
   return {
     pieces,
     weapons: normalizeWeapons(profile, manifest),
     characters,
     ...(insertablePlugs ? { insertablePlugs } : {}),
+    ...(fashionUnlocks ? { fashionUnlocks } : {}),
   };
 }

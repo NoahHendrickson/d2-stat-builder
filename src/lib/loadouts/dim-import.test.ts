@@ -154,3 +154,35 @@ describe("resolveDimLink", () => {
     expect((failure as Error).message).toMatch(message);
   });
 });
+
+describe("fashion from DIM", () => {
+  const HELMET = 3448274439;
+  const ORN = 11;
+  const ORN2 = 12;
+  const SHADER = 21;
+  const fashionManifest = {
+    def: (_table: string, hash: number) => {
+      if (hash === ORN || hash === ORN2) return { plug: { plugCategoryIdentifier: "armor_skins_titan_head" } };
+      if (hash === SHADER) return { plug: { plugCategoryIdentifier: "shader" } };
+      return { inventory: { bucketTypeHash: ARMOR_BUCKET } };
+    },
+  } as unknown as Manifest;
+
+  test("keeps modsByBucket, down to the first ornament and shader of each piece", () => {
+    const data = fromDim(
+      {
+        name: "Fashion",
+        classType: 0,
+        equipped: [{ id: "1", hash: 500 }],
+        parameters: { modsByBucket: { [HELMET]: [ORN, ORN2, SHADER, 99], 4023194814: [SHADER] } },
+      },
+      fashionManifest,
+    );
+    expect(data?.loadout.parameters.modsByBucket).toEqual({ [HELMET]: [ORN, SHADER] });
+  });
+
+  test("a DIM loadout without fashion stores none", () => {
+    const data = fromDim({ name: "Plain", equipped: [{ id: "1", hash: 500 }] }, fashionManifest);
+    expect(data?.loadout.parameters).not.toHaveProperty("modsByBucket");
+  });
+});

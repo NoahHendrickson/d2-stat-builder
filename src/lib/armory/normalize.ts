@@ -13,6 +13,7 @@ import {
 import { isFestivalMask } from "./festival-masks";
 import { legacyRaidOfDef, type LegacyRaidKey } from "./legacy-raids";
 import { readMasterwork, type MasterworkInfo } from "./masterwork";
+import { fashionKind, type CosmeticSockets } from "@/lib/loadouts/fashion";
 import {
   ARMOR_ARCHETYPE_PLUG_CATEGORY,
   ARMOR_BUCKETS,
@@ -117,6 +118,12 @@ export interface ArmorPiece {
   postmaster?: boolean;
   /** Every writable mod socket (for the mod picker + applying loadouts). */
   armorSockets?: ArmorSocket[];
+  /**
+   * The ornament and shader sockets, with what the piece wears now. Kept apart from
+   * `armorSockets`: cosmetics cost no energy and never take part in mod placement.
+   * Absent without live sockets, or on an armory cached before fashion shipped.
+   */
+  cosmeticSockets?: CosmeticSockets;
   /** Armor energy (component 300) — capacity and what current plugs use. */
   energy?: { capacity: number; used: number };
   /**
@@ -402,6 +409,42 @@ function findArmorSockets(
   return out;
 }
 
+/**
+ * The ornament and shader sockets, found by the plug the definition starts each with:
+ * Default Ornament (`armor_skins_empty`) or Default Shader (`shader`). The live socket
+ * says what the piece wears now; the definition supplies the plug set of what fits.
+ */
+function findCosmeticSockets(
+  instanceId: string,
+  def: {
+    sockets?: {
+      socketEntries?: { reusablePlugSetHash?: number; singleInitialItemHash?: number }[];
+    };
+  },
+  profile: DestinyProfileResponse,
+  manifest: Manifest,
+): CosmeticSockets | undefined {
+  const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets;
+  const entries = def.sockets?.socketEntries;
+  if (!sockets || !entries) return undefined;
+  const out: CosmeticSockets = {};
+  entries.forEach((entry, index) => {
+    const initial = entry.singleInitialItemHash;
+    if (!initial || index >= sockets.length) return;
+    const kind = fashionKind(manifest, initial);
+    if (!kind || out[kind]) return;
+    const plugHash = sockets[index].plugHash || undefined;
+    const plugSetHash = entry.reusablePlugSetHash || undefined;
+    out[kind] = {
+      index,
+      defaultPlugHash: initial,
+      ...(plugHash ? { plugHash } : {}),
+      ...(plugSetHash ? { plugSetHash } : {}),
+    };
+  });
+  return out.ornament || out.shader ? out : undefined;
+}
+
 function readEnergy(
   instanceId: string,
   profile: DestinyProfileResponse,
@@ -557,6 +600,7 @@ function buildPiece(
   }
 
   const armorSockets = findArmorSockets(item.itemInstanceId, def, profile, manifest);
+  const cosmeticSockets = findCosmeticSockets(item.itemInstanceId, def, profile, manifest);
   const energy = readEnergy(item.itemInstanceId, profile);
   const masterwork = readMasterwork(
     item.itemInstanceId,
@@ -602,6 +646,7 @@ function buildPiece(
     ...(watermark ? { watermark } : {}),
     ...(legacyRaid ? { legacyRaid } : {}),
     ...(armorSockets ? { armorSockets } : {}),
+    ...(cosmeticSockets ? { cosmeticSockets } : {}),
     ...(energy ? { energy } : {}),
     ...(masterwork ? { masterwork } : {}),
     ...(power !== undefined ? { power } : {}),

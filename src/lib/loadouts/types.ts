@@ -12,6 +12,10 @@ import {
 } from "../builder/selection-storage";
 import { SUBCLASSES, type Subclass } from "../armory/fragments";
 import { parseRaidReqs } from "../armory/legacy-raids";
+import { ARMOR_SLOTS } from "../armory/stats";
+import { MAX_FASHION_PER_BUCKET, isArmorBucketHash } from "./fashion";
+
+const ARMOR_BUCKET_COUNT = ARMOR_SLOTS.length;
 
 export const LOADOUT_SCHEMA_VERSION = 1;
 
@@ -230,7 +234,35 @@ export function parseDimLoadout(v: unknown): DimLoadout | null {
       seasonNumber: a.seasonNumber,
     };
   }
+  if (p.modsByBucket !== undefined) {
+    const mb = parseModsByBucket(p.modsByBucket);
+    if (mb === null) return null;
+    if (mb) loadout.parameters.modsByBucket = mb;
+  }
   return loadout;
+}
+
+/**
+ * Fashion (`parameters.modsByBucket`): keys are armor bucket hashes, each list holds at
+ * most an ornament and a shader once repeats are dropped. Which is which needs the
+ * manifest, so that's left to the readers (fashion.ts) and the DIM import. Empty lists
+ * and an empty map are dropped (undefined); anything malformed is null.
+ */
+function parseModsByBucket(v: unknown): Record<number, number[]> | null | undefined {
+  if (!isObj(v)) return null;
+  const entries = Object.entries(v);
+  if (entries.length > ARMOR_BUCKET_COUNT) return null;
+  const out: Record<number, number[]> = {};
+  for (const [k, list] of entries) {
+    const bucket = Number(k);
+    if (!Number.isInteger(bucket) || !isArmorBucketHash(bucket)) return null;
+    const hashes = intArray(list, MAX_MODS);
+    if (!hashes) return null;
+    const unique = [...new Set(hashes)];
+    if (unique.length > MAX_FASHION_PER_BUCKET) return null;
+    if (unique.length > 0) out[bucket] = unique;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 // --- OptimizerLoadout ---
