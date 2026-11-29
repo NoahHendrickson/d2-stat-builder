@@ -190,6 +190,13 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.fill(search, "blue");
     await page.waitFor({ role: "button", name: "Iron Banner Keepsake" }, { gone: true });
     expect(await page.exists({ role: "button", name: "Glass Keepsake" }), "\"blue\" finds Glass Keepsake");
+    // A color still being typed already matches.
+    await page.fill(search, "oran");
+    await page.waitFor({ role: "button", name: "Glass Keepsake" }, { gone: true });
+    expect(await page.exists({ role: "button", name: "Iron Banner Keepsake" }), "\"oran\" already finds Iron Banner Keepsake");
+    await page.fill(search, "blu");
+    await page.waitFor({ role: "button", name: "Iron Banner Keepsake" }, { gone: true });
+    expect(await page.exists({ role: "button", name: "Glass Keepsake" }), "\"blu\" already finds Glass Keepsake");
     await page.fill(search, "orange");
     await page.waitFor({ role: "button", name: "Glass Keepsake" }, { gone: true });
     expect(await page.exists({ role: "button", name: "Iron Banner Keepsake" }), "\"orange\" finds Iron Banner Keepsake");

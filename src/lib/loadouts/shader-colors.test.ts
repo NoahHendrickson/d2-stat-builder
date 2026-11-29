@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { colorTags, colorWord, pixelColor, shaderMatches } from "./shader-colors";
+import { colorTags, colorWord, colorsForPrefix, pixelColor, shaderMatches } from "./shader-colors";
 import table from "./shader-colors.json";
 
 describe("pixelColor", () => {
@@ -56,4 +56,16 @@ test("shaderMatches: every word must match the name or a color the shader shows"
 
 test("the generated table covers the shaders", () => {
   expect(Object.keys(table).length).toBeGreaterThan(500);
+});
+
+test("a color word being typed already matches: pin is pink, gree is green, gr is green or gray", () => {
+  expect(colorsForPrefix("pin")).toEqual(["pink"]);
+  expect(colorsForPrefix("gree")).toEqual(["green"]);
+  expect(colorsForPrefix("gr")).toEqual(expect.arrayContaining(["green", "gray"]));
+  expect(colorsForPrefix("mag")).toEqual(["pink"]);
+  expect(colorsForPrefix("")).toEqual([]);
+  expect(colorsForPrefix("xyz")).toEqual([]);
+  const [hash, colors] = Object.entries(table as Record<string, string>)[0];
+  const first = colors.split(",")[0];
+  expect(shaderMatches(Number(hash), "Some Shader", first.slice(0, 3))).toBe(true);
 });

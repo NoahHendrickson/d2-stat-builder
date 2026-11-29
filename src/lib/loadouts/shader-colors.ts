@@ -107,14 +107,27 @@ export function colorWord(word: string): ShaderColor | undefined {
   return SYNONYMS[w];
 }
 
+/**
+ * The colors a search word could mean while it's still being typed: every color whose name
+ * (or a synonym) starts with it, so "pin" is pink and "gr" is green or gray.
+ */
+export function colorsForPrefix(word: string): ShaderColor[] {
+  const w = word.trim().toLowerCase();
+  if (!w) return [];
+  const out = new Set<ShaderColor>();
+  for (const c of SHADER_COLORS) if (c.startsWith(w)) out.add(c);
+  for (const [syn, c] of Object.entries(SYNONYMS)) if (syn.startsWith(w)) out.add(c);
+  return [...out];
+}
+
 /** Does this shader show `color` (from shader-colors.json)? */
 export function shaderHasColor(hash: number, color: ShaderColor): boolean {
   return (tags[hash] ?? "").split(",").includes(color);
 }
 
 /**
- * Does a shader match the search? Every word must match its name, or be a color the shader
- * shows: "pink" finds pink shaders, "pink white" ones with both.
+ * Does a shader match the search? Every word must match its name, or be (the start of) a
+ * color the shader shows: "pink" or "pin" finds pink shaders, "pink white" ones with both.
  */
 export function shaderMatches(hash: number, name: string, query: string): boolean {
   const lower = name.toLowerCase();
@@ -124,7 +137,6 @@ export function shaderMatches(hash: number, name: string, query: string): boolea
     .filter(Boolean)
     .every((word) => {
       if (lower.includes(word)) return true;
-      const color = colorWord(word);
-      return color !== undefined && shaderHasColor(hash, color);
+      return colorsForPrefix(word).some((color) => shaderHasColor(hash, color));
     });
 }
