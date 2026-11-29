@@ -179,4 +179,18 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.press("Escape");
     await shot("shader-to-all");
   });
+
+  await step("lo-outfits: shaders can be searched by color", async () => {
+    await page.click({ role: "button", name: /^Shader on Hunter Helmet: / });
+    const search = { role: "searchbox", name: /^Search shaders for/ };
+    // Glass Keepsake's icon is blue and black; Iron Banner Keepsake's is orange.
+    await page.fill(search, "blue");
+    await page.waitFor({ role: "button", name: "Iron Banner Keepsake" }, { gone: true });
+    expect(await page.exists({ role: "button", name: "Glass Keepsake" }), "\"blue\" finds Glass Keepsake");
+    await page.fill(search, "orange");
+    await page.waitFor({ role: "button", name: "Glass Keepsake" }, { gone: true });
+    expect(await page.exists({ role: "button", name: "Iron Banner Keepsake" }), "\"orange\" finds Iron Banner Keepsake");
+    await shot("shader-color-search");
+    await page.press("Escape");
+  });
 }

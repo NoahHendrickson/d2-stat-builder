@@ -15,6 +15,7 @@ import {
 } from "@/lib/loadouts/fashion-options";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import { shaderMatches } from "@/lib/loadouts/shader-colors";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TooltipContent, TooltipLabel, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
@@ -200,7 +201,9 @@ function FashionPicker({
   const [options] = useState(getOptions);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const match = (o: FashionOption) => !q || o.name.toLowerCase().includes(q);
+    // Shaders also match a color ("pink"), read off their icons (shader-colors.ts).
+    const match = (o: FashionOption) =>
+      !q || (o.kind === "shader" ? shaderMatches(o.hash, o.name, q) : o.name.toLowerCase().includes(q));
     const list =
       kind === "shader"
         ? [{ heading: "Shaders", items: options.shaders.filter(match) }]
@@ -256,7 +259,7 @@ function FashionPicker({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${label}s`}
+          placeholder={kind === "shader" ? "Search shaders by name or color" : `Search ${label}s`}
           aria-label={`Search ${label}s for ${targetName}`}
           autoFocus
           className="min-w-0 flex-1"
