@@ -1,9 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ArmorSlot } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
-import { loadoutFashion, withSlotFashion, type ModsByBucket, type SlotFashion } from "@/lib/loadouts/fashion";
+import type { CosmeticPiece } from "@/lib/armory/cosmetics";
+import {
+  copyOutfit,
+  loadoutFashion,
+  withSlotFashion,
+  type ModsByBucket,
+  type OutfitLeftOut,
+  type SlotFashion,
+} from "@/lib/loadouts/fashion";
+import type { SavedLoadout } from "@/lib/loadouts/types";
 
 /** The editor's fashion row on each piece: what the loadout stores, and what's unlocked. */
 export interface FashionSection {
@@ -11,6 +20,8 @@ export interface FashionSection {
   /** Armory.fashionUnlocks. */
   unlocks?: ReadonlySet<number>;
   initial?: ModsByBucket;
+  /** The Fashion tab's outfits, for Choose outfit. */
+  outfits?: readonly SavedLoadout[];
 }
 
 /**
@@ -37,8 +48,20 @@ export function useFashionEditor(section: FashionSection | undefined) {
     () => (manifest ? loadoutFashion(manifest, modsByBucket) : {}),
     [manifest, modsByBucket],
   );
+  /** Choose outfit: copy an outfit's picks onto these pieces; returns what was left out. */
+  const chooseOutfit = useCallback(
+    (outfit: SavedLoadout, pieces: readonly (CosmeticPiece & { slot: ArmorSlot; name: string })[]): OutfitLeftOut[] => {
+      if (!manifest) return [];
+      const bySlot = new Map(pieces.map((p) => [p.slot, p]));
+      const result = copyOutfit(manifest, modsByBucket, outfit.loadout.parameters.modsByBucket, (slot) => bySlot.get(slot));
+      setModsByBucket(result.modsByBucket);
+      return result.leftOut;
+    },
+    [manifest, modsByBucket],
+  );
   return {
     context,
+    chooseOutfit,
     picks: (slot: ArmorSlot): SlotFashion | undefined => bySlot[slot],
     value: section ? (modsByBucket ?? null) : undefined,
     modsByBucket,

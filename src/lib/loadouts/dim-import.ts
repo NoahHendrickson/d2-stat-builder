@@ -125,15 +125,16 @@ export function savedDataFromDimLoadout(raw: unknown, manifest: Manifest): Saved
     .slice(0, MAX_ITEMS);
   const p = isObj(raw.parameters) ? raw.parameters : {};
   const mods = ints(p.mods).slice(0, MAX_MODS);
-  if (equipped.length === 0 && mods.length === 0) return null;
+  // DIM can list more than one plug per piece; the first ornament and shader are kept.
+  // A loadout with only fashion comes in as an outfit (the Fashion tab).
+  const modsByBucket = normalizeModsByBucket(manifest, p.modsByBucket);
+  if (equipped.length === 0 && mods.length === 0 && !modsByBucket) return null;
 
   const name = typeof raw.name === "string" ? raw.name.trim().slice(0, MAX_NAME_LENGTH).trim() : "";
   const notes = typeof raw.notes === "string" ? raw.notes.slice(0, MAX_NOTES_LENGTH) : "";
   const constraints = statConstraints(p.statConstraints);
   const bonuses = setBonuses(p.setBonuses);
   const artifact = artifactUnlocks(p.artifactUnlocks);
-  // DIM can list more than one plug per piece; the first ornament and shader are kept.
-  const modsByBucket = normalizeModsByBucket(manifest, p.modsByBucket);
   const loadout = parseDimLoadout({
     id: crypto.randomUUID(),
     name: name || "DIM loadout",

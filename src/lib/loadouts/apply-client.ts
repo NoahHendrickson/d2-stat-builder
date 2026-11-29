@@ -213,6 +213,13 @@ export async function applySavedLoadout({
   plan.skipped.push(...fashion.skipped);
   const targets: ApplyTargets = { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) };
 
+  // An outfit whose every pick was skipped has nothing to send; say why instead.
+  if (items.length === 0 && targetItems.length === 0) {
+    if (plan.skipped.length > 0) toast.warning("Nothing to apply", plan.skipped.join(". "));
+    else toast.info("Nothing to apply");
+    return null;
+  }
+
   const iconOf = (hash: number | undefined) =>
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.icon;
   const subclassDef = subclassItem

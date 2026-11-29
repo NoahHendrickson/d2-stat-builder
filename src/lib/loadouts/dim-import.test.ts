@@ -186,3 +186,16 @@ describe("fashion from DIM", () => {
     expect(data?.loadout.parameters).not.toHaveProperty("modsByBucket");
   });
 });
+
+test("a DIM loadout with only fashion comes in as an outfit", () => {
+  const HELMET = 3448274439;
+  const fashionManifest = {
+    def: (_table: string, hash: number) =>
+      hash === 21 ? { plug: { plugCategoryIdentifier: "shader" } } : { inventory: { bucketTypeHash: ARMOR_BUCKET } },
+  } as unknown as Manifest;
+  const data = fromDim({ name: "Look", classType: 1, equipped: [], parameters: { modsByBucket: { [HELMET]: [21] } } }, fashionManifest);
+  expect(data?.loadout.equipped).toEqual([]);
+  expect(data?.loadout.parameters.modsByBucket).toEqual({ [HELMET]: [21] });
+  // Nothing at all is still nothing.
+  expect(fromDim({ name: "Empty", equipped: [], parameters: {} }, fashionManifest)).toBeNull();
+});

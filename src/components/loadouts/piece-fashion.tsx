@@ -11,6 +11,7 @@ import {
   fashionOptionFor,
   fashionOptionsForPiece,
   type FashionOption,
+  type FashionOptions,
 } from "@/lib/loadouts/fashion-options";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
@@ -72,7 +73,8 @@ export const PieceFashion = memo(function PieceFashion({
           <FashionCell
             key={kind}
             kind={kind}
-            piece={piece}
+            targetName={piece.name}
+            getOptions={() => fashionOptionsForPiece(manifest, piece, unlocks)}
             manifest={manifest}
             unlocks={unlocks}
             pick={picks[kind]}
@@ -84,9 +86,14 @@ export const PieceFashion = memo(function PieceFashion({
   );
 });
 
-function FashionCell({
+/**
+ * One ornament or shader cell, 56px like a mod cell, opening the picker. Shared by the
+ * loadout editor (a piece) and the Fashion tab (a class and slot).
+ */
+export function FashionCell({
   kind,
-  piece,
+  targetName,
+  getOptions,
   manifest,
   unlocks,
   pick,
@@ -94,10 +101,14 @@ function FashionCell({
   onPick,
 }: {
   kind: CosmeticKind;
-  piece: ArmorPiece;
+  /** What the cell dresses, for its name: the piece, or the slot. */
+  targetName: string;
+  /** What the picker offers; called when it opens. */
+  getOptions: () => FashionOptions;
   manifest: Manifest;
   unlocks: ReadonlySet<number> | undefined;
   pick: number | undefined;
+  /** What the piece wears now, shown while nothing is picked. */
   worn: number | undefined;
   /** undefined: back to "Wearing now" (nothing stored). */
   onPick: (hash: number | undefined) => void;
@@ -115,7 +126,7 @@ function FashionCell({
     <Popover open={open} onOpenChange={setOpen}>
       <TooltipLabel label={<PlugTooltip name={name} suffix={KIND_LABEL[kind]} description={note} />}>
         <PopoverTrigger
-          aria-label={`${KIND_LABEL[kind]} on ${piece.name}: ${name}, ${state.toLowerCase()}`}
+          aria-label={`${KIND_LABEL[kind]} on ${targetName}: ${name}, ${state.toLowerCase()}`}
           aria-description={note}
           className={cn(SLOT_CLASS, picked ? CELL_PICKED : CELL_IDLE)}
         >
@@ -126,7 +137,8 @@ function FashionCell({
         {open && (
           <FashionPicker
             kind={kind}
-            piece={piece}
+            targetName={targetName}
+            getOptions={getOptions}
             manifest={manifest}
             unlocks={unlocks}
             pick={pick}
@@ -146,21 +158,24 @@ const MAX_SHOWN = 240;
 
 function FashionPicker({
   kind,
-  piece,
+  targetName,
+  getOptions,
   manifest,
   unlocks,
   pick,
   onPick,
 }: {
   kind: CosmeticKind;
-  piece: ArmorPiece;
+  targetName: string;
+  getOptions: () => FashionOptions;
   manifest: Manifest;
   unlocks: ReadonlySet<number> | undefined;
   pick: number | undefined;
   onPick: (hash: number | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
-  const options = useMemo(() => fashionOptionsForPiece(manifest, piece, unlocks), [manifest, piece, unlocks]);
+  // The picker mounts when it opens, so this runs once per opening.
+  const [options] = useState(getOptions);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const match = (o: FashionOption) => !q || o.name.toLowerCase().includes(q);
@@ -214,7 +229,7 @@ function FashionPicker({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={`Search ${label}s`}
-          aria-label={`Search ${label}s for ${piece.name}`}
+          aria-label={`Search ${label}s for ${targetName}`}
           autoFocus
           className="min-w-0 flex-1"
         />

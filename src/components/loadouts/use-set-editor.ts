@@ -48,6 +48,7 @@ import {
 } from "@/lib/loadouts/use-set-draft";
 import { useUnsavedChangesGuard } from "@/lib/navigation/unsaved-changes";
 import { toast } from "@/lib/toast";
+import { isFashionOnly } from "@/lib/loadouts/fashion";
 
 type Pane = { kind: "current" } | { kind: "set"; id: string };
 
@@ -96,7 +97,11 @@ export function useSetEditor({
   const slots = useMemo(() => inGame?.slots ?? [], [inGame]);
   const filled = useMemo(() => slots.filter((s) => !s.empty), [slots]);
 
-  const all = useMemo(() => loadouts.data ?? [], [loadouts.data]);
+  // Outfits (fashion only) have no gear to put in an in-game slot.
+  const all = useMemo(
+    () => (loadouts.data ?? []).filter((l) => !isFashionOnly(l.loadout)),
+    [loadouts.data],
+  );
   const loadoutsLoaded = loadouts.data !== undefined;
   const pieceMap = useMemo(
     () => new Map(armory.pieces.map((p) => [p.instanceId, p])),
