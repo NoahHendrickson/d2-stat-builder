@@ -2,7 +2,15 @@ import { describe, expect, test } from "vitest";
 import type { ArmorPiece } from "../armory/normalize";
 import { SLOT_BUCKETS } from "../armory/stats";
 import { isFashionOnly } from "./fashion";
-import { fashionFromEquipped, outfitChanged, outfitData, outfitDraft, withOutfitClass, type OutfitDraft } from "./outfits";
+import {
+  fashionFromEquipped,
+  outfitChanged,
+  outfitData,
+  outfitDraft,
+  outfitSlotPieces,
+  ownedExotics,
+  type OutfitDraft,
+} from "./outfits";
 import { parseSavedLoadoutData, type SavedLoadout } from "./types";
 
 const H = SLOT_BUCKETS.helmet;
@@ -31,13 +39,6 @@ describe("outfits", () => {
     expect(outfitChanged({ ...opened, modsByBucket: { [H]: [21] } }, saved)).toBe(true);
   });
 
-  test("changing class keeps only the shaders", () => {
-    const anyClass = withOutfitClass(draft, 3, () => ({ [H]: [21] }));
-    expect(anyClass).toMatchObject({ classType: 3, modsByBucket: { [H]: [21] } });
-    expect(withOutfitClass(draft, 1, () => undefined)).toBe(draft);
-    expect(withOutfitClass(draft, 0, () => undefined)).not.toHaveProperty("modsByBucket");
-  });
-
   test("Copy from equipped takes what the character wears; any class takes shaders only", () => {
     const piece = (slot: ArmorPiece["slot"], characterId: string, orn: number, shader: number) =>
       ({
@@ -54,4 +55,50 @@ describe("outfits", () => {
     expect(fashionFromEquipped(pieces, "c1", 3)).toEqual({ [H]: [21], [SLOT_BUCKETS.chest]: [22] });
     expect(fashionFromEquipped(pieces, "nobody", 1)).toBeUndefined();
   });
+});
+
+describe("outfits built around an exotic", () => {
+  const piece = (p: Partial<ArmorPiece>) => ({ location: "vault", isFestivalMask: false, ...p }) as ArmorPiece;
+  const nighthawk = piece({ itemHash: 900, name: "Celestial Nighthawk", slot: "helmet", classType: 1, isExotic: true });
+  const pieces = [
+    nighthawk,
+    { ...nighthawk, instanceId: "copy" } as ArmorPiece,
+    piece({ itemHash: 901, name: "Wormhusk Crown", slot: "helmet", classType: 1, isExotic: true }),
+    piece({ itemHash: 800, name: "Legend Helm", slot: "helmet", classType: 1, isExotic: false }),
+    piece({ itemHash: 700, name: "Legend Chest", slot: "chest", classType: 1, isExotic: false }),
+    piece({ itemHash: 902, name: "Mask", slot: "helmet", classType: 1, isExotic: true, isFestivalMask: true }),
+  ];
+
+  test("the exotic is stored as DIM's exoticArmorHash and read back", () => {
+    const withExotic = { ...draft, exoticHash: 900 };
+    const data = outfitData(withExotic)!;
+    expect(data.loadout.parameters.exoticArmorHash).toBe(900);
+    expect(isFashionOnly(data.loadout)).toBe(true);
+    const saved: SavedLoadout = { ...data, id: "row", createdAt: 1, updatedAt: 1 };
+    expect(outfitDraft(saved).exoticHash).toBe(900);
+    expect(outfitChanged({ ...outfitDraft(saved), exoticHash: 901 }, saved)).toBe(true);
+    expect(outfitData(draft)!.loadout.parameters).not.toHaveProperty("exoticArmorHash");
+  });
+
+  test("ownedExotics lists each exotic once, masks left out", () => {
+    expect(ownedExotics(pieces).map((e) => e.name)).toEqual(["Celestial Nighthawk", "Wormhusk Crown"]);
+  });
+
+  test("the exotic's slot reads its options from the exotic; other slots from legendaries", () => {
+    const exotic = { itemHash: 900, slot: "helmet" as const, name: "Celestial Nighthawk" };
+    expect(outfitSlotPieces(pieces, "helmet", exotic).map((p) => p.itemHash)).toEqual([900, 900]);
+    expect(outfitSlotPieces(pieces, "chest", exotic).map((p) => p.itemHash)).toEqual([700]);
+    expect(outfitSlotPieces(pieces, "helmet", undefined).map((p) => p.itemHash)).toEqual([800]);
+    // Nothing legendary in the slot: every piece there still says what fits.
+    expect(outfitSlotPieces(pieces.slice(0, 3), "helmet", undefined)).toHaveLength(3);
+  });
+});
+
+test("a legacy and an Armor 3.0 copy of one exotic are listed once, the 3.0 one kept", () => {
+  const verity = (itemHash: number, gearTier?: number) =>
+    ({ itemHash, name: "Verity's Brow", slot: "helmet", classType: 2, isExotic: true, isFestivalMask: false, gearTier }) as ArmorPiece;
+  expect(ownedExotics([verity(1), verity(2, 5), verity(1)]).map((e) => e.itemHash)).toEqual([2]);
+  expect(ownedExotics([verity(2, 5), verity(1)]).map((e) => e.itemHash)).toEqual([2]);
+  // Its slot's options read every copy.
+  expect(outfitSlotPieces([verity(1), verity(2, 5)], "helmet", { itemHash: 2, slot: "helmet", name: "Verity's Brow" })).toHaveLength(2);
 });

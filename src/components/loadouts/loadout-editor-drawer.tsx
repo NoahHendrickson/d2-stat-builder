@@ -615,6 +615,7 @@ function EditorForm({
               <ChooseOutfit
                 outfits={fashion.outfits}
                 classType={mods.pieces[0]?.classType}
+                exoticHash={mods.pieces.find((p) => p.isExotic)?.itemHash}
                 manifest={fashion.manifest}
                 onChoose={chooseOutfit}
               />

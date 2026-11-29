@@ -192,12 +192,3 @@ export function copyOutfit(
   }
   return { modsByBucket: out, leftOut };
 }
-
-/** Only the shaders of a fashion map (an outfit changing class drops its ornaments). */
-export function shadersOnly(manifest: Manifest, modsByBucket: ModsByBucket | undefined): ModsByBucket | undefined {
-  let out: ModsByBucket | undefined;
-  for (const [slot, picks] of Object.entries(loadoutFashion(manifest, modsByBucket)) as [ArmorSlot, SlotFashion][]) {
-    if (picks.shader !== undefined) out = withSlotFashion(out, slot, { shader: picks.shader });
-  }
-  return out;
-}

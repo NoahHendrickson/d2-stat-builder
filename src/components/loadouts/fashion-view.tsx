@@ -5,7 +5,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Add01Icon,
-  ArrowDown01Icon,
   Copy01Icon,
   Delete02Icon,
   Loading03Icon,
@@ -14,15 +13,14 @@ import {
   TShirtIcon,
 } from "@hugeicons/core-free-icons";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
-import type { ArmorPiece } from "@/lib/armory/normalize";
-import { ARMOR_SLOTS, CLASS_NAMES, SLOT_LABELS, type ArmorSlot } from "@/lib/armory/stats";
+import { ARMOR_BUCKETS, ARMOR_SLOTS, CLASS_NAMES, SLOT_LABELS, type ArmorSlot } from "@/lib/armory/stats";
 import { COSMETIC_KINDS } from "@/lib/armory/cosmetics";
 import { characterForClass, mostRecentCharacter } from "@/lib/armory/character-for-class";
 import type { Manifest } from "@/lib/manifest/load";
 import { toast } from "@/lib/toast";
 import { useUnsavedChangesGuard } from "@/lib/navigation/unsaved-changes";
 import { applySavedLoadout } from "@/lib/loadouts/apply-client";
-import { isFashionOnly, loadoutFashion, shadersOnly, withSlotFashion, type SlotFashion } from "@/lib/loadouts/fashion";
+import { isFashionOnly, loadoutFashion, withSlotFashion, type SlotFashion } from "@/lib/loadouts/fashion";
 import { fashionOptionsForSlot } from "@/lib/loadouts/fashion-options";
 import {
   fashionFromEquipped,
@@ -30,9 +28,14 @@ import {
   outfitChanged,
   outfitData,
   outfitDraft,
-  withOutfitClass,
+  outfitSlotPieces,
+  ownedExotics,
+  wornExotic,
   type OutfitDraft,
+  type OutfitExotic,
 } from "@/lib/loadouts/outfits";
+import { OutfitExoticPicker } from "@/components/loadouts/outfit-exotic-picker";
+import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
 import { resolveLoadout } from "@/lib/loadouts/resolve";
 import { copyShareLink } from "@/lib/loadouts/share-client";
 import { uniqueLoadoutName } from "@/lib/loadouts/equipped-gear";
@@ -44,8 +47,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -57,8 +58,6 @@ import { cn } from "@/lib/utils";
 
 const ANY_CLASS = 3;
 const classLabel = (classType: number) => CLASS_NAMES[classType] ?? "Any class";
-/** List order: Titan, Hunter, Warlock, then outfits for any class. */
-const CLASS_ORDER = [0, 1, 2, ANY_CLASS];
 
 /** Something that would throw the draft away, waiting for the player to confirm. */
 type Pending = { label: string; go: () => void } | null;
@@ -94,15 +93,28 @@ export function FashionView({
     [loadouts.data],
   );
 
+  // The character picker at the top (as on the In-game tab) picks the class whose outfits
+  // show, and the character Apply dresses: the last played one to start with.
+  const [characterId, setCharacterId] = useState<string | undefined>(
+    () => mostRecentCharacter(armory.characters)?.id,
+  );
+  const character: ArmoryCharacter | undefined =
+    armory.characters.find((c) => c.id === characterId) ?? mostRecentCharacter(armory.characters);
+  const selectedClass = character?.classType ?? ANY_CLASS;
+  // The class's outfits, and shader-only ones for any class.
+  const visible = useMemo(
+    () => outfits.filter((o) => o.loadout.classType === selectedClass || o.loadout.classType === ANY_CLASS),
+    [outfits, selectedClass],
+  );
+
   const [draftState, setDraft] = useState<OutfitDraft | null>(null);
-  // With nothing open, the first outfit shows.
-  const first = outfits[0];
+  // With nothing open, the class's first outfit shows.
+  const first = visible[0];
   const draft = useMemo(() => draftState ?? (first ? outfitDraft(first) : null), [draftState, first]);
   const [pending, setPending] = useState<Pending>(null);
   const [deleting, setDeleting] = useState<SavedLoadout | null>(null);
   const [saving, setSaving] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [characterId, setCharacterId] = useState<string | null>(null);
 
   const saved = draft?.id ? outfits.find((o) => o.id === draft.id) : undefined;
   const dirty = draft !== null && outfitChanged(draft, saved);
@@ -121,36 +133,68 @@ export function FashionView({
   if (incoming && incoming !== takenIncoming) {
     setTakenIncoming(incoming);
     const next = importedOutfitDraft(incoming);
-    if (dirty) setPending({ label: "open the shared outfit", go: () => setDraft(next) });
-    else setDraft(next);
+    // Show it on a character of its class, when there is one.
+    const owner = next.classType === ANY_CLASS ? undefined : characterForClass(armory.characters, next.classType);
+    const openIt = () => {
+      if (owner) setCharacterId(owner.id);
+      setDraft(next);
+    };
+    if (dirty) setPending({ label: "open the shared outfit", go: openIt });
+    else openIt();
   }
 
-  const classType = draft?.classType ?? ANY_CLASS;
-  const characters = useMemo(
-    () =>
-      armory.characters
-        .filter((c) => classType === ANY_CLASS || c.classType === classType)
-        .sort((a, b) => b.dateLastPlayed.localeCompare(a.dateLastPlayed)),
-    [armory.characters, classType],
-  );
-  const character: ArmoryCharacter | undefined =
-    characters.find((c) => c.id === characterId) ??
-    (classType === ANY_CLASS ? mostRecentCharacter(characters) : characterForClass(characters, classType));
-
-  const worn = useMemo(() => {
-    const out: Partial<Record<ArmorSlot, ArmorPiece>> = {};
-    for (const p of armory.pieces) {
-      if (p.location === "equipped" && p.characterId === character?.id) out[p.slot] = p;
+  /** Pick a character; another class shows its own outfits (asking first if unsaved). */
+  const selectCharacter = (id: string) => {
+    const next = armory.characters.find((c) => c.id === id);
+    if (!next || next.classType === selectedClass) {
+      setCharacterId(id);
+      return;
     }
-    return out;
-  }, [armory.pieces, character?.id]);
-  const fashion = useMemo(() => loadoutFashion(manifest, draft?.modsByBucket), [manifest, draft?.modsByBucket]);
-
-  const newOutfit = () =>
-    guard("start a new outfit", () => {
-      const recent = mostRecentCharacter(armory.characters);
-      setDraft({ loadoutId: crypto.randomUUID(), name: "New outfit", classType: recent?.classType ?? ANY_CLASS });
+    guard(`switch to your ${classLabel(next.classType)}`, () => {
+      setCharacterId(id);
+      setDraft(null);
     });
+  };
+
+  const classType = draft?.classType ?? selectedClass;
+
+  const fashion = useMemo(() => loadoutFashion(manifest, draft?.modsByBucket), [manifest, draft?.modsByBucket]);
+  const exotics = useMemo(() => ownedExotics(armory.pieces), [armory.pieces]);
+  /** The exotic as a display name and icon, from the armory or (if it's gone) the manifest. */
+  const exoticInfo = useCallback(
+    (itemHash: number | undefined): OutfitExotic | undefined => {
+      if (itemHash === undefined) return undefined;
+      const owned = exotics.find((e) => e.itemHash === itemHash);
+      if (owned) return owned;
+      const def = manifest.def("DestinyInventoryItemDefinition", itemHash);
+      const bucket = def?.inventory?.bucketTypeHash as keyof typeof ARMOR_BUCKETS | undefined;
+      const slot = bucket !== undefined ? ARMOR_BUCKETS[bucket] : undefined;
+      if (!def || !slot) return undefined;
+      const { name, icon } = def.displayProperties;
+      return { itemHash, name, icon, slot, classType: def.classType ?? ANY_CLASS };
+    },
+    [exotics, manifest],
+  );
+  const exotic = exoticInfo(draft?.exoticHash);
+
+  /** New outfit: start from the exotic it's built around (or none). */
+  const newOutfit = (picked: OutfitExotic | null) =>
+    guard("start a new outfit", () => {
+      setDraft({
+        loadoutId: crypto.randomUUID(),
+        name: picked ? `${picked.name} look` : "New outfit",
+        classType: picked?.classType ?? selectedClass,
+        ...(picked ? { exoticHash: picked.itemHash } : {}),
+      });
+    });
+  /** Change the exotic: an ornament stored for the old exotic's slot may not fit any more. */
+  const setExotic = (picked: OutfitExotic | null) => {
+    if (!draft) return;
+    const next: OutfitDraft = { ...draft };
+    if (picked) next.exoticHash = picked.itemHash;
+    else delete next.exoticHash;
+    setDraft(next);
+  };
   const open = (outfit: SavedLoadout) => {
     if (outfit.id === draft?.id) return;
     guard(`open ${outfit.loadout.name}`, () => setDraft(outfitDraft(outfit)));
@@ -165,7 +209,12 @@ export function FashionView({
       toast.info("Nothing to copy", "Refresh your gear and try again");
       return;
     }
-    setDraft({ ...draft, modsByBucket });
+    // An outfit with no exotic yet is built around the one being worn.
+    const worn =
+      draft.exoticHash === undefined && draft.classType !== ANY_CLASS
+        ? wornExotic(armory.pieces, character.id)
+        : undefined;
+    setDraft({ ...draft, modsByBucket, ...(worn ? { exoticHash: worn.itemHash } : {}) });
   };
 
   const data = draft ? outfitData(draft) : null;
@@ -236,236 +285,271 @@ export function FashionView({
     });
   };
 
-  const byClass = CLASS_ORDER.map((c) => ({
-    classType: c,
-    items: outfits.filter((o) => o.loadout.classType === c),
-  })).filter((g) => g.items.length > 0);
+  // The class's outfits by the exotic each is built around; then none, then any class.
+  // Grouped by the exotic's name, so a legacy and an Armor 3.0 copy are one group.
+  const ANY = "\u0000any";
+  const NONE = "\u0000none";
+  const groupKey = (o: SavedLoadout) =>
+    o.loadout.classType === ANY_CLASS
+      ? ANY
+      : o.loadout.parameters.exoticArmorHash
+        ? (exoticInfo(o.loadout.parameters.exoticArmorHash)?.name ?? NONE)
+        : NONE;
+  const rank = (key: string) => (key === ANY ? 2 : key === NONE ? 1 : 0);
+  const groups = [...new Set(visible.map(groupKey))]
+    .map((key) => {
+      const items = visible.filter((o) => groupKey(o) === key);
+      const exotic = rank(key) === 0 ? exoticInfo(items[0].loadout.parameters.exoticArmorHash) : undefined;
+      const label = key === ANY ? "Any class (shaders only)" : key === NONE ? "No exotic" : key;
+      return { key, exotic, label, items };
+    })
+    .sort((a, b) => rank(a.key) - rank(b.key) || a.label.localeCompare(b.label));
   const applyBlocked = provisional
     ? "Refreshing your gear from Bungie…"
     : !character
-      ? `No ${classLabel(classType)} on this account`
-      : !data
-        ? "Pick at least one ornament or shader"
-        : undefined;
+      ? "No character on this account"
+      : classType !== ANY_CLASS && character.classType !== classType
+        ? `Pick your ${classLabel(classType)} above to apply this outfit`
+        : !data
+          ? "Pick at least one ornament or shader"
+          : undefined;
 
   return (
-    <div className="d2-scroll -m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1 lg:flex-row lg:overflow-hidden">
-      <nav
-        aria-label="Outfits"
-        className="d2-scroll flex w-full max-w-[22rem] shrink-0 flex-col gap-3 lg:-m-1 lg:w-[22rem] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
-      >
-        <Button variant="outline" className="w-full gap-1.5" onClick={newOutfit}>
-          <HugeiconsIcon icon={Add01Icon} aria-hidden />
-          New outfit
-        </Button>
-        {loadouts.isLoading && <p className="text-muted-foreground px-1 text-sm">Loading outfits…</p>}
-        {!loadouts.isLoading && outfits.length === 0 && (
-          <p className="text-muted-foreground px-1 text-sm">
-            No outfits yet. An outfit keeps an ornament and a shader for each armor slot, and puts them on whatever
-            you wear.
-          </p>
-        )}
-        {byClass.map((group) => (
-          <section key={group.classType} aria-label={classLabel(group.classType)} className="flex flex-col gap-1">
-            <h2 className="d2-label px-1">{classLabel(group.classType)}</h2>
-            {group.items.map((outfit) => {
-              const selected = outfit.id === draft?.id;
-              return (
-                <button
-                  key={outfit.id}
-                  type="button"
-                  aria-current={selected || undefined}
-                  onClick={() => open(outfit)}
-                  className={cn(
-                    "d2-hover-ring flex min-w-0 cursor-pointer flex-col gap-1 p-2 text-left outline-none transition-[background-color,outline-offset]",
-                    selected ? "bg-foreground/8" : "hover:bg-foreground/6 focus-visible:bg-foreground/6",
-                  )}
-                >
-                  <span className="truncate text-sm">{outfit.loadout.name}</span>
-                  <OutfitIcons outfit={outfit} manifest={manifest} />
-                </button>
-              );
-            })}
-          </section>
-        ))}
-      </nav>
-
-      <div className="d2-scroll flex min-w-0 flex-1 flex-col gap-3 lg:-m-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1">
-        {draft && (
-          <article aria-label={draft.name.trim() || "Outfit"} className="d2-corner-well flex flex-col gap-4 p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                aria-label="Outfit name"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                className="h-9 min-w-40 flex-1 bg-transparent text-sm sm:max-w-80 dark:bg-transparent"
-              />
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={<Button variant="outline" className="gap-1.5" />}
-                  aria-label={`Outfit class: ${classLabel(draft.classType)}`}
-                >
-                  {classLabel(draft.classType)}
-                  <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start">
-                  <DropdownMenuRadioGroup
-                    value={String(draft.classType)}
-                    onValueChange={(v) =>
-                      setDraft(withOutfitClass(draft, Number(v), (m) => shadersOnly(manifest, m)))
-                    }
-                  >
-                    {CLASS_ORDER.map((c) => (
-                      <DropdownMenuRadioItem key={c} value={String(c)}>
-                        {c === ANY_CLASS ? "Any class (shaders only)" : classLabel(c)}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <div className="ml-auto flex flex-wrap items-center gap-2">
-                {dirty && (
-                  <>
-                    <Button variant="outline" onClick={discard} disabled={saving}>
-                      Discard
-                    </Button>
-                    <Button variant="default" onClick={() => void save()} disabled={saving || !data}>
-                      {saving && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
-                      Save
-                    </Button>
-                  </>
-                )}
-                <Button
-                  variant="emphatic"
-                  onClick={() => void apply()}
-                  disabled={applying || applyBlocked !== undefined}
-                  title={applyBlocked}
-                >
-                  {applying && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
-                  Apply
-                </Button>
-                {characters.length > 1 && character && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={<Button variant="outline" className="gap-1.5" />}
-                      aria-label={`Apply to: ${CLASS_NAMES[character.classType] ?? "Guardian"} ${character.light}`}
-                    >
-                      {CLASS_NAMES[character.classType]} {character.light}
-                      <HugeiconsIcon icon={ArrowDown01Icon} aria-hidden />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuRadioGroup value={character.id} onValueChange={(v) => setCharacterId(String(v))}>
-                        {characters.map((c) => (
-                          <DropdownMenuRadioItem key={c.id} value={c.id}>
-                            {CLASS_NAMES[c.classType]} {c.light}
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-                <Button variant="outline" className="gap-1.5" onClick={copyFromEquipped} disabled={!character}>
-                  <HugeiconsIcon icon={TShirtIcon} aria-hidden />
-                  Copy from equipped
-                </Button>
-                {saved && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={<Button size="icon" variant="dashed" />}
-                      aria-label={`Actions for ${saved.loadout.name}`}
-                    >
-                      <HugeiconsIcon icon={MoreVerticalIcon} strokeWidth={2} className="size-4" aria-hidden />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-44">
-                      <DropdownMenuItem onClick={share}>
-                        <HugeiconsIcon icon={Share08Icon} aria-hidden />
-                        Share
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={duplicate}>
-                        <HugeiconsIcon icon={Copy01Icon} aria-hidden />
-                        Duplicate
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onClick={() => setDeleting(saved)}>
-                        <HugeiconsIcon icon={Delete02Icon} aria-hidden />
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              {ARMOR_SLOTS.map((slot) => {
-                const piece = worn[slot];
-                const kinds = COSMETIC_KINDS.filter((k) => k === "shader" || classType !== ANY_CLASS);
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="max-w-2xl shrink-0">
+        <CharacterEmblemTabs characters={armory.characters} value={character?.id ?? ""} onChange={selectCharacter} />
+      </div>
+      <div className="d2-scroll -m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1 lg:flex-row lg:overflow-hidden">
+        <nav
+          aria-label="Outfits"
+          className="d2-scroll flex w-full max-w-[22rem] shrink-0 flex-col gap-3 lg:-m-1 lg:w-[22rem] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
+        >
+          <OutfitExoticPicker
+            exotics={exotics}
+            classType={selectedClass}
+            onPick={newOutfit}
+            trigger={
+              <Button variant="outline" className="w-full gap-1.5">
+                <HugeiconsIcon icon={Add01Icon} aria-hidden />
+                New outfit
+              </Button>
+            }
+          />
+          {loadouts.isLoading && <p className="text-muted-foreground px-1 text-sm">Loading outfits…</p>}
+          {!loadouts.isLoading && visible.length === 0 && (
+            <p className="text-muted-foreground px-1 text-sm">
+              No outfits yet. Start one from an exotic, then pick an ornament and a shader for each armor slot. Apply
+              puts them on whatever you wear.
+            </p>
+          )}
+          {groups.map((sub) => (
+            <section key={sub.key} aria-label={sub.label} className="flex flex-col gap-1">
+              <h3 className="flex min-w-0 items-center gap-2 px-1 pt-1 text-xs">
+                {sub.exotic && <ArmorThumb icon={sub.exotic.icon} size={24} />}
+                <span className={cn("truncate", sub.exotic ? "text-exotic" : "text-muted-foreground")}>{sub.label}</span>
+              </h3>
+              {sub.items.map((outfit) => {
+                const selected = outfit.id === draft?.id;
                 return (
-                  <section
-                    key={slot}
-                    aria-label={SLOT_LABELS[slot]}
-                    className="flex min-w-0 flex-wrap items-center gap-3"
+                  <button
+                    key={outfit.id}
+                    type="button"
+                    aria-current={selected || undefined}
+                    onClick={() => open(outfit)}
+                    className={cn(
+                      "d2-hover-ring flex min-w-0 cursor-pointer flex-col gap-1 p-2 text-left outline-none transition-[background-color,outline-offset]",
+                      selected ? "bg-foreground/8" : "hover:bg-foreground/6 focus-visible:bg-foreground/6",
+                    )}
                   >
-                    <div className="flex w-56 min-w-0 items-center gap-2.5">
-                      <ArmorThumb icon={piece?.icon} watermark={piece?.watermark} size={48} />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="d2-label text-[10px] leading-4">{SLOT_LABELS[slot]}</span>
-                        <span className="text-muted-foreground truncate text-xs" title={piece?.name}>
-                          {piece ? `Wearing ${piece.name}` : "Nothing equipped"}
-                        </span>
-                      </span>
-                    </div>
-                    <div className="flex gap-1">
-                      {kinds.map((kind) => (
-                        <FashionCell
-                          key={kind}
-                          kind={kind}
-                          targetName={`${classLabel(classType)} ${SLOT_LABELS[slot]}`}
-                          getOptions={() =>
-                            fashionOptionsForSlot(manifest, armory.pieces, classType, slot, armory.fashionUnlocks)
-                          }
-                          manifest={manifest}
-                          unlocks={armory.fashionUnlocks}
-                          pick={fashion[slot]?.[kind]}
-                          worn={piece?.cosmeticSockets?.[kind]?.plugHash}
-                          onPick={(hash) => setSlot(slot, { ...fashion[slot], [kind]: hash })}
-                        />
-                      ))}
-                    </div>
-                  </section>
+                    <span className="truncate text-sm">{outfit.loadout.name}</span>
+                    <OutfitIcons outfit={outfit} manifest={manifest} />
+                  </button>
                 );
               })}
-            </div>
-            <p className="text-muted-foreground text-xs">
-              A slot left as what&apos;s worn isn&apos;t changed by Apply. Exotic ornaments go on exotic pieces only.
-            </p>
-          </article>
-        )}
-      </div>
+            </section>
+          ))}
+        </nav>
 
-      <ConfirmDialog
-        open={pending !== null}
-        onOpenChange={(o) => !o && setPending(null)}
-        title="Discard unsaved changes?"
-        description={`Your changes to ${draft?.name.trim() || "this outfit"} haven't been saved. Discard them to ${pending?.label ?? "continue"}?`}
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        onConfirm={() => {
-          const go = pending?.go;
-          setPending(null);
-          // Dropped now, so leaving doesn't ask again; whatever `go` opens replaces it.
-          setDraft(saved ? outfitDraft(saved) : null);
-          go?.();
-        }}
-      />
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(o) => !o && setDeleting(null)}
-        title="Delete outfit?"
-        description={deleting ? `“${deleting.loadout.name}” will be removed. Loadouts it was copied into keep their fashion.` : undefined}
-        confirmLabel="Delete"
-        onConfirm={confirmDelete}
-      />
+        <div className="d2-scroll flex min-w-0 flex-1 flex-col gap-3 lg:-m-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1">
+          {draft && (
+            <article aria-label={draft.name.trim() || "Outfit"} className="d2-corner-well flex flex-col gap-4 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {draft.classType !== ANY_CLASS && (
+                  <OutfitExoticPicker
+                    exotics={exotics}
+                    classType={draft.classType}
+                    current={draft.exoticHash}
+                    onPick={setExotic}
+                    trigger={
+                      <button
+                        type="button"
+                        aria-label={exotic ? `Built around ${exotic.name}. Change exotic` : "Choose an exotic"}
+                        className="d2-hover-ring hover:bg-foreground/6 flex min-w-0 cursor-pointer items-center gap-2 p-1 pr-2 text-left outline-none transition-[background-color,outline-offset]"
+                      >
+                        <ArmorThumb icon={exotic?.icon} size={40} />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="d2-label text-[10px] leading-4">Exotic</span>
+                          <span className={cn("truncate text-sm", exotic ? "text-exotic" : "text-muted-foreground")}>
+                            {exotic?.name ?? "Choose an exotic"}
+                          </span>
+                        </span>
+                      </button>
+                    }
+                  />
+                )}
+                <Input
+                  aria-label="Outfit name"
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                  className="h-9 min-w-40 flex-1 bg-transparent text-sm sm:max-w-80 dark:bg-transparent"
+                />
+                {draft.classType === ANY_CLASS && (
+                  <span className="text-muted-foreground text-xs">Any class (shaders only)</span>
+                )}
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  {dirty && (
+                    <>
+                      <Button variant="outline" onClick={discard} disabled={saving}>
+                        Discard
+                      </Button>
+                      <Button variant="default" onClick={() => void save()} disabled={saving || !data}>
+                        {saving && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
+                        Save
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    variant="emphatic"
+                    onClick={() => void apply()}
+                    disabled={applying || applyBlocked !== undefined}
+                    title={applyBlocked}
+                  >
+                    {applying && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
+                    Apply
+                  </Button>
+                  <Button variant="outline" className="gap-1.5" onClick={copyFromEquipped} disabled={!character}>
+                    <HugeiconsIcon icon={TShirtIcon} aria-hidden />
+                    Copy from equipped
+                  </Button>
+                  {saved && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={<Button size="icon" variant="dashed" />}
+                        aria-label={`Actions for ${saved.loadout.name}`}
+                      >
+                        <HugeiconsIcon icon={MoreVerticalIcon} strokeWidth={2} className="size-4" aria-hidden />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-44">
+                        <DropdownMenuItem onClick={share}>
+                          <HugeiconsIcon icon={Share08Icon} aria-hidden />
+                          Share
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={duplicate}>
+                          <HugeiconsIcon icon={Copy01Icon} aria-hidden />
+                          Duplicate
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" onClick={() => setDeleting(saved)}>
+                          <HugeiconsIcon icon={Delete02Icon} aria-hidden />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {ARMOR_SLOTS.map((slot) => {
+                  const kinds = COSMETIC_KINDS.filter((k) => k === "shader" || classType !== ANY_CLASS);
+                  // The outfit stands on its own: the exotic's slot shows the exotic, every other
+                  // slot a legendary piece. What the character wears now only matters to Copy
+                  // from equipped and Apply.
+                  const exoticHere = exotic?.slot === slot ? exotic : undefined;
+                  return (
+                    <section
+                      key={slot}
+                      aria-label={SLOT_LABELS[slot]}
+                      className="flex min-w-0 flex-wrap items-center gap-3"
+                    >
+                      <div className="flex w-56 min-w-0 items-center gap-2.5">
+                        {exoticHere ? (
+                          <ArmorThumb icon={exoticHere.icon} size={48} />
+                        ) : (
+                          <span className="d2-brackets size-12 shrink-0 bg-black/20" aria-hidden />
+                        )}
+                        <span className="flex min-w-0 flex-col">
+                          <span className="d2-label text-[10px] leading-4">{SLOT_LABELS[slot]}</span>
+                          {exoticHere ? (
+                            <span className="text-exotic truncate text-xs" title={exoticHere.name}>
+                              {exoticHere.name}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground truncate text-xs">
+                              {classType === ANY_CLASS ? "Any piece" : "Legendary"}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex gap-1">
+                        {kinds.map((kind) => (
+                          <FashionCell
+                            key={kind}
+                            kind={kind}
+                            targetName={`${classLabel(classType)} ${SLOT_LABELS[slot]}`}
+                            getOptions={() =>
+                              fashionOptionsForSlot(
+                                manifest,
+                                outfitSlotPieces(armory.pieces, slot, exotic),
+                                classType,
+                                slot,
+                                armory.fashionUnlocks,
+                              )
+                            }
+                            manifest={manifest}
+                            unlocks={armory.fashionUnlocks}
+                            pick={fashion[slot]?.[kind]}
+                            worn={undefined}
+                            onPick={(hash) => setSlot(slot, { ...fashion[slot], [kind]: hash })}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+              <p className="text-muted-foreground text-xs">
+                A slot left empty isn&apos;t changed by Apply. Apply never swaps armor: it dresses what your character
+                wears, and the exotic&apos;s ornament goes on whichever exotic you wear in that slot.
+              </p>
+            </article>
+          )}
+        </div>
+
+        <ConfirmDialog
+          open={pending !== null}
+          onOpenChange={(o) => !o && setPending(null)}
+          title="Discard unsaved changes?"
+          description={`Your changes to ${draft?.name.trim() || "this outfit"} haven't been saved. Discard them to ${pending?.label ?? "continue"}?`}
+          confirmLabel="Discard"
+          cancelLabel="Keep editing"
+          onConfirm={() => {
+            const go = pending?.go;
+            setPending(null);
+            // Dropped now, so leaving doesn't ask again; whatever `go` opens replaces it.
+            setDraft(saved ? outfitDraft(saved) : null);
+            go?.();
+          }}
+        />
+        <ConfirmDialog
+          open={deleting !== null}
+          onOpenChange={(o) => !o && setDeleting(null)}
+          title="Delete outfit?"
+          description={deleting ? `“${deleting.loadout.name}” will be removed. Loadouts it was copied into keep their fashion.` : undefined}
+          confirmLabel="Delete"
+          onConfirm={confirmDelete}
+        />
+      </div>
     </div>
   );
 }

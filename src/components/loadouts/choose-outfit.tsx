@@ -40,22 +40,31 @@ export function OutfitIcons({ outfit, manifest }: { outfit: SavedLoadout; manife
 export function ChooseOutfit({
   outfits,
   classType,
+  exoticHash,
   manifest,
   onChoose,
 }: {
   outfits: readonly SavedLoadout[];
   classType: number | undefined;
+  /** The loadout's exotic: outfits built around it come first. */
+  exoticHash?: number;
   manifest: Manifest;
   onChoose: (outfit: SavedLoadout) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const options = useMemo(
-    () =>
-      outfits
-        .filter((o) => o.loadout.classType === 3 || o.loadout.classType === classType)
-        .sort((a, b) => a.loadout.name.localeCompare(b.loadout.name)),
-    [outfits, classType],
-  );
+  const options = useMemo(() => {
+    // By name: a legacy and an Armor 3.0 copy of an exotic are the same exotic.
+    const nameOf = (hash: number | undefined) =>
+      hash === undefined ? undefined : manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name;
+    const loadoutExotic = nameOf(exoticHash);
+    const mine = (o: SavedLoadout) =>
+      loadoutExotic !== undefined && nameOf(o.loadout.parameters.exoticArmorHash) === loadoutExotic;
+    return outfits
+      .filter((o) => o.loadout.classType === 3 || o.loadout.classType === classType)
+      .sort((a, b) => Number(mine(b)) - Number(mine(a)) || a.loadout.name.localeCompare(b.loadout.name));
+  }, [outfits, classType, exoticHash, manifest]);
+  const exoticName = (hash: number | undefined) =>
+    hash === undefined ? undefined : manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger aria-label="Choose outfit" className={LOADOUT_SLOT_CLASS}>
@@ -87,6 +96,11 @@ export function ChooseOutfit({
                 className="hover:bg-foreground/6 focus-visible:bg-foreground/6 flex min-w-0 cursor-pointer flex-col gap-1 p-2 text-left outline-none"
               >
                 <span className="truncate text-sm">{outfit.loadout.name}</span>
+                {exoticName(outfit.loadout.parameters.exoticArmorHash) && (
+                  <span className="text-exotic truncate text-xs">
+                    {exoticName(outfit.loadout.parameters.exoticArmorHash)}
+                  </span>
+                )}
                 <OutfitIcons outfit={outfit} manifest={manifest} />
               </button>
             ))}

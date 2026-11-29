@@ -59,6 +59,8 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.waitFor({ role: "article", name: "Raid build" });
     expect(!(await page.exists({ role: "article", name: "Gold look" })), "the outfit isn't a Conflux card");
     await page.click({ role: "tab", name: "Fashion" });
+    // The character tabs (as on In-game) pick the class whose outfits show.
+    await page.click({ role: "tab", name: /^Hunter, Power/ });
     await page.waitFor({ role: "button", name: /^Gold look/ }, { within: outfits });
     expect(/view=fashion/.test(await page.evalJs("location.search")), "the tab is in the URL");
     await page.waitFor({ role: "article", name: "Gold look" });
@@ -85,9 +87,23 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.click({ role: "button", name: /^Dismiss/ });
   });
 
-  await step("lo-outfits: New outfit, Copy from equipped, Save", async () => {
+  await step("lo-outfits: New outfit starts from an exotic, then Copy from equipped, Save", async () => {
     await page.click({ role: "button", name: "New outfit" });
-    await page.waitFor({ role: "article", name: "New outfit" });
+    const hunterExotics = { role: "region", name: "Hunter exotics" };
+    await page.waitFor(hunterExotics);
+    await shot("exotic-picker");
+    const exoticName = await page.name({ role: "button", name: /./, nth: 0 }, { within: hunterExotics });
+    // The list is searchable.
+    await page.fill({ role: "searchbox", name: "Search exotics" }, exoticName.slice(0, 6));
+    await page.waitFor(async () => (await page.count({ role: "button", name: /./ }, { within: hunterExotics })) >= 1);
+    const matches = await page.findAll({ role: "button", name: /./ }, { within: hunterExotics });
+    expect(matches.length < 10, `searching narrows the list (${matches.length} left)`);
+    await page.click({ role: "button", name: exoticName }, { within: hunterExotics });
+    await page.waitFor({ role: "article", name: `${exoticName} look` });
+    expect(
+      await page.exists({ role: "button", name: `Built around ${exoticName}. Change exotic` }),
+      `the outfit is built around ${exoticName}`,
+    );
     await page.click({ role: "button", name: "Copy from equipped" });
     await page.waitFor({ role: "button", name: /^Shader on Hunter Helmet: Glass Keepsake, in this loadout$/i });
     await page.fill({ role: "textbox", name: "Outfit name" }, "Worn look");
@@ -98,8 +114,10 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     log(`  saved: ${JSON.stringify(loadout?.parameters?.modsByBucket)}`);
     expect(post?.status === 201 || post?.status === 200, `POST /api/loadouts answered ${post?.status}`);
     expect(loadout?.equipped?.length === 0 && loadout?.parameters?.mods?.length === 0, "an outfit has no items and no mods");
+    expect(Number.isInteger(loadout?.parameters?.exoticArmorHash), "it stores the exotic it's built around");
     expect(JSON.stringify(loadout?.parameters?.modsByBucket?.[HELMET_BUCKET]) === JSON.stringify([DEFAULT_ORNAMENT, GLASS]), "the helmet's worn look was copied");
     await page.waitFor({ role: "button", name: /^Worn look/ }, { within: outfits });
+    expect(await page.exists({ role: "region", name: exoticName }, { within: outfits }), "the list groups it under its exotic");
     await shot("saved-outfit");
   });
 
