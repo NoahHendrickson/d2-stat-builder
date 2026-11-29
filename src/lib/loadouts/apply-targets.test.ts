@@ -3,7 +3,7 @@ import { planLoadoutPlugs, type PlanPiece, type PlugInfo } from "./apply-plan";
 import {
   armorTargets,
   artifactTarget,
-  planFromLive,
+  planFromLive as planFromLiveWith,
   plugCosts,
   type ApplyTargets,
   type LiveItem,
@@ -14,6 +14,12 @@ const live = (plugs: (number | undefined)[], extra: Partial<LiveItem> = {}): Liv
   ...extra,
 });
 const fromMap = (items: Record<string, LiveItem>) => (id: string) => items[id];
+/** Most plans protect nothing; the fashion tests pass their own set. */
+const planFromLive = (
+  targets: ApplyTargets,
+  live: (id: string) => LiveItem | undefined,
+  protectedPlugs: ReadonlySet<number> = new Set(),
+) => planFromLiveWith(targets, live, protectedPlugs);
 const triple = (t: ReturnType<typeof planFromLive>) => t.plugs.map((p) => [p.itemInstanceId, p.socketIndex, p.plugItemHash]);
 
 describe("planFromLive: armor", () => {
@@ -229,11 +235,26 @@ describe("planFromLive: fashion", () => {
     expect(plan.inPlace).toEqual([{ itemInstanceId: "1", socketIndex: 10, plugItemHash: ORN }]);
   });
 
-  test("a protected plug is kept, never sent", () => {
+  test("a protected plug, or the target's own protect, is kept and never sent", () => {
     const plan = planFromLive(targets, fromMap(items(COBALT, ORN, 3)), new Set([COBALT]));
-    const kept = plan.plugs.find((p) => p.itemInstanceId === "1" && p.socketIndex === 4);
-    expect(kept).toMatchObject({ keep: true, current: COBALT, plugItemHash: SHADER });
-    expect(plan.plugs.find((p) => p.itemInstanceId === "2")?.keep).toBeUndefined();
+    expect(plan.kept).toEqual([
+      { kind: "cosmetic", itemInstanceId: "1", socketIndex: 4, plugItemHash: SHADER, current: COBALT },
+    ]);
+    expect(triple(plan)).toEqual([
+      ["1", 0, 10],
+      ["2", 4, SHADER],
+    ]);
+    const unique: ApplyTargets = {
+      items: [{ kind: "cosmetic", itemInstanceId: "2", sockets: [{ index: 4, plug: SHADER, protect: 3 }] }],
+      costs: {},
+    };
+    expect(planFromLive(unique, fromMap(items(2, ORN, 3))).kept.map((p) => p.current)).toEqual([3]);
+    // Once the piece wears something else, the protect no longer applies.
+    expect(planFromLive(unique, fromMap(items(2, ORN, 9))).kept).toEqual([]);
+  });
+
+  test("a piece read once counts once, though it has two targets", () => {
+    expect(planFromLive(targets, () => undefined).fromSnapshot).toEqual(["1", "2"]);
   });
 
   test("without a live read, the client's copy stands in", () => {

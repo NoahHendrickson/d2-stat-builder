@@ -17,31 +17,40 @@ export const KNOWN_PROTECTED_PLUGS: readonly number[] = [
 
 /** Bungie changes this list rarely; one read per server instance per few hours is plenty. */
 const TTL_MS = 6 * 60 * 60_000;
+/** After a failed read, the known list stands in this long before Bungie is asked again. */
+const RETRY_AFTER_MS = 60_000;
 /** A settings read never holds up an apply for long. */
 const TIMEOUT_MS = 3000;
 
-let cached: { at: number; plugs: ReadonlySet<number> } | undefined;
+let cached: { until: number; plugs: ReadonlySet<number> } | undefined;
 
 /** Bungie's protected plug hashes, cached; the known list when the read fails. */
 export async function protectedPlugHashes(
   http: HttpClient,
   now: number = Date.now(),
 ): Promise<ReadonlySet<number>> {
-  if (cached && now - cached.at < TTL_MS) return cached.plugs;
+  if (cached && now < cached.until) return cached.plugs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const res = await Promise.race([
       getCommonSettings(http),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), TIMEOUT_MS)),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), TIMEOUT_MS);
+      }),
     ]);
     const list = res?.Response?.destiny2CoreSettings?.insertPlugFreeProtectedPlugItemHashes;
     if (Array.isArray(list)) {
-      cached = { at: now, plugs: new Set([...KNOWN_PROTECTED_PLUGS, ...list]) };
+      cached = { until: now + TTL_MS, plugs: new Set([...KNOWN_PROTECTED_PLUGS, ...list]) };
       return cached.plugs;
     }
   } catch {
     // Fall through to the known list.
+  } finally {
+    clearTimeout(timer);
   }
-  return new Set(KNOWN_PROTECTED_PLUGS);
+  // Remembered briefly, so an outage doesn't cost every apply the full timeout.
+  cached = { until: now + RETRY_AFTER_MS, plugs: new Set(KNOWN_PROTECTED_PLUGS) };
+  return cached.plugs;
 }
 
 /** For tests. */

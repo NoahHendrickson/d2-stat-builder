@@ -400,7 +400,7 @@ describe("fashion", () => {
     insertSocketPlugFree.mockReset();
   });
 
-  test("a protected shader is kept and reported; the rest goes in", async () => {
+  test("a protected shader is kept (not a failure); the rest goes in", async () => {
     const COBALT = 3110332187;
     const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, COBALT, 0] } };
     fakeBungie(real);
@@ -414,15 +414,13 @@ describe("fashion", () => {
         costs: {},
       },
       skip: new Map(),
-      protectedPlugs: new Set([COBALT]),
     });
     await vi.runAllTimersAsync();
-    const { outcomes } = await run;
-    expect(outcomes.map((o) => [o.result.plugItemHash, o.result.ok, o.skipped ?? false])).toEqual([
-      [900, false, true],
-      [901, true, false],
-    ]);
-    expect(outcomes[0].result.message).toMatch(/couldn't be put back/);
+    // Bungie's settings can't be read here, so the known list (Cobalt Clash among them) is used.
+    const { plan, outcomes } = await run;
+    expect(plan.kept.map((p) => [p.plugItemHash, p.current])).toEqual([[900, COBALT]]);
+    expect(outcomes.map((o) => [o.result.plugItemHash, o.result.ok])).toEqual([[901, true]]);
+    expect(summarize(1, plan, outcomes)).toMatchObject({ sent: 1, kept: 1, failed: 0 });
     expect(real[HELMET].sockets).toEqual([E_GEN, E_HEAD, COBALT, 901]);
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
   });

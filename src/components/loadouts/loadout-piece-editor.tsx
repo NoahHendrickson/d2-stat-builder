@@ -18,8 +18,6 @@ import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
 import { ItemIcon } from "@/components/loadouts/item-icon";
 import { PieceFashion, type PieceFashionProps } from "@/components/loadouts/piece-fashion";
-
-export { ItemIcon };
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL: Record<ArmorSocket["kind"], string> = {
@@ -274,7 +272,8 @@ export const PiecePanel = memo(function PiecePanel({
   costOf,
   onChange,
   fashion,
-  fashionPicks,
+  fashionOrnament,
+  fashionShader,
 }: {
   piece: ArmorPiece;
   catalog: ModOptionCatalog;
@@ -284,9 +283,10 @@ export const PiecePanel = memo(function PiecePanel({
   costOf: (hash: number) => number;
   onChange: (instanceId: string, update: PieceChosenUpdate) => void;
   /** Fashion's shared setup (keep it stable so the panel stays memoized); absent: no fashion row. */
-  fashion?: Omit<PieceFashionProps, "piece" | "picks">;
-  /** What the loadout stores for this piece's ornament and shader. */
-  fashionPicks?: PieceFashionProps["picks"];
+  fashion?: Omit<PieceFashionProps, "piece" | "ornament" | "shader">;
+  /** What the loadout stores for this piece: plain hashes, so a pick elsewhere doesn't re-render it. */
+  fashionOrnament?: number;
+  fashionShader?: number;
 }) {
   const handleChange = useCallback(
     (update: PieceChosenUpdate) => onChange(piece.instanceId, update),
@@ -362,7 +362,7 @@ export const PiecePanel = memo(function PiecePanel({
             />
           ))
         )}
-        {fashion && <PieceFashion piece={piece} picks={fashionPicks} {...fashion} />}
+        {fashion && <PieceFashion piece={piece} ornament={fashionOrnament} shader={fashionShader} {...fashion} />}
       </div>
     </section>
   );

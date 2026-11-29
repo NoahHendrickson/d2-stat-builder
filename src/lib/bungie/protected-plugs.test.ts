@@ -20,9 +20,12 @@ test("Bungie's list joins the known one and is cached", async () => {
   expect(getCommonSettings).toHaveBeenCalledTimes(1);
 });
 
-test("a failed read falls back to the known list, and tries again next time", async () => {
+test("a failed read falls back to the known list for a minute, then tries again", async () => {
   getCommonSettings.mockRejectedValue(new Error("down"));
   expect([...(await protectedPlugHashes(http, 0))].sort()).toEqual([...KNOWN_PROTECTED_PLUGS].sort());
   getCommonSettings.mockResolvedValue({ Response: { destiny2CoreSettings: { insertPlugFreeProtectedPlugItemHashes: [7] } } });
-  expect((await protectedPlugHashes(http, 1)).has(7)).toBe(true);
+  // During an outage, applies don't each wait out the timeout again.
+  expect((await protectedPlugHashes(http, 1000)).has(7)).toBe(false);
+  expect(getCommonSettings).toHaveBeenCalledTimes(1);
+  expect((await protectedPlugHashes(http, 61_000)).has(7)).toBe(true);
 });

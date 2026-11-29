@@ -17,6 +17,11 @@ type GearCharacter = Pick<ArmoryCharacter, "id" | "classType" | "subclassItems" 
 const equippedSubclass = (character: Pick<ArmoryCharacter, "subclassItems">) =>
   character.subclassItems.find((s) => s.equipped);
 
+/** Is this item equipped on that character? */
+export function isEquippedOn(item: { location: string; characterId?: string }, characterId: string): boolean {
+  return item.location === "equipped" && item.characterId === characterId;
+}
+
 /**
  * The character's equipped gear, every item with its live plugs. Armor names each
  * socket, so an empty tuning or artifice socket is saved as empty (Apply then clears
@@ -27,8 +32,7 @@ export function equippedGearItems(
   pieces: readonly ArmorPiece[],
   weapons: readonly LoadoutWeapon[],
 ): InGameLoadoutItem[] {
-  const onCharacter = (g: { location: string; characterId?: string }) =>
-    g.location === "equipped" && g.characterId === character.id;
+  const onCharacter = (g: { location: string; characterId?: string }) => isEquippedOn(g, character.id);
   const items: InGameLoadoutItem[] = [];
   const subclass = equippedSubclass(character);
   if (subclass) {

@@ -31,6 +31,12 @@ const ORNAMENT_CATEGORY_PREFIX = "armor_skins_";
 export type CosmeticKind = "ornament" | "shader";
 export const COSMETIC_KINDS: readonly CosmeticKind[] = ["ornament", "shader"];
 
+/** Each kind's "restore defaults" plug: what the picker's Default cell stores. */
+export const DEFAULT_COSMETIC_HASH: Record<CosmeticKind, number> = {
+  ornament: DEFAULT_ORNAMENT_HASH,
+  shader: DEFAULT_SHADER_HASH,
+};
+
 /** One of a piece's two cosmetic sockets. Same field names as `ArmorSocket`. */
 export interface CosmeticSocket {
   index: number;
@@ -84,11 +90,14 @@ export function cosmeticFits(manifest: Manifest, piece: CosmeticPiece, hash: num
 }
 
 /**
- * The plug to send for an ornament. A transmog ornament made from this very piece has the
- * piece's own item hash; the game won't insert it on that piece, and the default ornament
- * gives the same look. (DIM does the same swap.)
+ * The plug to send for a loadout's ornament or shader on this piece, or undefined when it
+ * doesn't fit. A transmog ornament made from this very piece has the piece's own item
+ * hash; the game won't insert it on that piece, and the default ornament gives the same
+ * look, so that goes instead (DIM does the same swap). The one fit rule for apply,
+ * Update loadout and Choose outfit.
  */
-export function ornamentInsertHash(piece: CosmeticPiece, hash: number): number {
-  const empty = piece.cosmeticSockets?.ornament?.emptyPlugHash;
-  return hash === piece.itemHash && empty !== undefined ? empty : hash;
+export function cosmeticPlugFor(manifest: Manifest, piece: CosmeticPiece, hash: number): number | undefined {
+  const ownLook = piece.cosmeticSockets?.ornament?.emptyPlugHash;
+  if (hash === piece.itemHash && ownLook !== undefined) return ownLook;
+  return cosmeticFits(manifest, piece, hash) ? hash : undefined;
 }

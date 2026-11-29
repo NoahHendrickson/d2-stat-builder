@@ -14,7 +14,6 @@ import {
   stageAndEquip,
   type ApplyStreamEvent,
 } from "@/lib/bungie/equip-server";
-import { protectedPlugHashes } from "@/lib/bungie/protected-plugs";
 import { getValidAccessToken, readUser } from "@/lib/bungie/session";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 import { isApplyCancelled, isApplyId } from "@/lib/loadouts/apply-cancel-store";
@@ -215,10 +214,6 @@ export async function POST(request: Request) {
           equip.filter((r) => !r.ok).map((r) => [r.itemInstanceId, r.message ?? "Equip failed"]),
         );
         equipCounts = { ok: equip.filter((r) => r.ok).length, failed: failedItems.size };
-        // Only fashion reads it, so only an apply with fashion waits on it.
-        const protectedPlugs = targets.items.some((t) => t.kind === "cosmetic")
-          ? await protectedPlugHashes(http)
-          : undefined;
         const out = await applyPlugTargets({
           http,
           membershipType,
@@ -226,12 +221,11 @@ export async function POST(request: Request) {
           characterId,
           targets,
           skip: failedItems,
-          protectedPlugs,
           shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
             plan = p;
-            send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace });
+            send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace, kept: p.kept });
           },
           onOutcome: (o) => outcomes.push(o),
           onProgress: (event) => {

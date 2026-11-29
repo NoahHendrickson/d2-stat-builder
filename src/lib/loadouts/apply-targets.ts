@@ -80,6 +80,11 @@ export interface CosmeticSocketTarget {
   plug: number;
   /** The client's copy of the socket's plug. Used only when the live read fails. */
   current?: number;
+  /**
+   * A plug the client knows the player couldn't put back (a worn shader that isn't
+   * unlocked). If the live socket still holds it, it's kept, like a protected plug.
+   */
+  protect?: number;
 }
 
 /**
@@ -106,6 +111,9 @@ export interface ApplyTargets {
   costs: Record<number, number>;
 }
 
+/** For a plan without fashion, or the client's guess at one: nothing is protected. */
+export const NO_PROTECTED_PLUGS: ReadonlySet<number> = new Set();
+
 /** One socket as Bungie reports it. */
 export type LiveSocket = Partial<Pick<DestinyItemSocketState, "plugHash" | "isVisible" | "isEnabled">>;
 
@@ -117,14 +125,11 @@ export interface LiveItem {
 
 /** An insert the server will make, with what the socket holds before it. */
 export interface PlannedPlug extends PlugRequest {
+  /** The kind of target it comes from (a piece can have an armor and a cosmetic target). */
+  kind: ItemTarget["kind"];
   current?: number;
   /** The insert empties the socket: a leftover mod is removed, or a perk is freed to move. */
   clear?: true;
-  /**
-   * Not sent: the socket holds a plug Bungie protects (it couldn't be put back once
-   * replaced). Reported as skipped, with the plug it keeps in `current`.
-   */
-  keep?: true;
 }
 
 export interface LivePlan {
@@ -139,6 +144,11 @@ export interface LivePlan {
   fromSnapshot: string[];
   /** Armor pieces whose target needs more energy than the piece has. */
   overEnergy: string[];
+  /**
+   * Fashion left as it is, never sent: the socket holds a plug that couldn't be put back
+   * once replaced (`current`). Not a failure: the rest of the outfit still goes on.
+   */
+  kept: PlannedPlug[];
 }
 
 /** One item's part of the plan. Everything in `freeing` runs before anything in `using`. */
@@ -147,17 +157,20 @@ interface ItemPlan {
   using: PlannedPlug[];
   inPlace: PlugRequest[];
   overEnergy?: boolean;
+  kept?: PlannedPlug[];
 }
 
 type Cost = (hash: number | undefined) => number;
 
 const planned = (
+  kind: ItemTarget["kind"],
   itemInstanceId: string,
   socketIndex: number,
   plugItemHash: number,
   current: number | undefined,
   clear: boolean,
 ): PlannedPlug => ({
+  kind,
   itemInstanceId,
   socketIndex,
   plugItemHash,
@@ -187,7 +200,7 @@ function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost): ItemPlan {
   });
   const changes = diffArmorSockets(states, cost);
   const send = (c: SocketChange) =>
-    planned(id, c.index, c.desired, c.current, !states.find((s) => s.index === c.index)?.assigned);
+    planned("armor", id, c.index, c.desired, c.current, !states.find((s) => s.index === c.index)?.assigned);
   let overEnergy = false;
   if (item.energy) {
     const base = baselineEnergy(item.energy, states.map((s) => s.current), cost);
@@ -202,8 +215,8 @@ function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost): ItemPlan {
 }
 
 /**
- * Fashion: each socket gets its plug unless it already has it, or holds a plug Bungie
- * protects (`isProtected`), which is never overwritten.
+ * Fashion: each socket gets its plug unless it already has it, or holds a plug that
+ * couldn't be put back: one Bungie protects (`isProtected`) or the target's `protect`.
  */
 function planCosmetic(
   target: CosmeticTarget,
@@ -211,15 +224,16 @@ function planCosmetic(
   isProtected: (hash: number) => boolean,
 ): ItemPlan {
   const id = target.itemInstanceId;
-  const out: ItemPlan = { freeing: [], using: [], inPlace: [] };
+  const out: Required<Omit<ItemPlan, "overEnergy">> = { freeing: [], using: [], inPlace: [], kept: [] };
   for (const s of target.sockets) {
     const current = item.sockets[s.index]?.plugHash || undefined;
     if (current === s.plug) {
       out.inPlace.push({ itemInstanceId: id, socketIndex: s.index, plugItemHash: s.plug });
       continue;
     }
-    const plug = planned(id, s.index, s.plug, current, false);
-    out.using.push(current !== undefined && isProtected(current) ? { ...plug, keep: true } : plug);
+    const plug = planned("cosmetic", id, s.index, s.plug, current, false);
+    const keep = current !== undefined && (current === s.protect || isProtected(current));
+    (keep ? out.kept : out.using).push(plug);
   }
   return out;
 }
@@ -242,7 +256,7 @@ function planSubclass(target: SubclassTarget, item: LiveItem): ItemPlan {
     freeing: [],
     // In the group order the planner chose: abilities and aspects before fragments.
     using: sc.plugs.map((p) =>
-      planned(id, p.socketIndex, p.plugItemHash, currentAt(p.socketIndex), empties.has(p.plugItemHash)),
+      planned("subclass", id, p.socketIndex, p.plugItemHash, currentAt(p.socketIndex), empties.has(p.plugItemHash)),
     ),
     inPlace: sc.inPlace.map(({ socketIndex, plugItemHash }) => ({ itemInstanceId: id, socketIndex, plugItemHash })),
   };
@@ -263,7 +277,7 @@ function planArtifact(target: ArtifactTarget, item: LiveItem): ItemPlan {
   return {
     freeing: [],
     // Frees first, then inserts, as planArtifactPlugs ordered them.
-    using: steps.map((s) => planned(id, s.socketIndex, s.plugItemHash, current[s.socketIndex], !!s.clear)),
+    using: steps.map((s) => planned("artifact", id, s.socketIndex, s.plugItemHash, current[s.socketIndex], !!s.clear)),
     inPlace: inPlace.map(({ socketIndex, plugItemHash }) => ({ itemInstanceId: id, socketIndex, plugItemHash })),
   };
 }
@@ -279,10 +293,17 @@ export function planFromLive(
   targets: ApplyTargets,
   live: (itemInstanceId: string) => LiveItem | undefined,
   /** Plugs Bungie won't let a free insert replace (destiny2CoreSettings); fashion keeps them. */
-  protectedPlugs: ReadonlySet<number> = new Set(),
+  protectedPlugs: ReadonlySet<number>,
 ): LivePlan {
   const cost: Cost = (h) => (h === undefined ? 0 : (targets.costs[h] ?? 0));
-  const out: LivePlan & { using: PlannedPlug[] } = { plugs: [], using: [], inPlace: [], fromSnapshot: [], overEnergy: [] };
+  const out: LivePlan & { using: PlannedPlug[] } = {
+    plugs: [],
+    using: [],
+    inPlace: [],
+    fromSnapshot: [],
+    overEnergy: [],
+    kept: [],
+  };
   for (const target of targets.items) {
     const read = live(target.itemInstanceId);
     const item = read ?? snapshotItem(target);
@@ -296,11 +317,13 @@ export function planFromLive(
             : planArtifact(target, item);
     out.plugs.push(...plan.freeing);
     out.using.push(...plan.using);
+    out.kept.push(...(plan.kept ?? []));
     if (plan.overEnergy) out.overEnergy.push(target.itemInstanceId);
     if (read) out.inPlace.push(...plan.inPlace);
     else {
-      out.fromSnapshot.push(target.itemInstanceId);
-      out.using.push(...plan.inPlace);
+      // A piece can have an armor and a cosmetic target; it was read (or not) once.
+      if (!out.fromSnapshot.includes(target.itemInstanceId)) out.fromSnapshot.push(target.itemInstanceId);
+      out.using.push(...plan.inPlace.map((p) => ({ ...p, kind: target.kind })));
     }
   }
   const { using, ...plan } = out;

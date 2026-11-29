@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, ReactNode } from "react";
+import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Mail01Icon } from "@hugeicons/core-free-icons";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
@@ -18,8 +18,7 @@ import type {
   ResolvedWeaponItem,
 } from "@/lib/loadouts/resolve";
 import type { SavedLoadout } from "@/lib/loadouts/types";
-import type { SlotFashion } from "@/lib/loadouts/fashion";
-import { useLoadoutFashion } from "@/components/loadouts/use-loadout-fashion";
+import { loadoutFashion, type SlotFashion } from "@/lib/loadouts/fashion";
 import { archetypeStatIcon } from "@/lib/armory/archetypes";
 import { ArmorThumb } from "@/components/armor-thumb";
 import {
@@ -445,7 +444,8 @@ interface CardBodyProps {
 }
 
 function ArmorColumns({ saved, resolved, manifest, largeMods = false }: CardBodyProps & { largeMods?: boolean }) {
-  const fashion = useLoadoutFashion(saved.loadout.parameters.modsByBucket, manifest);
+  const modsByBucket = saved.loadout.parameters.modsByBucket;
+  const fashion = useMemo(() => loadoutFashion(manifest, modsByBucket), [manifest, modsByBucket]);
   return resolved.armor.map((item, i) => (
     <PieceColumn
       key={`${item.ref.id ?? item.ref.hash}-${i}`}

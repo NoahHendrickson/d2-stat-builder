@@ -13,7 +13,7 @@ import { subclassFromItemHash } from "../dim/subclasses";
 import type { Manifest } from "../manifest/load";
 import { loadoutPower } from "../optimizer/power";
 import { optimizerFromEditorTotals, sumEditorStats } from "./editor-stats";
-import { cosmeticKind } from "../armory/cosmetics";
+import { COSMETIC_KINDS, cosmeticKind } from "../armory/cosmetics";
 import { withSlotFashion, type ModsByBucket, type SlotFashion } from "./fashion";
 import { isPlaceholderPlug } from "./mod-options";
 import { placementToMods } from "./mod-placement";
@@ -129,7 +129,7 @@ function piecePlacement(item: InGameLoadoutItem, piece: ArmorPiece, manifest: Ma
  */
 function pieceFashion(item: InGameLoadoutItem, piece: ArmorPiece, manifest: Manifest): SlotFashion {
   const out: SlotFashion = {};
-  for (const kind of ["ornament", "shader"] as const) {
+  for (const kind of COSMETIC_KINDS) {
     const socket = piece.cosmeticSockets?.[kind];
     const hash = socket ? item.plugs?.[socket.index] : undefined;
     if (hash !== undefined && cosmeticKind(manifest, hash) === kind) out[kind] = hash;

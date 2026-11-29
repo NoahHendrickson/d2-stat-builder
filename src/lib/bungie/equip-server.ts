@@ -148,7 +148,7 @@ export type ApplyStreamEvent =
    * Sent once, before any insert: what the server will insert, planned from the items'
    * live sockets, and which target plugs are already in place. Replaces the client's guess.
    */
-  | { type: "plugs-planned"; plugs: PlannedPlug[]; inPlace: PlugRequest[] }
+  | { type: "plugs-planned"; plugs: PlannedPlug[]; inPlace: PlugRequest[]; kept?: PlannedPlug[] }
   | { type: "plug-start"; plug: PlugRequest }
   | { type: "plug"; result: PlugResult }
   | { type: "done"; equip: ItemResult[]; plugs: PlugResult[] }

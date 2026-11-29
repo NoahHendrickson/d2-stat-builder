@@ -27,7 +27,11 @@ const withFragments = (item: DimLoadoutItem, hashes: number[]): DimLoadoutItem =
   ...item,
   socketOverrides: { ...item.socketOverrides, 7: hashes[0] ?? 0, 8: hashes[1] ?? 0 },
 });
-const lookups = { ...updateLookups(manifest, 1, (id) => id === "owned-helmet"), withFragments };
+const ownedHelmet = { itemHash: 999, slot: "helmet" as const };
+const lookups = {
+  ...updateLookups(manifest, 1, (id) => (id === "owned-helmet" ? ownedHelmet : undefined)),
+  withFragments,
+};
 
 const existing: DimLoadout = {
   id: "dim-uuid",
@@ -160,7 +164,7 @@ test("fashion is kept, minus an ornament the new piece can't take", () => {
     parameters: { ...existing.parameters, modsByBucket: { [HELMET_BUCKET]: hashes } },
   });
   const fashionLookups = {
-    ...updateLookups(fashionManifest, 1, () => false, (id) => (id === "new-helmet" ? newHelmet : undefined)),
+    ...updateLookups(fashionManifest, 1, (id) => (id === "new-helmet" ? newHelmet : undefined)),
     withFragments,
   };
 

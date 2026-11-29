@@ -37,14 +37,8 @@ import {
   subclassSelectionValid,
 } from "@/lib/loadouts/subclass";
 import { subclassFromItemHash } from "@/lib/dim/subclasses";
-import type { ArmorPiece } from "@/lib/armory/normalize";
-import type { Manifest } from "@/lib/manifest/load";
-import {
-  loadoutFashion,
-  withSlotFashion,
-  type ModsByBucket,
-  type SlotFashion,
-} from "@/lib/loadouts/fashion";
+import type { ModsByBucket } from "@/lib/loadouts/fashion";
+import { useFashionEditor, type FashionSection } from "@/components/loadouts/use-fashion-editor";
 import {
   MAX_NAME_LENGTH,
   MAX_NOTES_LENGTH,
@@ -61,10 +55,10 @@ import { Input } from "@/components/ui/input";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import {
   EDITOR_COLUMN_CLASS,
-  ItemIcon,
   PiecePanel,
   type PieceChosenUpdate,
 } from "@/components/loadouts/loadout-piece-editor";
+import { ItemIcon } from "@/components/loadouts/item-icon";
 import {
   LoadoutSubclassEditor,
   type SubclassSection,
@@ -110,13 +104,6 @@ export interface LoadoutDetailsValues {
   modsByBucket?: ModsByBucket | null;
 }
 
-/** The editor's fashion row on each piece: what the loadout stores, and what's unlocked. */
-export interface FashionSection {
-  manifest: Manifest;
-  /** Armory.fashionUnlocks. */
-  unlocks?: ReadonlySet<number>;
-  initial?: ModsByBucket;
-}
 
 const NO_FRAGMENTS: number[] = [];
 const STAT_COLS = STAT_DISPLAY_ORDER.map((key) => ({
@@ -344,22 +331,7 @@ function EditorForm({
   onSubmit,
   onCancel,
 }: EditorProps) {
-  const [modsByBucket, setModsByBucket] = useState(fashion?.initial);
-  const fashionManifest = fashion?.manifest;
-  const fashionUnlocks = fashion?.unlocks;
-  const fashionContext = useMemo(() => {
-    if (!fashionManifest) return undefined;
-    return {
-      manifest: fashionManifest,
-      unlocks: fashionUnlocks,
-      onChange: (piece: ArmorPiece, next: SlotFashion) =>
-        setModsByBucket((prev) => withSlotFashion(prev, piece.slot, next)),
-    };
-  }, [fashionManifest, fashionUnlocks]);
-  const fashionBySlot = useMemo(
-    () => (fashionManifest ? loadoutFashion(fashionManifest, modsByBucket) : {}),
-    [fashionManifest, modsByBucket],
-  );
+  const fashionEditor = useFashionEditor(fashion);
   const identityRef = useRef({ name: initialName, notes: initialNotes });
   const [nameValid, setNameValid] = useState(() => nameIsValid(initialName));
   const [modEditor, setModEditor] = useState<ModEditorState>(() => ({
@@ -491,7 +463,7 @@ function EditorForm({
       ...(weapons ? { weapons: weaponPickRefs(weaponPicks) } : {}),
       ...(artifact ? { artifact: artifactPickRef(artifact, artifactPick) } : {}),
       ...(mods && totals ? { stats: totals } : {}),
-      ...(mods && fashion ? { modsByBucket: modsByBucket ?? null } : {}),
+      ...(mods && fashionEditor.value !== undefined ? { modsByBucket: fashionEditor.value } : {}),
     });
   };
   const submit = (e: FormEvent) => {
@@ -661,8 +633,9 @@ function EditorForm({
                 problems={problems}
                 costOf={costOf}
                 onChange={updatePieceChosen}
-                fashion={fashionContext}
-                fashionPicks={fashionBySlot[piece.slot]}
+                fashion={fashionEditor.context}
+                fashionOrnament={fashionEditor.picks(piece.slot)?.ornament}
+                fashionShader={fashionEditor.picks(piece.slot)?.shader}
               />
             ))}
           </div>

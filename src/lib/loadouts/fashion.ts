@@ -10,8 +10,8 @@
 // Runtime imports are relative so the module runs under vitest.
 import {
   COSMETIC_KINDS,
-  cosmeticFits,
   cosmeticKind,
+  cosmeticPlugFor,
   type CosmeticKind,
   type CosmeticPiece,
 } from "../armory/cosmetics";
@@ -130,7 +130,9 @@ export function fashionForPieces(
   for (const [slot, picks] of Object.entries(loadoutFashion(manifest, modsByBucket)) as [ArmorSlot, SlotFashion][]) {
     const piece = pieceFor(slot);
     if (picks.ornament === undefined || !piece) continue;
-    if (!cosmeticFits(manifest, piece, picks.ornament)) out = withSlotFashion(out, slot, { shader: picks.shader });
+    if (cosmeticPlugFor(manifest, piece, picks.ornament) === undefined) {
+      out = withSlotFashion(out, slot, { shader: picks.shader });
+    }
   }
   return out;
 }

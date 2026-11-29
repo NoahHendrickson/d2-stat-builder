@@ -21,9 +21,9 @@ export interface UpdateFromBuildLookups {
   withFragments: (item: DimLoadoutItem, hashes: number[]) => DimLoadoutItem;
   /**
    * The saved fashion carried onto the build's armor: an ornament its new piece can't
-   * take is dropped. Absent: the fashion is kept as it is.
+   * take is dropped.
    */
-  keepFashion?: (modsByBucket: ModsByBucket, armor: readonly DimLoadoutItem[]) => ModsByBucket | undefined;
+  keepFashion: (modsByBucket: ModsByBucket | undefined, armor: readonly DimLoadoutItem[]) => ModsByBucket | undefined;
 }
 
 /** The builder's subclass: which one, and the fragments its stat math used. */
@@ -67,11 +67,7 @@ export function mergeBuildIntoLoadout(
     existing.parameters.artifactUnlocks ?? build.parameters.artifactUnlocks;
   // A build card has no fashion; the saved loadout's ornaments and shaders stay, minus
   // an ornament a new piece can't take.
-  const savedFashion = existing.parameters.modsByBucket;
-  const modsByBucket =
-    savedFashion && keepFashion
-      ? keepFashion(savedFashion, build.equipped.filter(isArmor))
-      : savedFashion;
+  const modsByBucket = keepFashion(existing.parameters.modsByBucket, build.equipped.filter(isArmor));
   return {
     ...build,
     id: existing.id,
@@ -90,14 +86,13 @@ export function mergeBuildIntoLoadout(
 export function updateLookups(
   manifest: Manifest,
   classType: number,
-  isOwnedArmor: (instanceId: string) => boolean,
-  /** The live piece behind an instance id, so fashion can check what fits it. */
-  pieceOf?: (instanceId: string) => (CosmeticPiece & { slot: ArmorSlot }) | undefined,
+  /** The live piece behind an instance id: it marks owned armor, and fashion checks what fits it. */
+  pieceOf: (instanceId: string) => (CosmeticPiece & { slot: ArmorSlot }) | undefined,
 ): UpdateFromBuildLookups {
   const def = (hash: number) => manifest.def("DestinyInventoryItemDefinition", hash);
   return {
     isArmor: (ref) => {
-      if (ref.id !== undefined && isOwnedArmor(ref.id)) return true;
+      if (ref.id !== undefined && pieceOf(ref.id)) return true;
       const bucket = def(ref.hash)?.inventory?.bucketTypeHash;
       return bucket !== undefined && bucket in ARMOR_BUCKETS;
     },
@@ -114,7 +109,7 @@ export function updateLookups(
     keepFashion: (modsByBucket, armor) => {
       const bySlot = new Map<ArmorSlot, CosmeticPiece>();
       for (const ref of armor) {
-        const piece = ref.id !== undefined ? pieceOf?.(ref.id) : undefined;
+        const piece = ref.id !== undefined ? pieceOf(ref.id) : undefined;
         if (piece) bySlot.set(piece.slot, piece);
       }
       return fashionForPieces(manifest, modsByBucket, (slot) => bySlot.get(slot));

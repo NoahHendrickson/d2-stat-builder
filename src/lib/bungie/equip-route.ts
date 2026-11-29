@@ -129,7 +129,8 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
       return (
         list(t.sockets) &&
         (t.sockets as Partial<CosmeticSocketTarget>[]).every(
-          (s) => isIndex(s?.index) && isHash(s.plug) && optional(s.current, isHash),
+          (s) =>
+            isIndex(s?.index) && isHash(s.plug) && optional(s.current, isHash) && optional(s.protect, isHash),
         )
       );
     case "artifact":

@@ -9,6 +9,7 @@ import {
   type ModsSection,
 } from "./mod-placement";
 import { getModCatalog } from "./mod-options";
+import type { ModsByBucket } from "./fashion";
 import { planPiecesFromArmor } from "./plan-pieces";
 import { plugInfoFromManifest } from "./plug-info";
 import { withLoadoutSubclass } from "./subclass";
@@ -71,7 +72,7 @@ export interface EditorCommitValues {
   artifact?: DimLoadoutItem | null;
   stats?: EditorTotals;
   /** Absent when the editor showed no fashion: the stored fashion is kept. null clears it. */
-  modsByBucket?: Record<number, number[]> | null;
+  modsByBucket?: ModsByBucket | null;
 }
 
 /**
@@ -108,15 +109,9 @@ export function commitLoadout(
     };
   }
   if (values.modsByBucket !== undefined) {
-    const { modsByBucket: _old, ...parameters } = next.loadout.parameters;
-    void _old;
-    next = {
-      ...next,
-      loadout: {
-        ...next.loadout,
-        parameters: values.modsByBucket ? { ...parameters, modsByBucket: values.modsByBucket } : parameters,
-      },
-    };
+    const parameters = { ...next.loadout.parameters, modsByBucket: values.modsByBucket ?? undefined };
+    if (!parameters.modsByBucket) delete parameters.modsByBucket;
+    next = { ...next, loadout: { ...next.loadout, parameters } };
   }
   if (values.placement !== undefined) {
     next = {
