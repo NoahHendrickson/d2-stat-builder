@@ -114,14 +114,15 @@ export function FashionCell({
   onPick: (hash: number | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
-  // Nothing picked and nothing worn (an outfit's empty slot): an empty socket.
+  // Nothing picked and nothing worn (an outfit's empty slot): the game's own empty-socket
+  // art (the Default Ornament or Default Shader icon), faint.
   const empty = pick === undefined && worn === undefined;
-  const shown = empty ? undefined : fashionOptionFor(manifest, pick ?? worn ?? DEFAULT_COSMETIC_HASH[kind]);
+  const shown = fashionOptionFor(manifest, pick ?? worn ?? DEFAULT_COSMETIC_HASH[kind]);
   const wornOption = worn !== undefined ? fashionOptionFor(manifest, worn) : undefined;
   const picked = pick !== undefined;
   const state = picked ? "In this loadout" : empty ? "Not set" : "Wearing now";
   const wearsOther = picked && worn !== undefined && worn !== pick;
-  const name = shown?.name ?? KIND_LABEL[kind];
+  const name = empty ? KIND_LABEL[kind] : (shown?.name ?? KIND_LABEL[kind]);
   const note = wearsOther && wornOption ? `${state}. Wearing ${wornOption.name} now.` : state;
 
   return (
@@ -132,11 +133,7 @@ export function FashionCell({
           aria-description={note}
           className={cn(SLOT_CLASS, picked ? CELL_PICKED : CELL_IDLE)}
         >
-          {empty ? (
-            <span className="d2-brackets size-8 bg-black/20" aria-hidden />
-          ) : (
-            <ItemIcon icon={shown?.icon} size={32} className={cn(!picked && "opacity-60")} />
-          )}
+          <ItemIcon icon={shown?.icon} size={32} className={cn(empty ? "opacity-30" : !picked && "opacity-60")} />
         </PopoverTrigger>
       </TooltipLabel>
       <PopoverContent align="end" className="d2-frost w-96 max-w-[calc(100vw-2rem)] gap-2 p-2">

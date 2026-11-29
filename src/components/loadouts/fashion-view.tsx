@@ -35,6 +35,7 @@ import {
   type OutfitExotic,
 } from "@/lib/loadouts/outfits";
 import { OutfitExoticPicker } from "@/components/loadouts/outfit-exotic-picker";
+import { ArmorSlotGlyph } from "@/components/loadouts/armor-slot-glyph";
 import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
 import { copyShareLink } from "@/lib/loadouts/share-client";
 import { uniqueLoadoutName } from "@/lib/loadouts/equipped-gear";
@@ -483,7 +484,12 @@ export function FashionView({
                         {exoticHere ? (
                           <ArmorThumb icon={exoticHere.icon} size={48} />
                         ) : (
-                          <span className="d2-brackets size-12 shrink-0 bg-black/20" aria-hidden />
+                          <span
+                            className="d2-brackets text-muted-foreground flex size-12 shrink-0 items-center justify-center bg-black/20"
+                            aria-hidden
+                          >
+                            <ArmorSlotGlyph slot={slot} className="size-7" />
+                          </span>
                         )}
                         <span className="flex min-w-0 flex-col">
                           <span className="d2-label text-[10px] leading-4">{SLOT_LABELS[slot]}</span>
