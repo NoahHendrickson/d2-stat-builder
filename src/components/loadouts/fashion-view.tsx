@@ -488,7 +488,7 @@ export function FashionView({
                             className="d2-brackets text-muted-foreground flex size-12 shrink-0 items-center justify-center bg-black/20"
                             aria-hidden
                           >
-                            <ArmorSlotGlyph slot={slot} className="size-7" />
+                            <ArmorSlotGlyph slot={slot} classType={classType} className="size-7" />
                           </span>
                         )}
                         <span className="flex min-w-0 flex-col">
