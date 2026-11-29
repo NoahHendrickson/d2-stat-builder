@@ -57,6 +57,8 @@ export function mergeBuildIntoLoadout(
   ];
   const artifactUnlocks =
     existing.parameters.artifactUnlocks ?? build.parameters.artifactUnlocks;
+  // A build card has no fashion; the saved loadout's ornaments and shaders stay.
+  const { modsByBucket } = existing.parameters;
   return {
     ...build,
     id: existing.id,
@@ -66,6 +68,7 @@ export function mergeBuildIntoLoadout(
       ...build.parameters,
       mods,
       ...(artifactUnlocks ? { artifactUnlocks } : {}),
+      ...(modsByBucket ? { modsByBucket } : {}),
     },
   };
 }

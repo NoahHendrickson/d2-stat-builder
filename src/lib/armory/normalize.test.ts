@@ -927,8 +927,8 @@ test("the ornament and shader sockets are found by their default plugs, with wha
 
   const [worn] = normalizeArmory(profile([MOD, SHADER, GLOW_DEFAULT, ORN]), manifest);
   expect(worn.cosmeticSockets).toEqual({
-    shader: { index: 1, plugHash: SHADER, plugSetHash: 236342179, defaultPlugHash: DEFAULT_SHADER },
-    ornament: { index: 3, plugHash: ORN, plugSetHash: 667102694, defaultPlugHash: DEFAULT_ORNAMENT },
+    shader: { index: 1, plugHash: SHADER, plugSetHash: 236342179, emptyPlugHash: DEFAULT_SHADER },
+    ornament: { index: 3, plugHash: ORN, plugSetHash: 667102694, emptyPlugHash: DEFAULT_ORNAMENT },
   });
   // Cosmetics stay out of the mod sockets.
   expect(worn.armorSockets?.map((s) => s.index)).toEqual([0]);
@@ -936,6 +936,6 @@ test("the ornament and shader sockets are found by their default plugs, with wha
   // A socket the live item doesn't have is left out.
   const [short] = normalizeArmory(profile([MOD, DEFAULT_SHADER]), manifest);
   expect(short.cosmeticSockets).toEqual({
-    shader: { index: 1, plugHash: DEFAULT_SHADER, plugSetHash: 236342179, defaultPlugHash: DEFAULT_SHADER },
+    shader: { index: 1, plugHash: DEFAULT_SHADER, plugSetHash: 236342179, emptyPlugHash: DEFAULT_SHADER },
   });
 });

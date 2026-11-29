@@ -13,7 +13,7 @@ import {
 import { isFestivalMask } from "./festival-masks";
 import { legacyRaidOfDef, type LegacyRaidKey } from "./legacy-raids";
 import { readMasterwork, type MasterworkInfo } from "./masterwork";
-import { fashionKind, type CosmeticSockets } from "@/lib/loadouts/fashion";
+import { cosmeticKind, type CosmeticSockets } from "./cosmetics";
 import {
   ARMOR_ARCHETYPE_PLUG_CATEGORY,
   ARMOR_BUCKETS,
@@ -431,13 +431,13 @@ function findCosmeticSockets(
   entries.forEach((entry, index) => {
     const initial = entry.singleInitialItemHash;
     if (!initial || index >= sockets.length) return;
-    const kind = fashionKind(manifest, initial);
+    const kind = cosmeticKind(manifest, initial);
     if (!kind || out[kind]) return;
     const plugHash = sockets[index].plugHash || undefined;
     const plugSetHash = entry.reusablePlugSetHash || undefined;
     out[kind] = {
       index,
-      defaultPlugHash: initial,
+      emptyPlugHash: initial,
       ...(plugHash ? { plugHash } : {}),
       ...(plugSetHash ? { plugSetHash } : {}),
     };

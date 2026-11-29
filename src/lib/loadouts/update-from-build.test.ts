@@ -119,3 +119,14 @@ test("a saved loadout without a subclass takes the build's", () => {
   expect(merged.equipped).toEqual(build.equipped);
   expect(merged.parameters.artifactUnlocks).toEqual(build.parameters.artifactUnlocks);
 });
+
+test("the saved loadout's fashion is kept", () => {
+  const dressed: DimLoadout = {
+    ...existing,
+    parameters: { ...existing.parameters, modsByBucket: { [HELMET_BUCKET]: [701, 801] } },
+  };
+  expect(mergeBuildIntoLoadout(dressed, build, gunslinger, lookups).parameters.modsByBucket).toEqual({
+    [HELMET_BUCKET]: [701, 801],
+  });
+  expect(mergeBuildIntoLoadout(existing, build, gunslinger, lookups).parameters).not.toHaveProperty("modsByBucket");
+});

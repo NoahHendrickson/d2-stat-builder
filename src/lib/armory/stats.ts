@@ -208,6 +208,11 @@ export const ARMOR_BUCKETS = {
 } as const;
 
 export type ArmorSlot = (typeof ARMOR_BUCKETS)[keyof typeof ARMOR_BUCKETS];
+
+/** Is this one of the five armor bucket hashes? */
+export function isArmorBucketHash(hash: number): boolean {
+  return Object.hasOwn(ARMOR_BUCKETS, hash);
+}
 export const ARMOR_SLOTS: ArmorSlot[] = [
   "helmet",
   "arms",

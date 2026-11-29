@@ -3,8 +3,8 @@ import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ArmorPiece } from "@/lib/armory/normalize";
 import { fashionUnlocksFromProfile } from "@/lib/armory/fashion-unlocks";
-import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "./fashion";
-import { fashionOptionsForPiece, fashionOptionsForSlot, ornamentGroup } from "./fashion-options";
+import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "@/lib/armory/cosmetics";
+import { fashionOptionsForPiece, fashionOptionsForSlot } from "./fashion-options";
 
 // Hunter helmet plug sets, shaped like the live manifest: legendary pieces share one
 // ornament set, exotics another that also lists the exotic ornaments.
@@ -76,8 +76,8 @@ const piece = (
     slot: "helmet",
     isExotic,
     cosmeticSockets: {
-      ornament: { index: 10, plugSetHash: ornamentSet, defaultPlugHash: DEFAULT_ORNAMENT_HASH },
-      shader: { index: 4, plugSetHash: SHADER_SET, defaultPlugHash: DEFAULT_SHADER_HASH },
+      ornament: { index: 10, plugSetHash: ornamentSet, emptyPlugHash: DEFAULT_ORNAMENT_HASH },
+      shader: { index: 4, plugSetHash: SHADER_SET, emptyPlugHash: DEFAULT_SHADER_HASH },
     },
   }) as unknown as ArmorPiece;
 
@@ -135,6 +135,13 @@ describe("fashionUnlocksFromProfile", () => {
     expect([...(unlocks ?? [])].sort((a, b) => a - b)).toEqual(
       [UNIVERSAL, UNIVERSAL_2, SHARED_HEAD, EXOTIC_ORN, SHADER, SHADER_REISSUE].sort((a, b) => a - b),
     );
+  });
+
+  test("a class and slot with only an exotic piece still needs canInsert for universals", () => {
+    // The legendary set isn't any owned piece's; its locked ornament must stay locked.
+    const unlocks = fashionUnlocksFromProfile(profile, manifest, [exotic]);
+    expect(unlocks?.has(UNIVERSAL_LOCKED)).toBe(false);
+    expect(unlocks?.has(UNIVERSAL)).toBe(true);
   });
 
   test("no plug-set data at all is unknown, not nothing", () => {
@@ -205,15 +212,4 @@ describe("fashionOptionsForSlot", () => {
   test("another slot's pieces supply nothing", () => {
     expect(fashionOptionsForSlot(manifest, [legendary], 1, "chest", unlocks).shaders).toEqual([]);
   });
-});
-
-test("ornamentGroup matches class and slot exactly", () => {
-  expect(ornamentGroup("armor_skins_warlock_arms", 2, "arms")).toBe("universal");
-  expect(ornamentGroup("armor_skins_warlock_exotic_class", 2, "classItem")).toBe("exotic");
-  expect(ornamentGroup("armor_skins_warlock_arms", 1, "arms")).toBeUndefined();
-  expect(ornamentGroup("armor_skins_warlock_arms", 2, "legs")).toBeUndefined();
-  expect(ornamentGroup("armor_skins_shared_head", 0, "helmet")).toBe("universal");
-  expect(ornamentGroup("armor_skins_shared_head", 0, "chest")).toBeUndefined();
-  expect(ornamentGroup("v300_armor_skins_titan_trials_head0", 0, "helmet")).toBeUndefined();
-  expect(ornamentGroup("armor_skins_titan_head", 3, "helmet")).toBeUndefined();
 });

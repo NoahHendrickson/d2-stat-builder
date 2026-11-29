@@ -8,7 +8,7 @@
 // Runtime imports are relative so the module runs under vitest.
 import { ASSUME_MASTERWORK_ALL } from "../dim/loadout-link";
 import type { Manifest } from "../manifest/load";
-import { kindIn, normalizeModsByBucket } from "./fashion";
+import { normalizeModsByBucket } from "./fashion";
 import { isBuildItem } from "./ingame-import";
 import {
   LOADOUT_SCHEMA_VERSION,
@@ -133,7 +133,7 @@ export function savedDataFromDimLoadout(raw: unknown, manifest: Manifest): Saved
   const bonuses = setBonuses(p.setBonuses);
   const artifact = artifactUnlocks(p.artifactUnlocks);
   // DIM can list more than one plug per piece; the first ornament and shader are kept.
-  const modsByBucket = normalizeModsByBucket(p.modsByBucket, kindIn(manifest));
+  const modsByBucket = normalizeModsByBucket(manifest, p.modsByBucket);
   const loadout = parseDimLoadout({
     id: crypto.randomUUID(),
     name: name || "DIM loadout",
