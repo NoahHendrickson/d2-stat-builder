@@ -92,7 +92,7 @@ export function ChooseOutfit({
               >
                 <span className="truncate text-sm">{outfit.loadout.name}</span>
                 {exoticName(outfit.loadout.parameters.exoticArmorHash) && (
-                  <span className="text-exotic truncate text-xs">
+                  <span className="text-muted-foreground truncate text-xs">
                     {exoticName(outfit.loadout.parameters.exoticArmorHash)}
                   </span>
                 )}

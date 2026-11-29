@@ -293,25 +293,18 @@ export function FashionView({
     });
   };
 
-  // The class's outfits by the exotic each is built around; then none, then any class.
-  // Grouped by the exotic's name, so a legacy and an Armor 3.0 copy are one group.
-  const ANY = "\u0000any";
-  const NONE = "\u0000none";
-  const groupKey = (o: SavedLoadout) =>
-    o.loadout.classType === ANY_CLASS
-      ? ANY
-      : o.loadout.parameters.exoticArmorHash
-        ? (exoticInfo(o.loadout.parameters.exoticArmorHash)?.name ?? NONE)
-        : NONE;
-  const rank = (key: string) => (key === ANY ? 2 : key === NONE ? 1 : 0);
-  const groups = [...new Set(visible.map(groupKey))]
-    .map((key) => {
-      const items = visible.filter((o) => groupKey(o) === key);
-      const exotic = rank(key) === 0 ? exoticInfo(items[0].loadout.parameters.exoticArmorHash) : undefined;
-      const label = key === ANY ? "Any class (shaders only)" : key === NONE ? "No exotic" : key;
-      return { key, exotic, label, items };
-    })
-    .sort((a, b) => rank(a.key) - rank(b.key) || a.label.localeCompare(b.label));
+  // The class's outfits, those built around an exotic first (by exotic, so a legacy and an
+  // Armor 3.0 copy sit together), then ones without, then shader-only ones for any class.
+  const listed = visible
+    .map((outfit) => ({ outfit, exotic: exoticInfo(outfit.loadout.parameters.exoticArmorHash) }))
+    .sort((a, b) => {
+      const rank = (x: typeof a) => (x.outfit.loadout.classType === ANY_CLASS ? 2 : x.exotic ? 0 : 1);
+      return (
+        rank(a) - rank(b) ||
+        (a.exotic?.name ?? "").localeCompare(b.exotic?.name ?? "") ||
+        a.outfit.loadout.name.localeCompare(b.outfit.loadout.name)
+      );
+    });
   const applyBlocked = provisional
     ? "Refreshing your gear from Bungie…"
     : !character
@@ -357,49 +350,43 @@ export function FashionView({
               puts them on whatever you wear.
             </p>
           )}
-          {groups.map((sub) => (
-            <section key={sub.key} aria-label={sub.label} className="flex flex-col gap-2">
-              <h3 className="mt-2 flex h-6 min-w-0 items-center gap-2 px-1">
-                {sub.exotic && <ArmorThumb icon={sub.exotic.icon} size={24} />}
-                <span className={cn("d2-label truncate", sub.exotic && "text-exotic")}>{sub.label}</span>
-                <span className="text-muted-foreground ml-auto text-xs tabular-nums">{sub.items.length}</span>
-              </h3>
-              {sub.items.map((outfit) => {
-                const selected = outfit.id === draft?.id;
-                return (
-                  // The In-game tab's set card: a framed card, clickable all over.
-                  <div
-                    key={outfit.id}
+          {listed.map(({ outfit, exotic: built }) => {
+            const selected = outfit.id === draft?.id;
+            return (
+              // The In-game tab's set card: a framed card, clickable all over.
+              <div
+                key={outfit.id}
+                role="group"
+                aria-label={outfit.loadout.name}
+                className={cn(
+                  "d2-card-frame group/outfit relative flex shrink-0 flex-col gap-2 p-1.5 transition-[background-color,outline-offset]",
+                  "has-[button:focus-visible]:ring-outline-strong has-[button:focus-visible]:ring-1",
+                  selected
+                    ? "bg-foreground/8"
+                    : "d2-hover-ring hover:bg-[color-mix(in_srgb,var(--foreground)_5%,var(--lifted))]",
+                )}
+              >
+                <div className="flex min-h-8 min-w-0 items-center gap-2 px-2 pt-1 text-sm">
+                  {built && <ArmorThumb icon={built.icon} alt={built.name} size={32} />}
+                  <button
+                    type="button"
+                    aria-current={selected || undefined}
+                    onClick={() => open(outfit)}
                     className={cn(
-                      "d2-card-frame group/outfit relative flex shrink-0 flex-col gap-2 p-1.5 transition-[background-color,outline-offset]",
-                      "has-[button:focus-visible]:ring-outline-strong has-[button:focus-visible]:ring-1",
-                      selected
-                        ? "bg-foreground/8"
-                        : "d2-hover-ring hover:bg-[color-mix(in_srgb,var(--foreground)_5%,var(--lifted))]",
+                      "min-w-0 cursor-pointer text-left outline-none transition-colors after:absolute after:inset-0",
+                      selected ? "text-foreground" : "text-muted-foreground group-hover/outfit:text-foreground",
                     )}
                   >
-                    <div className="flex h-8 min-w-0 items-center gap-2 px-2 text-sm">
-                      <button
-                        type="button"
-                        aria-current={selected || undefined}
-                        onClick={() => open(outfit)}
-                        className={cn(
-                          "min-w-0 cursor-pointer text-left outline-none transition-colors after:absolute after:inset-0",
-                          selected ? "text-foreground" : "text-muted-foreground group-hover/outfit:text-foreground",
-                        )}
-                      >
-                        <span className="block truncate">{outfit.loadout.name}</span>
-                      </button>
-                      {selected && dirty && <span className="ml-auto">{UNSAVED_DOT}</span>}
-                    </div>
-                    <div className="px-2 pb-1.5">
-                      <OutfitTiles outfit={outfit} manifest={manifest} />
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-          ))}
+                    <span className="block truncate">{outfit.loadout.name}</span>
+                  </button>
+                  {selected && dirty && <span className="ml-auto">{UNSAVED_DOT}</span>}
+                </div>
+                <div className="px-2 pb-1.5">
+                  <OutfitTiles outfit={outfit} manifest={manifest} />
+                </div>
+              </div>
+            );
+          })}
         </nav>
 
         <div className="d2-scroll flex min-w-0 flex-1 flex-col gap-3 lg:-m-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1">
@@ -421,7 +408,7 @@ export function FashionView({
                         <ArmorThumb icon={exotic?.icon} size={40} />
                         <span className="flex min-w-0 flex-col">
                           <span className="d2-label text-[10px] leading-4">Exotic</span>
-                          <span className={cn("truncate text-sm", exotic ? "text-exotic" : "text-muted-foreground")}>
+                          <span className={cn("truncate text-sm", !exotic && "text-muted-foreground")}>
                             {exotic?.name ?? "Choose an exotic"}
                           </span>
                         </span>
@@ -522,7 +509,7 @@ export function FashionView({
                         <span className="flex min-w-0 flex-col">
                           <span className="d2-label text-[10px] leading-4">{SLOT_LABELS[slot]}</span>
                           {exoticHere ? (
-                            <span className="text-exotic truncate text-xs" title={exoticHere.name}>
+                            <span className="truncate text-xs" title={exoticHere.name}>
                               {exoticHere.name}
                             </span>
                           ) : (

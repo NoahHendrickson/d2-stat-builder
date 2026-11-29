@@ -117,7 +117,10 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     expect(Number.isInteger(loadout?.parameters?.exoticArmorHash), "it stores the exotic it's built around");
     expect(JSON.stringify(loadout?.parameters?.modsByBucket?.[HELMET_BUCKET]) === JSON.stringify([DEFAULT_ORNAMENT, GLASS]), "the helmet's worn look was copied");
     await page.waitFor({ role: "button", name: /^Worn look/ }, { within: outfits });
-    expect(await page.exists({ role: "region", name: exoticName }, { within: outfits }), "the list groups it under its exotic");
+    expect(
+      await page.exists({ role: "image", name: exoticName }, { within: { role: "group", name: "Worn look" } }),
+      "its card shows the exotic it's built around",
+    );
     await shot("saved-outfit");
   });
 

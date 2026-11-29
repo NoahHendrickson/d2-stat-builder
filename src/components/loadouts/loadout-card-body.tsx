@@ -123,7 +123,7 @@ function WeaponSlot({ item }: { item: ResolvedWeaponItem }) {
       <span className="flex min-w-0 flex-col">
         <span className="d2-label text-[10px] leading-4">{label}</span>
         <span
-          className={cn("truncate text-sm leading-5", item.weapon?.isExotic && "text-exotic")}
+          className="truncate text-sm leading-5"
           title={item.name}
         >
           {item.name}
@@ -397,7 +397,6 @@ function PieceColumn({
         <span
           className={cn(
             "truncate text-sm leading-5",
-            piece?.isExotic && "text-exotic",
             item.missing && "text-muted-foreground",
           )}
           title={item.name}

@@ -12,10 +12,10 @@ import { ArmorSlotGlyph } from "@/components/loadouts/armor-slot-glyph";
 import { cn } from "@/lib/utils";
 
 /**
- * An outfit at a glance: one tile per armor slot showing its ornament (or the slot's glyph
- * when it has none, or the exotic's own art in the exotic's slot), with the shader as a chip
- * in the corner. Default plugs (which strip a cosmetic) show as nothing. A slot with
- * nothing stored is a faint bracket. Shared by the Fashion tab's list and Choose outfit.
+ * An outfit at a glance: a column per armor slot, its ornament on top (the exotic's own
+ * art in the exotic's slot when there's none, else the slot's glyph) and its shader right
+ * below, the same size. Default plugs (which strip a cosmetic) show as nothing; an empty
+ * shader is a faint bracket. Shared by the Fashion tab's list and Choose outfit.
  */
 export function OutfitTiles({
   outfit,
@@ -36,42 +36,34 @@ export function OutfitTiles({
     ? ARMOR_BUCKETS[exoticDef.inventory.bucketTypeHash as keyof typeof ARMOR_BUCKETS]
     : undefined;
   const tile = size === "sm" ? "size-8" : "size-10";
-  const chip = size === "sm" ? "size-3.5" : "size-4";
+  const box = (filled: boolean) =>
+    cn("relative flex shrink-0 items-center justify-center", tile, filled ? "bg-black/25" : "d2-brackets bg-black/15");
   return (
-    <span className="flex gap-1" aria-hidden>
-      {ARMOR_SLOTS.map((slot) => {
+    // One column per slot: the ornament on top, its shader right below, the same size.
+    <span className="grid grid-flow-col grid-rows-2 justify-start gap-1" aria-hidden>
+      {ARMOR_SLOTS.flatMap((slot) => {
         const picks = fashion[slot];
         const shown = (hash: number | undefined) =>
           hash !== undefined && !isDefaultCosmetic(hash) ? fashionOptionFor(manifest, hash) : undefined;
         const ornament = shown(picks?.ornament);
         const shader = shown(picks?.shader);
         const exoticArt = slot === exoticSlot ? exoticDef?.displayProperties.icon : undefined;
-        return (
-          <span
-            key={slot}
-            title={SLOT_LABELS[slot]}
-            className={cn(
-              "relative flex shrink-0 items-center justify-center",
-              tile,
-              picks || exoticArt ? "bg-black/25" : "d2-brackets bg-black/15",
-            )}
-          >
+        return [
+          <span key={`${slot}-ornament`} title={SLOT_LABELS[slot]} className={box(!!(ornament || exoticArt))}>
             {ornament || exoticArt ? (
               <ItemIcon icon={ornament?.icon ?? exoticArt} size={40} className="size-full" />
             ) : (
               <ArmorSlotGlyph
                 slot={slot}
                 classType={outfit.loadout.classType}
-                className={cn("text-muted-foreground", picks ? "size-5" : "size-4 opacity-40")}
+                className={cn("text-muted-foreground", size === "sm" ? "size-4" : "size-5", "opacity-50")}
               />
             )}
-            {shader && (
-              <span className={cn("ring-background absolute -right-1 -bottom-1 overflow-hidden ring-1", chip)}>
-                <ItemIcon icon={shader.icon} size={24} className="size-full" />
-              </span>
-            )}
-          </span>
-        );
+          </span>,
+          <span key={`${slot}-shader`} title={`${SLOT_LABELS[slot]} shader`} className={box(!!shader)}>
+            {shader && <ItemIcon icon={shader.icon} size={40} className="size-full" />}
+          </span>,
+        ];
       })}
     </span>
   );

@@ -85,7 +85,7 @@ function PieceLine({
         {!plain && (
           <>
             {piece.owned && <span className="text-positive truncate">{owned?.name ?? "Owned"}</span>}
-            {exoticName && <span className="text-exotic truncate">{exoticName}</span>}
+            {exoticName && <span className="truncate">{exoticName}</span>}
             <span className="text-muted-foreground shrink-0">{SLOT_LABELS[ARMOR_SLOTS[piece.slot]]}</span>
             {setName && <span className="text-muted-foreground truncate">{setName}</span>}
           </>

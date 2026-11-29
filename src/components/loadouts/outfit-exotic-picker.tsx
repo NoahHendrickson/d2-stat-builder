@@ -82,7 +82,7 @@ export function OutfitExoticPicker({
                   >
                     <ArmorThumb icon={exotic.icon} size={40} />
                     <span className="flex min-w-0 flex-col">
-                      <span className="text-exotic truncate text-sm">{exotic.name}</span>
+                      <span className="truncate text-sm">{exotic.name}</span>
                       <span className="text-muted-foreground text-xs">{SLOT_LABELS[exotic.slot]}</span>
                     </span>
                   </button>
