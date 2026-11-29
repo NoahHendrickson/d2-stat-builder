@@ -375,8 +375,9 @@ function PieceColumn({
     top.sort((a, b) => a.index - b.index);
   }
   const slotLabel = item.slot ? SLOT_LABELS[item.slot] : "Armor";
-  // The look: what the loadout saves, else (faded) what the piece wears now, from the
-  // page's copy of the profile. A worn default (no ornament, no shader) shows nothing.
+  // The look: what the loadout saves, else what the piece wears now, from the page's copy
+  // of the profile; both look the same (the tooltip says which). A worn default (no
+  // ornament, no shader) shows nothing.
   const looks = COSMETIC_KINDS.flatMap((kind) => {
     const saved = fashion?.[kind];
     if (saved !== undefined) return [{ kind, hash: saved, saved: true }];
@@ -435,7 +436,7 @@ function PieceColumn({
               size={24}
               suffix={saved ? "In this loadout" : "Wearing now; Equip leaves it"}
               sizeClassName="size-6"
-              className={cn("rounded-none", !saved && "opacity-55")}
+              className="rounded-none"
             />
           ))}
         </div>
