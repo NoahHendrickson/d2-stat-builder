@@ -102,3 +102,37 @@ test("a legacy and an Armor 3.0 copy of one exotic are listed once, the 3.0 one 
   // Its slot's options read every copy.
   expect(outfitSlotPieces([verity(1), verity(2, 5)], "helmet", { itemHash: 2, slot: "helmet", name: "Verity's Brow" })).toHaveLength(2);
 });
+
+test("saving keeps what the Fashion tab doesn't edit (a DIM import's notes, artifact perks…)", async () => {
+  const { importedOutfitDraft } = await import("./outfits");
+  const imported = {
+    version: 1,
+    loadout: {
+      id: "dim-x",
+      name: "From DIM",
+      notes: "#fashion",
+      classType: 1,
+      equipped: [],
+      unequipped: [],
+      parameters: {
+        mods: [],
+        assumeArmorMasterwork: 3,
+        exoticArmorHash: 900,
+        artifactUnlocks: { unlockedItemHashes: [1], seasonNumber: 30 },
+        modsByBucket: { [H]: [21] },
+      },
+    },
+  };
+  const next = importedOutfitDraft(imported);
+  expect(next.id).toBeUndefined();
+  expect(next.loadoutId).not.toBe("dim-x");
+  const data = outfitData({ ...next, name: "Renamed" })!;
+  expect(data.loadout).toMatchObject({ name: "Renamed", notes: "#fashion", equipped: [] });
+  expect(data.loadout.parameters).toMatchObject({
+    artifactUnlocks: { unlockedItemHashes: [1], seasonNumber: 30 },
+    exoticArmorHash: 900,
+    modsByBucket: { [H]: [21] },
+  });
+  // Taking the exotic off removes it from the row.
+  expect(outfitData({ ...next, exoticHash: undefined })!.loadout.parameters).not.toHaveProperty("exoticArmorHash");
+});

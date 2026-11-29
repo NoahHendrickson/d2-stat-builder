@@ -38,6 +38,7 @@ import {
   reportLoadoutError,
   useLoadoutMutations,
   useLoadouts,
+  useOutfits,
   withLoadoutToast,
 } from "@/lib/loadouts/use-loadouts";
 import {
@@ -199,15 +200,16 @@ export function LoadoutsList({
         dismiss: sharedImport.dismiss,
       };
   const importData = pendingImport?.data ?? null;
-  const outfitImport = importData !== null && isFashionOnly(importData.loadout);
-  const importOpen = importData !== null && !outfitImport && dialog.kind === "none";
-  // An outfit isn't reviewed here: the Fashion tab opens it as a new, unsaved outfit.
+  // An outfit isn't reviewed here: the Fashion tab opens it as a new, unsaved outfit. A DIM
+  // import is routed when it resolves (below); a share link when its data arrives.
+  const sharedOutfit = sharedImport.data && isFashionOnly(sharedImport.data.loadout) ? sharedImport.data : null;
+  const dismissShared = sharedImport.dismiss;
   useEffect(() => {
-    if (!outfitImport || !importData || !onFashionImport) return;
-    onFashionImport(importData);
-    if (dimImport) setDimImport(null);
-    else sharedImport.dismiss();
-  }, [outfitImport, importData, onFashionImport, dimImport, sharedImport]);
+    if (!sharedOutfit || !onFashionImport) return;
+    onFashionImport(sharedOutfit);
+    dismissShared();
+  }, [sharedOutfit, onFashionImport, dismissShared]);
+  const importOpen = importData !== null && importData !== sharedOutfit && dialog.kind === "none";
 
   const pieceMap = useMemo(
     () => new Map(armory.pieces.map((p) => [p.instanceId, p])),
@@ -230,15 +232,9 @@ export function LoadoutsList({
     [armory.characters],
   );
 
-  // Outfits (fashion only) live on the Fashion tab.
-  const all = useMemo(
-    () => (loadouts.data ?? []).filter((l) => !isFashionOnly(l.loadout)),
-    [loadouts.data],
-  );
-  const outfits = useMemo(
-    () => (loadouts.data ?? []).filter((l) => isFashionOnly(l.loadout)),
-    [loadouts.data],
-  );
+  const all = useMemo(() => loadouts.data ?? [], [loadouts.data]);
+  // Outfits live on the Fashion tab; the editor's Choose outfit lists them.
+  const outfits = useOutfits().data;
   // Captured once per mount: relative "edited … ago" labels don't need to tick.
   const [now] = useState(() => Date.now());
   const hashtags = useMemo(() => collectHashtags(all), [all]);
@@ -808,7 +804,7 @@ export function LoadoutsList({
         subclass={editorSubclass}
         weapons={editorWeapons}
         artifact={editorArtifact}
-        fashion={editorFashion && { ...editorFashion, outfits }}
+        fashion={editorFashion && editorMods ? { ...editorFashion, outfits } : undefined}
         busy={update.isPending}
         onSubmit={editLoadout}
       />
@@ -860,7 +856,8 @@ export function LoadoutsList({
           manifest={manifest}
           onOpenChange={(open) => !open && setDialog({ kind: "none" })}
           onResolved={(data) => {
-            setDimImport(data);
+            if (isFashionOnly(data.loadout) && onFashionImport) onFashionImport(data);
+            else setDimImport(data);
             setDialog({ kind: "none" });
           }}
         />

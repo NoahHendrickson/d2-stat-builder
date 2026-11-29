@@ -157,18 +157,19 @@ export function isFashionOnly(loadout: {
 }
 
 /** An outfit pick Choose outfit couldn't copy, and the piece it didn't fit (if any). */
+/** An outfit pick Choose outfit couldn't copy: it doesn't fit the loadout's piece. */
 export interface OutfitLeftOut {
   slot: ArmorSlot;
   hash: number;
-  /** The loadout's piece in that slot; absent when the loadout has none there. */
-  pieceName?: string;
+  pieceName: string;
 }
 
 /**
  * Choose outfit: copy an outfit's picks into a loadout's fashion. A slot the outfit leaves
- * unset keeps what the loadout has; a pick replaces the loadout's. A shader goes on any
- * piece with a shader socket; an ornament only where the loadout's piece can take it
- * (an exotic ornament on a legendary can't). What's left out comes back with why.
+ * unset keeps what the loadout has; a pick replaces the loadout's. A pick goes in where the
+ * loadout's piece can take it (an exotic ornament on a legendary can't), the same rule as
+ * apply. A slot the loadout leaves empty takes the picks as they are: Equip dresses what
+ * the character wears there, and skips what doesn't fit. What's left out comes back.
  */
 export function copyOutfit(
   manifest: Manifest,
@@ -185,8 +186,8 @@ export function copyOutfit(
     for (const kind of COSMETIC_KINDS) {
       const hash = picks[kind];
       if (hash === undefined) continue;
-      if (piece && cosmeticPlugFor(manifest, piece, hash) !== undefined) next[kind] = hash;
-      else leftOut.push({ slot, hash, ...(piece ? { pieceName: piece.name } : {}) });
+      if (!piece || cosmeticPlugFor(manifest, piece, hash) !== undefined) next[kind] = hash;
+      else leftOut.push({ slot, hash, pieceName: piece.name });
     }
     out = withSlotFashion(out, slot, next);
   }

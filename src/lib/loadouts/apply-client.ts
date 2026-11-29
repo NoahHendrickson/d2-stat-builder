@@ -10,10 +10,10 @@ import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import type { Manifest } from "@/lib/manifest/load";
 import { ABILITY_KINDS } from "@/lib/dim/subclasses";
 import { equipItemRef, vaultedNote } from "@/lib/bungie/equip-client";
-import { planSpares, type EquipItemState } from "@/lib/bungie/equip-plan";
+import { planSpares, type EquipItemState, type SpareItems } from "@/lib/bungie/equip-plan";
 import type { ItemResult, PlugRequest, PlugResult } from "@/lib/bungie/equip-server";
 import type { ResolvedLoadout } from "./resolve";
-import type { SavedLoadout } from "./types";
+import type { SavedLoadout, SavedLoadoutData } from "./types";
 import { planLoadoutPlugs, type ApplyPlan, type SubclassPlugGroup } from "./apply-plan";
 import { subclassOptions, selectedSubclassPlugs, subclassFragmentCapacity } from "./subclass";
 import { planPiecesFromArmor } from "./plan-pieces";
@@ -213,13 +213,6 @@ export async function applySavedLoadout({
   plan.skipped.push(...fashion.skipped);
   const targets: ApplyTargets = { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) };
 
-  // An outfit whose every pick was skipped has nothing to send; say why instead.
-  if (items.length === 0 && targetItems.length === 0) {
-    if (plan.skipped.length > 0) toast.warning("Nothing to apply", plan.skipped.join(". "));
-    else toast.info("Nothing to apply");
-    return null;
-  }
-
   const iconOf = (hash: number | undefined) =>
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.icon;
   const subclassDef = subclassItem
@@ -279,6 +272,131 @@ export async function applySavedLoadout({
     }
     return `${plugName(plug.plugItemHash)} → ${itemName(plug.itemInstanceId)}`;
   };
+  const run = await streamApply({
+    name: saved.loadout.name,
+    batch,
+    steps,
+    skipped: plan.skipped,
+    characterId: character.id,
+    items,
+    targets,
+    spares,
+    labelOf,
+    plugName,
+    iconOf,
+    pieceName,
+    queryClient,
+  });
+  if (!run) return null;
+  if (run.cancelled) return { plan, equip: [], plugs: [], inPlace: [], cancelled: true };
+  const outcome: ApplyOutcome = { plan, equip: run.equip, plugs: run.plugs, inPlace: run.inPlace };
+  if (!run.showCard && !batch) {
+    toastOutcome(outcome, [...pieces, ...equipWeapons], character, pieceName, run.labelFor);
+  }
+  return outcome;
+}
+
+/**
+ * Put an outfit (a loadout with only fashion) on what `character` wears now: cosmetic
+ * targets only, so nothing is equipped or moved. Skipped picks are listed on the card;
+ * with nothing left to send, a toast says why. Returns null when nothing was applied.
+ */
+export async function applyOutfit({
+  outfit,
+  character,
+  armory,
+  fashionUnlocks,
+  manifest,
+  queryClient,
+}: {
+  outfit: SavedLoadoutData;
+  character: ArmoryCharacter;
+  /** Every owned piece: the character's equipped ones are what the outfit dresses. */
+  armory: readonly ArmorPiece[];
+  fashionUnlocks?: ReadonlySet<number>;
+  manifest: Manifest;
+  queryClient: QueryClient;
+}): Promise<Pick<ApplyOutcome, "plugs" | "inPlace" | "cancelled"> | null> {
+  const fashion = planFashionApply({
+    modsByBucket: outfit.loadout.parameters.modsByBucket,
+    loadoutPieces: [],
+    owned: armory,
+    characterId: character.id,
+    manifest,
+    unlocks: fashionUnlocks,
+  });
+  if (fashion.targets.length === 0) {
+    toast.warning("Nothing to apply", fashion.skipped.join(". ") || undefined);
+    return null;
+  }
+  const names = new Map(armory.map((p) => [p.instanceId, p.name]));
+  const pieceName = (id: string) => names.get(id) ?? "a piece";
+  const plugName = (hash: number | undefined) =>
+    manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? `plug #${hash}`;
+  const run = await streamApply({
+    name: outfit.loadout.name,
+    steps: [],
+    skipped: fashion.skipped,
+    characterId: character.id,
+    items: [],
+    targets: { items: fashion.targets, costs: {} },
+    spares: {},
+    labelOf: (plug) => `${plugName(plug.plugItemHash)} → ${pieceName(plug.itemInstanceId)}`,
+    plugName,
+    iconOf: (hash) => manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.icon,
+    pieceName,
+    queryClient,
+  });
+  if (!run) return null;
+  return run.cancelled ? { plugs: [], inPlace: [], cancelled: true } : { plugs: run.plugs, inPlace: run.inPlace };
+}
+
+/** What came back from one apply request, before the caller adds its own plan. */
+interface StreamedApply {
+  equip: ItemResult[];
+  plugs: PlugResult[];
+  inPlace: PlugRequest[];
+  cancelled?: true;
+  /** The progress card was shown; without it the caller reports the result itself. */
+  showCard: boolean;
+  /** A plug step's name, with what the server said it replaces. */
+  labelFor: (plug: PlugRequest) => string;
+}
+
+/**
+ * POST one apply request and stream its progress into the apply card: shared by a saved
+ * loadout and an outfit. `steps` are the equip steps; the plug steps come from `targets`.
+ * Returns null when the request itself failed (the card or a toast already says why).
+ */
+async function streamApply({
+  name,
+  batch,
+  steps,
+  skipped,
+  characterId,
+  items,
+  targets,
+  spares,
+  labelOf,
+  plugName,
+  iconOf,
+  pieceName,
+  queryClient,
+}: {
+  name: string;
+  batch?: string;
+  steps: ApplyStep[];
+  skipped: string[];
+  characterId: string;
+  items: EquipItemState[];
+  targets: ApplyTargets;
+  spares: SpareItems;
+  labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
+  plugName: (hash: number | undefined) => string;
+  iconOf: (hash: number | undefined) => string | undefined;
+  pieceName: (id: string) => string;
+  queryClient: QueryClient;
+}): Promise<StreamedApply | null> {
   const plugStep = (plug: PlugRequest | PlannedPlug, status: ApplyStep["status"]): ApplyStep => ({
     id: plugStepId(plug),
     name: labelOf(plug),
@@ -309,7 +427,7 @@ export async function applySavedLoadout({
   };
   const session = showCard
     ? beginApplyProgress(
-        { name: saved.loadout.name, batch, steps, skipped: plan.skipped },
+        { name, batch, steps, skipped },
         requestCancel,
       )
     : 0;
@@ -325,7 +443,7 @@ export async function applySavedLoadout({
     res = await fetch("/api/bungie/apply-loadout", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ characterId: character.id, items, targets, spares, applyId }),
+      body: JSON.stringify({ characterId, items, targets, spares, applyId }),
     });
   } catch {
     failCard("Apply failed");
@@ -395,7 +513,7 @@ export async function applySavedLoadout({
 
   if (cancelled) {
     if (showCard) finishApplyProgress(session, "cancelled");
-    return { plan, equip: [], plugs: [], inPlace: [], cancelled: true };
+    return { equip: [], plugs: [], inPlace: [], cancelled: true, showCard, labelFor: labelOf };
   }
 
   // A server from before targets (an instant rollback) ignores them and sends no plan:
@@ -416,14 +534,11 @@ export async function applySavedLoadout({
     return null;
   }
 
-  const outcome: ApplyOutcome = { plan, equip, plugs: plugsOut, inPlace };
   if (showCard) finishApplyProgress(session, finishFromResults(equip, plugsOut));
-  else if (!batch) {
-    const labelFor = (p: PlugRequest) => labelOf(planned?.get(plugStepId(p)) ?? p);
-    toastOutcome(outcome, [...pieces, ...equipWeapons], character, pieceName, labelFor);
-  }
-  return outcome;
+  const labelFor = (p: PlugRequest) => labelOf(planned?.get(plugStepId(p)) ?? p);
+  return { equip, plugs: plugsOut, inPlace, showCard, labelFor };
 }
+
 
 
 function finishFromResults(

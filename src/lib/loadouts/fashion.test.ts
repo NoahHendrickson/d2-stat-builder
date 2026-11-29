@@ -116,7 +116,7 @@ describe("isFashionOnly and copyOutfit", () => {
     expect(isFashionOnly({ ...base, parameters: { mods: [5], modsByBucket: { [HELMET]: [1] } } })).toBe(false);
   });
 
-  test("copies picks, keeps unset slots, and leaves out an ornament the piece can't take", async () => {
+  test("copies picks, keeps unset slots, leaves out an ornament the piece can't take", async () => {
     const { copyOutfit } = await import("./fashion");
     // Only ORN_A fits the helmet; the shader socket takes anything (the fit check reads the plug set).
     const plugSets: Record<number, number[]> = { 1: [ORN_A], 2: [SHADER_A, SHADER_B] };
@@ -140,11 +140,9 @@ describe("isFashionOnly and copyOutfit", () => {
       { [HELMET]: [ORN_B, SHADER_B], [CHEST]: [ORN_A] },
       (slot) => (slot === "helmet" ? helmet : undefined),
     );
-    // The helmet keeps its ornament (ORN_B doesn't fit) and takes the outfit's shader.
-    expect(modsByBucket).toEqual({ [HELMET]: [ORN_A, SHADER_B], [CHEST]: [SHADER_A] });
-    expect(leftOut).toEqual([
-      { slot: "helmet", hash: ORN_B, pieceName: "Helm" },
-      { slot: "chest", hash: ORN_A },
-    ]);
+    // The helmet keeps its ornament (ORN_B doesn't fit) and takes the outfit's shader. The
+    // loadout has no chest piece, so the chest takes the pick: Equip dresses what's worn there.
+    expect(modsByBucket).toEqual({ [HELMET]: [ORN_A, SHADER_B], [CHEST]: [ORN_A, SHADER_A] });
+    expect(leftOut).toEqual([{ slot: "helmet", hash: ORN_B, pieceName: "Helm" }]);
   });
 });

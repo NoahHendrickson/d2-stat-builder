@@ -3,22 +3,27 @@
 import { useEffect } from "react";
 
 // Stops the player leaving a screen with unsaved work. The screen registers how to ask;
-// anything that navigates goes through `leaveOrAsk`. A module rather than a context
-// because only one screen can be holding unsaved work at a time.
+// anything that navigates goes through `leaveOrAsk`. A module rather than a context. Two
+// screens can hold unsaved work at once (tabs stay mounted), so each registers its own
+// entry and removes only that one; the newest asks first.
 
 type AskToLeave = (go: () => void) => void;
 
-let ask: AskToLeave | null = null;
+const asks: AskToLeave[] = [];
 
-/** Run `go` now, or hand it to the screen with unsaved work, which runs it if they discard. */
+/**
+ * Run `go` now, or hand it to the screens with unsaved work: each asks in turn (newest
+ * first), and `go` runs once all of them agree to discard.
+ */
 export function leaveOrAsk(go: () => void): void {
-  if (ask) ask(go);
-  else go();
+  const pending = [...asks].reverse();
+  const next = (i: number): void => (i < pending.length ? pending[i](() => next(i + 1)) : go());
+  next(0);
 }
 
 /** Whether leaving would have to ask first. */
 export function hasUnsavedChanges(): boolean {
-  return ask !== null;
+  return asks.length > 0;
 }
 
 /**
@@ -29,11 +34,12 @@ export function hasUnsavedChanges(): boolean {
 export function useUnsavedChangesGuard(unsaved: boolean, askToLeave: AskToLeave): void {
   useEffect(() => {
     if (!unsaved) return;
-    ask = askToLeave;
+    asks.push(askToLeave);
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => {
-      ask = null;
+      const i = asks.lastIndexOf(askToLeave);
+      if (i >= 0) asks.splice(i, 1);
       window.removeEventListener("beforeunload", warn);
     };
   }, [unsaved, askToLeave]);

@@ -20,43 +20,61 @@ export interface OutfitDraft {
   /** The exotic armor the outfit is built around; absent for one without (e.g. shaders only). */
   exoticHash?: number;
   modsByBucket?: ModsByBucket;
+  /**
+   * The row it came from, so a save keeps what the Fashion tab doesn't edit (a DIM
+   * loadout's notes, artifact perks, stat constraints…).
+   */
+  base?: SavedLoadoutData;
 }
 
-/** A saved outfit as a draft to edit. */
-export function outfitDraft(saved: SavedLoadout): OutfitDraft {
-  const { loadout } = saved;
+/** An outfit's row as a draft to edit; `id` is the saved row's (none for an import). */
+export function outfitDraft(data: SavedLoadoutData, id?: string): OutfitDraft {
+  const { loadout } = data;
   return {
-    id: saved.id,
+    ...(id ? { id } : {}),
     loadoutId: loadout.id,
     name: loadout.name,
     classType: loadout.classType,
     ...(loadout.parameters.exoticArmorHash ? { exoticHash: loadout.parameters.exoticArmorHash } : {}),
     ...(loadout.parameters.modsByBucket ? { modsByBucket: loadout.parameters.modsByBucket } : {}),
+    base: data,
   };
 }
 
-/** A shared or imported outfit as a new draft. */
+/** A saved outfit as a draft. */
+export const savedOutfitDraft = (saved: SavedLoadout): OutfitDraft => outfitDraft(saved, saved.id);
+
+/** A shared or imported outfit as a new draft, with its own loadout id. */
 export function importedOutfitDraft(data: SavedLoadoutData): OutfitDraft {
-  return { ...outfitDraft({ ...data, id: "", createdAt: 0, updatedAt: 0 }), id: undefined, loadoutId: crypto.randomUUID() };
+  return { ...outfitDraft(data), loadoutId: crypto.randomUUID() };
 }
 
-/** The row to store for a draft. Null while it has no fashion: an empty outfit isn't one. */
+/**
+ * The row to store for a draft: the row it came from (anything the tab doesn't edit stays),
+ * with the draft's name, class, exotic and fashion, and no items or mods. Null while it has
+ * no fashion: an empty outfit isn't one.
+ */
 export function outfitData(draft: OutfitDraft): SavedLoadoutData | null {
   if (!draft.modsByBucket || Object.keys(draft.modsByBucket).length === 0) return null;
+  const base = draft.base;
+  const parameters = {
+    ...base?.loadout.parameters,
+    mods: [],
+    assumeArmorMasterwork: base?.loadout.parameters.assumeArmorMasterwork ?? ASSUME_MASTERWORK_ALL,
+    modsByBucket: draft.modsByBucket,
+  };
+  if (draft.exoticHash) parameters.exoticArmorHash = draft.exoticHash;
+  else delete parameters.exoticArmorHash;
   return {
     version: LOADOUT_SCHEMA_VERSION,
     loadout: {
+      ...base?.loadout,
       id: draft.loadoutId,
       name: draft.name.trim().slice(0, MAX_NAME_LENGTH) || "Outfit",
       classType: draft.classType,
       equipped: [],
       unequipped: [],
-      parameters: {
-        mods: [],
-        assumeArmorMasterwork: ASSUME_MASTERWORK_ALL,
-        ...(draft.exoticHash ? { exoticArmorHash: draft.exoticHash } : {}),
-        modsByBucket: draft.modsByBucket,
-      },
+      parameters,
     },
   };
 }
@@ -64,7 +82,7 @@ export function outfitData(draft: OutfitDraft): SavedLoadoutData | null {
 /** Did the draft change from what's saved? A new draft always counts as changed. */
 export function outfitChanged(draft: OutfitDraft, saved: SavedLoadout | undefined): boolean {
   if (!saved) return true;
-  const before = outfitDraft(saved);
+  const before = savedOutfitDraft(saved);
   return (
     draft.name.trim() !== before.name ||
     draft.classType !== before.classType ||

@@ -9,6 +9,10 @@ import { COSMETIC_KINDS } from "@/lib/armory/cosmetics";
 import { loadoutFashion } from "@/lib/loadouts/fashion";
 import { fashionOptionFor } from "@/lib/loadouts/fashion-options";
 import type { SavedLoadout } from "@/lib/loadouts/types";
+import type { CosmeticPiece } from "@/lib/armory/cosmetics";
+import type { ArmorSlot } from "@/lib/armory/stats";
+import { copyOutfit, type ModsByBucket } from "@/lib/loadouts/fashion";
+import { toast } from "@/lib/toast";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { LOADOUT_SLOT_CLASS } from "@/components/loadouts/loadout-weapons-editor";
 import { ItemIcon } from "@/components/loadouts/item-icon";
@@ -34,24 +38,37 @@ export function OutfitIcons({ outfit, manifest }: { outfit: SavedLoadout; manife
 
 /**
  * The editor's Choose outfit slot: the Fashion tab's outfits for the loadout's class, plus
- * shader-only outfits for any class. Picking one copies its picks into the loadout (the
- * caller decides what fits); the loadout keeps no link to the outfit.
+ * shader-only outfits for any class. Picking one copies its picks into the loadout's fashion
+ * (copyOutfit) and says what was left out; the loadout keeps no link to the outfit.
  */
 export function ChooseOutfit({
   outfits,
-  classType,
-  exoticHash,
+  pieces,
+  modsByBucket,
   manifest,
-  onChoose,
+  onChange,
 }: {
   outfits: readonly SavedLoadout[];
-  classType: number | undefined;
-  /** The loadout's exotic: outfits built around it come first. */
-  exoticHash?: number;
+  /** The loadout's pieces: their class, exotic, and what fits them. */
+  pieces: readonly (CosmeticPiece & { slot: ArmorSlot; name: string; classType: number; isExotic: boolean })[];
+  modsByBucket: ModsByBucket | undefined;
   manifest: Manifest;
-  onChoose: (outfit: SavedLoadout) => void;
+  onChange: (next: ModsByBucket | undefined) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const classType = pieces[0]?.classType;
+  const exoticHash = pieces.find((p) => p.isExotic)?.itemHash;
+  const choose = (outfit: SavedLoadout) => {
+    const bySlot = new Map(pieces.map((p) => [p.slot, p]));
+    const result = copyOutfit(manifest, modsByBucket, outfit.loadout.parameters.modsByBucket, (slot) =>
+      bySlot.get(slot),
+    );
+    onChange(result.modsByBucket);
+    const nameOf = (hash: number) => fashionOptionFor(manifest, hash)?.name ?? "A cosmetic";
+    const left = result.leftOut.map((l) => `${nameOf(l.hash)} doesn't fit ${l.pieceName}`);
+    if (left.length > 0) toast.warning(`Copied ${outfit.loadout.name}, but left some out`, left.join(". "));
+    else toast.success(`Copied ${outfit.loadout.name}`, "Save to keep it");
+  };
   const options = useMemo(() => {
     // By name: a legacy and an Armor 3.0 copy of an exotic are the same exotic.
     const nameOf = (hash: number | undefined) =>
@@ -90,7 +107,7 @@ export function ChooseOutfit({
                 role="option"
                 aria-selected={false}
                 onClick={() => {
-                  onChoose(outfit);
+                  choose(outfit);
                   setOpen(false);
                 }}
                 className="hover:bg-foreground/6 focus-visible:bg-foreground/6 flex min-w-0 cursor-pointer flex-col gap-1 p-2 text-left outline-none"

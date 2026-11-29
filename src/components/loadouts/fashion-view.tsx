@@ -19,15 +19,15 @@ import { characterForClass, mostRecentCharacter } from "@/lib/armory/character-f
 import type { Manifest } from "@/lib/manifest/load";
 import { toast } from "@/lib/toast";
 import { useUnsavedChangesGuard } from "@/lib/navigation/unsaved-changes";
-import { applySavedLoadout } from "@/lib/loadouts/apply-client";
-import { isFashionOnly, loadoutFashion, withSlotFashion, type SlotFashion } from "@/lib/loadouts/fashion";
+import { applyOutfit } from "@/lib/loadouts/apply-client";
+import { loadoutFashion, withSlotFashion, type SlotFashion } from "@/lib/loadouts/fashion";
 import { fashionOptionsForSlot } from "@/lib/loadouts/fashion-options";
 import {
   fashionFromEquipped,
   importedOutfitDraft,
   outfitChanged,
   outfitData,
-  outfitDraft,
+  savedOutfitDraft,
   outfitSlotPieces,
   ownedExotics,
   wornExotic,
@@ -36,11 +36,11 @@ import {
 } from "@/lib/loadouts/outfits";
 import { OutfitExoticPicker } from "@/components/loadouts/outfit-exotic-picker";
 import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
-import { resolveLoadout } from "@/lib/loadouts/resolve";
 import { copyShareLink } from "@/lib/loadouts/share-client";
 import { uniqueLoadoutName } from "@/lib/loadouts/equipped-gear";
-import { transientLoadout, type SavedLoadout, type SavedLoadoutData } from "@/lib/loadouts/types";
-import { useLoadoutMutations, useLoadouts, withLoadoutToast } from "@/lib/loadouts/use-loadouts";
+import type { SavedLoadout, SavedLoadoutData } from "@/lib/loadouts/types";
+import { ANY_CLASS } from "@/lib/inventory/buckets";
+import { useLoadoutMutations, useOutfits, withLoadoutToast } from "@/lib/loadouts/use-loadouts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -56,7 +56,6 @@ import { OutfitIcons } from "@/components/loadouts/choose-outfit";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { cn } from "@/lib/utils";
 
-const ANY_CLASS = 3;
 const classLabel = (classType: number) => CLASS_NAMES[classType] ?? "Any class";
 
 /** Something that would throw the draft away, waiting for the player to confirm. */
@@ -83,13 +82,10 @@ export function FashionView({
   incoming?: SavedLoadoutData | null;
 }) {
   const queryClient = useQueryClient();
-  const loadouts = useLoadouts();
+  const loadouts = useOutfits();
   const { create, update, remove } = useLoadoutMutations();
   const outfits = useMemo(
-    () =>
-      (loadouts.data ?? [])
-        .filter((l) => isFashionOnly(l.loadout))
-        .sort((a, b) => a.loadout.name.localeCompare(b.loadout.name)),
+    () => [...(loadouts.data ?? [])].sort((a, b) => a.loadout.name.localeCompare(b.loadout.name)),
     [loadouts.data],
   );
 
@@ -110,7 +106,7 @@ export function FashionView({
   const [draftState, setDraft] = useState<OutfitDraft | null>(null);
   // With nothing open, the class's first outfit shows.
   const first = visible[0];
-  const draft = useMemo(() => draftState ?? (first ? outfitDraft(first) : null), [draftState, first]);
+  const draft = useMemo(() => draftState ?? (first ? savedOutfitDraft(first) : null), [draftState, first]);
   const [pending, setPending] = useState<Pending>(null);
   const [deleting, setDeleting] = useState<SavedLoadout | null>(null);
   const [saving, setSaving] = useState(false);
@@ -197,9 +193,9 @@ export function FashionView({
   };
   const open = (outfit: SavedLoadout) => {
     if (outfit.id === draft?.id) return;
-    guard(`open ${outfit.loadout.name}`, () => setDraft(outfitDraft(outfit)));
+    guard(`open ${outfit.loadout.name}`, () => setDraft(savedOutfitDraft(outfit)));
   };
-  const discard = () => setDraft(saved ? outfitDraft(saved) : first ? outfitDraft(first) : null);
+  const discard = () => setDraft(saved ? savedOutfitDraft(saved) : first ? savedOutfitDraft(first) : null);
   const setSlot = (slot: ArmorSlot, picks: SlotFashion) =>
     draft && setDraft({ ...draft, modsByBucket: withSlotFashion(draft.modsByBucket, slot, picks) });
   const copyFromEquipped = () => {
@@ -220,12 +216,14 @@ export function FashionView({
   const data = draft ? outfitData(draft) : null;
   const save = async () => {
     if (!draft || !data) return;
+    const sent = draft;
     setSaving(true);
     await withLoadoutToast(
       "Saving outfit",
-      () => (draft.id ? update.mutateAsync({ id: draft.id, data }) : create.mutateAsync(data)),
+      () => (sent.id ? update.mutateAsync({ id: sent.id, data }) : create.mutateAsync(data)),
       (row) => {
-        setDraft(outfitDraft(row));
+        // An edit made while it saved stays: only the row's id is taken.
+        setDraft((now) => (now === null || now === sent ? savedOutfitDraft(row) : { ...now, id: row.id, base: row }));
         return "Outfit saved";
       },
     );
@@ -236,13 +234,10 @@ export function FashionView({
     if (!draft || !data || !character) return;
     setApplying(true);
     try {
-      const outfit = transientLoadout(draft.id ?? draft.loadoutId, data);
-      const outcome = await applySavedLoadout({
-        saved: outfit,
-        resolved: resolveLoadout(outfit.loadout, new Map(), manifest),
+      const outcome = await applyOutfit({
+        outfit: data,
         character,
         armory: armory.pieces,
-        weapons: armory.weapons,
         fashionUnlocks: armory.fashionUnlocks,
         manifest,
         queryClient,
@@ -255,18 +250,19 @@ export function FashionView({
     }
   };
 
+  // Duplicate and Share act on what's on screen, unsaved edits included, so nothing is lost.
   const duplicate = () => {
-    if (!saved) return;
-    const name = uniqueLoadoutName(saved.loadout.name, outfits.map((o) => o.loadout.name));
-    const copy: SavedLoadoutData = { ...saved, loadout: { ...saved.loadout, id: crypto.randomUUID(), name } };
+    if (!data) return;
+    const name = uniqueLoadoutName(data.loadout.name, outfits.map((o) => o.loadout.name));
+    const copy: SavedLoadoutData = { ...data, loadout: { ...data.loadout, id: crypto.randomUUID(), name } };
     void withLoadoutToast("Duplicating outfit", () => create.mutateAsync(copy), (row) => {
-      setDraft(outfitDraft(row));
+      setDraft(savedOutfitDraft(row));
       return "Outfit duplicated";
     });
   };
   const share = () => {
-    if (!saved) return;
-    copyShareLink(window.location.origin, saved).then(
+    if (!data) return;
+    copyShareLink(window.location.origin, data).then(
       (longBecause) =>
         toast.success(
           "Share link copied",
@@ -336,7 +332,14 @@ export function FashionView({
             }
           />
           {loadouts.isLoading && <p className="text-muted-foreground px-1 text-sm">Loading outfits…</p>}
-          {!loadouts.isLoading && visible.length === 0 && (
+          {loadouts.isError && (
+            <p className="text-destructive px-1 text-sm">
+              {loadouts.error.notConfigured
+                ? "Loadout storage isn't configured — set DATABASE_URL"
+                : `Couldn't load your outfits: ${loadouts.error.message}`}
+            </p>
+          )}
+          {!loadouts.isLoading && !loadouts.isError && visible.length === 0 && (
             <p className="text-muted-foreground px-1 text-sm">
               No outfits yet. Start one from an exotic, then pick an ornament and a shader for each armor slot. Apply
               puts them on whatever you wear.
@@ -461,7 +464,11 @@ export function FashionView({
 
               <div className="flex flex-col gap-2">
                 {ARMOR_SLOTS.map((slot) => {
-                  const kinds = COSMETIC_KINDS.filter((k) => k === "shader" || classType !== ANY_CLASS);
+                  // An any-class outfit is shaders only, but one imported with an ornament
+                  // still shows it, so it can be seen and removed.
+                  const kinds = COSMETIC_KINDS.filter(
+                    (k) => k === "shader" || classType !== ANY_CLASS || fashion[slot]?.ornament !== undefined,
+                  );
                   // The outfit stands on its own: the exotic's slot shows the exotic, every other
                   // slot a legendary piece. What the character wears now only matters to Copy
                   // from equipped and Apply.
@@ -537,7 +544,7 @@ export function FashionView({
             const go = pending?.go;
             setPending(null);
             // Dropped now, so leaving doesn't ask again; whatever `go` opens replaces it.
-            setDraft(saved ? outfitDraft(saved) : null);
+            setDraft(saved ? savedOutfitDraft(saved) : null);
             go?.();
           }}
         />
@@ -547,6 +554,7 @@ export function FashionView({
           title="Delete outfit?"
           description={deleting ? `“${deleting.loadout.name}” will be removed. Loadouts it was copied into keep their fashion.` : undefined}
           confirmLabel="Delete"
+          busy={remove.isPending}
           onConfirm={confirmDelete}
         />
       </div>

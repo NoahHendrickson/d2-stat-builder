@@ -54,9 +54,12 @@ export function LoadoutsPage({
 
   // A shared or DIM outfit opened on the Conflux tab moves here.
   const [incomingOutfit, setIncomingOutfit] = useState<SavedLoadoutData | null>(null);
+  // Through leaveOrAsk, like any tab switch: unsaved work on another tab asks first.
   const openOutfit = useCallback((data: SavedLoadoutData) => {
-    setIncomingOutfit(data);
-    showView(FASHION_VIEW);
+    leaveOrAsk(() => {
+      setIncomingOutfit(data);
+      showView(FASHION_VIEW);
+    });
   }, []);
 
 

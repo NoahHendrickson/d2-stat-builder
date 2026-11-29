@@ -14,13 +14,10 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Cancel01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import {
-  SLOT_LABELS,
   STAT_DISPLAY_ORDER,
   STAT_LABELS,
   STAT_ORDER,
 } from "@/lib/armory/stats";
-import { toast } from "@/lib/toast";
-import { fashionOptionFor } from "@/lib/loadouts/fashion-options";
 import { ChooseOutfit } from "@/components/loadouts/choose-outfit";
 import { StatGlyph } from "@/components/stat-glyph";
 import { statIconsFromManifest } from "@/lib/manifest/stat-icons";
@@ -47,7 +44,6 @@ import {
   MAX_NAME_LENGTH,
   MAX_NOTES_LENGTH,
   type ModPlacement,
-  type SavedLoadout,
 } from "@/lib/loadouts/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -337,17 +333,6 @@ function EditorForm({
   onCancel,
 }: EditorProps) {
   const fashionEditor = useFashionEditor(fashion);
-  const chooseOutfit = (outfit: SavedLoadout) => {
-    if (!mods || !fashion) return;
-    const nameOf = (hash: number) => fashionOptionFor(fashion.manifest, hash)?.name ?? "A cosmetic";
-    const left = fashionEditor.chooseOutfit(outfit, mods.pieces).map((l) =>
-      l.pieceName
-        ? `${nameOf(l.hash)} doesn't fit ${l.pieceName}`
-        : `${nameOf(l.hash)}: no ${SLOT_LABELS[l.slot].toLowerCase()} in this loadout`,
-    );
-    if (left.length > 0) toast.warning(`Copied ${outfit.loadout.name}, but left some out`, left.join(". "));
-    else toast.success(`Copied ${outfit.loadout.name}`, "Save to keep it");
-  };
   const identityRef = useRef({ name: initialName, notes: initialNotes });
   const [nameValid, setNameValid] = useState(() => nameIsValid(initialName));
   const [modEditor, setModEditor] = useState<ModEditorState>(() => ({
@@ -593,13 +578,11 @@ function EditorForm({
         {description && !mods && (
           <p className="text-muted-foreground mb-3 text-xs">{description}</p>
         )}
-        {(weapons || artifact || (fashion?.outfits && mods)) && (
+        {(weapons || artifact || fashion?.outfits) && (
           // One row of equal equipment slots: kinetic, energy, power, artifact, outfit.
           <div
-            className={cn(
-              "grid shrink-0 grid-cols-1 gap-2 pb-2 sm:grid-cols-2",
-              fashion?.outfits && mods ? "xl:grid-cols-5" : "xl:grid-cols-4",
-            )}
+            className="grid shrink-0 grid-cols-1 gap-2 pb-2 sm:grid-cols-2 xl:grid-cols-[repeat(var(--slots),minmax(0,1fr))]"
+            style={{ "--slots": (weapons ? 3 : 0) + (artifact ? 1 : 0) + (fashion?.outfits ? 1 : 0) } as CSSProperties}
           >
             {weapons && (
               <LoadoutWeaponsEditor section={weapons} value={weaponPicks} onChange={setWeaponPicks} />
@@ -611,13 +594,13 @@ function EditorForm({
                 onChange={setArtifactPick}
               />
             )}
-            {fashion?.outfits && mods && (
+            {fashion?.outfits && (
               <ChooseOutfit
                 outfits={fashion.outfits}
-                classType={mods.pieces[0]?.classType}
-                exoticHash={mods.pieces.find((p) => p.isExotic)?.itemHash}
+                pieces={mods?.pieces ?? []}
+                modsByBucket={fashionEditor.modsByBucket}
                 manifest={fashion.manifest}
-                onChoose={chooseOutfit}
+                onChange={fashionEditor.setModsByBucket}
               />
             )}
           </div>
