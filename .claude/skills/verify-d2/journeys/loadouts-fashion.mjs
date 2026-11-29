@@ -125,8 +125,13 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
 
   await step("lo-fashion: Use what it wears clears a pick", async () => {
     await edit();
-    await page.click(cell("Ornament", "in this loadout"));
-    await page.click({ role: "button", name: "Use what it wears" });
+    // The drawer slides up as it opens; a click mid-slide can land beside the cell.
+    const use = { role: "button", name: "Use what it wears" };
+    for (let i = 0; i < 3 && !(await page.exists(use)); i++) {
+      await page.click(cell("Ornament", "in this loadout"));
+      await page.waitFor(use, { timeout: 1500 }).catch(() => {});
+    }
+    await page.click(use);
     await page.waitFor(cell("Ornament", "wearing now"));
     await page.click({ role: "button", name: "Save changes" }, { within: drawer });
     await app.toast(/Loadout updated/);
