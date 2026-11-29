@@ -18,6 +18,8 @@ import type {
   ResolvedWeaponItem,
 } from "@/lib/loadouts/resolve";
 import type { SavedLoadout } from "@/lib/loadouts/types";
+import type { SlotFashion } from "@/lib/loadouts/fashion";
+import { useLoadoutFashion } from "@/components/loadouts/use-loadout-fashion";
 import { archetypeStatIcon } from "@/lib/armory/archetypes";
 import { ArmorThumb } from "@/components/armor-thumb";
 import {
@@ -341,11 +343,14 @@ function PieceTile({ item, manifest }: { item: ResolvedArmorItem; manifest: Mani
 function PieceColumn({
   item,
   placement,
+  fashion,
   manifest,
   largeMods = false,
 }: {
   item: ResolvedArmorItem;
   placement: Record<number, number> | undefined;
+  /** The ornament and shader the loadout puts on this piece (only what it stores). */
+  fashion?: SlotFashion;
   manifest: Manifest;
   /** The box has the card's full width to share, so mods can run larger. */
   largeMods?: boolean;
@@ -412,6 +417,23 @@ function PieceColumn({
           </div>
         )}
       </div>
+      {fashion && (fashion.ornament !== undefined || fashion.shader !== undefined) && (
+        <div role="group" aria-label="Fashion" className="flex gap-1">
+          {[fashion.ornament, fashion.shader].map(
+            (hash) =>
+              hash !== undefined && (
+                <PlugIcon
+                  key={hash}
+                  hash={hash}
+                  manifest={manifest}
+                  size={24}
+                  sizeClassName="size-6"
+                  className="rounded-none"
+                />
+              ),
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -422,12 +444,14 @@ interface CardBodyProps {
   manifest: Manifest;
 }
 
-function armorColumns({ saved, resolved, manifest }: CardBodyProps, largeMods = false) {
+function ArmorColumns({ saved, resolved, manifest, largeMods = false }: CardBodyProps & { largeMods?: boolean }) {
+  const fashion = useLoadoutFashion(saved.loadout.parameters.modsByBucket, manifest);
   return resolved.armor.map((item, i) => (
     <PieceColumn
       key={`${item.ref.id ?? item.ref.hash}-${i}`}
       item={item}
       placement={item.ref.id ? saved.modPlacement?.[item.ref.id] : undefined}
+      fashion={item.slot ? fashion[item.slot] : undefined}
       manifest={manifest}
       largeMods={largeMods}
     />
@@ -483,7 +507,7 @@ export function LoadoutCardBody(props: CardBodyProps) {
             classType={saved.loadout.classType}
           />
         </div>
-        {armorColumns(props)}
+        <ArmorColumns {...props} />
         {hasWeapons && (
           <div
             role="group"
@@ -511,7 +535,7 @@ export function LoadoutCardBodyArmorFirst(props: CardBodyProps) {
         className="grid gap-2 max-md:gap-1.5 [grid-template-columns:repeat(var(--pieces),minmax(0,1fr))]"
         style={{ "--pieces": Math.max(resolved.armor.length, 1) } as CSSProperties}
       >
-        {armorColumns(props, true)}
+        <ArmorColumns {...props} largeMods />
       </div>
       {/* Five columns, so the row lines up with the armor above it. */}
       <div className="grid grid-cols-1 gap-2 @3xl:grid-cols-5">

@@ -1,13 +1,16 @@
 // "Update loadout" from the optimizer: put a fresh build's armor and stat mods into a
 // saved loadout while keeping everything the build doesn't decide — weapons, artifact
 // and its perks, other equipped items, mods that aren't stat, tuning or artifice mods,
-// and the subclass's Super, abilities and aspects. Runtime imports are relative so the
+// the subclass's Super, abilities and aspects, and the fashion. Runtime imports are relative so the
 // module runs under vitest.
 import { ARMOR_BUCKETS, plugKindForCategory } from "../armory/stats";
 import type { DimLoadout, DimLoadoutItem } from "../dim/loadout-link";
 import type { Manifest } from "../manifest/load";
 import { subclassFromItemHash } from "../dim/subclasses";
 import { subclassOptions, withSubclassPlugs } from "./subclass";
+import { fashionForPieces, type ModsByBucket } from "./fashion";
+import type { CosmeticPiece } from "../armory/cosmetics";
+import type { ArmorSlot } from "../armory/stats";
 
 export interface UpdateFromBuildLookups {
   /** True for an armor piece (the build replaces every one of them). */
@@ -16,6 +19,11 @@ export interface UpdateFromBuildLookups {
   isBuildMod: (hash: number) => boolean;
   /** `item` with its fragment sockets set to `hashes` (the rest emptied). */
   withFragments: (item: DimLoadoutItem, hashes: number[]) => DimLoadoutItem;
+  /**
+   * The saved fashion carried onto the build's armor: an ornament its new piece can't
+   * take is dropped. Absent: the fashion is kept as it is.
+   */
+  keepFashion?: (modsByBucket: ModsByBucket, armor: readonly DimLoadoutItem[]) => ModsByBucket | undefined;
 }
 
 /** The builder's subclass: which one, and the fragments its stat math used. */
@@ -37,7 +45,7 @@ export function mergeBuildIntoLoadout(
   existing: DimLoadout,
   build: DimLoadout,
   builderSubclass: BuilderSubclass | undefined,
-  { isArmor, isBuildMod, withFragments }: UpdateFromBuildLookups,
+  { isArmor, isBuildMod, withFragments, keepFashion }: UpdateFromBuildLookups,
 ): DimLoadout {
   const saved = existing.equipped.find(isSubclass);
   const carrier = build.equipped.find(isSubclass);
@@ -57,8 +65,13 @@ export function mergeBuildIntoLoadout(
   ];
   const artifactUnlocks =
     existing.parameters.artifactUnlocks ?? build.parameters.artifactUnlocks;
-  // A build card has no fashion; the saved loadout's ornaments and shaders stay.
-  const { modsByBucket } = existing.parameters;
+  // A build card has no fashion; the saved loadout's ornaments and shaders stay, minus
+  // an ornament a new piece can't take.
+  const savedFashion = existing.parameters.modsByBucket;
+  const modsByBucket =
+    savedFashion && keepFashion
+      ? keepFashion(savedFashion, build.equipped.filter(isArmor))
+      : savedFashion;
   return {
     ...build,
     id: existing.id,
@@ -78,6 +91,8 @@ export function updateLookups(
   manifest: Manifest,
   classType: number,
   isOwnedArmor: (instanceId: string) => boolean,
+  /** The live piece behind an instance id, so fashion can check what fits it. */
+  pieceOf?: (instanceId: string) => (CosmeticPiece & { slot: ArmorSlot }) | undefined,
 ): UpdateFromBuildLookups {
   const def = (hash: number) => manifest.def("DestinyInventoryItemDefinition", hash);
   return {
@@ -95,6 +110,14 @@ export function updateLookups(
       return subclass
         ? withSubclassPlugs(item, subclassOptions(manifest, classType, subclass).fragments, hashes)
         : item;
+    },
+    keepFashion: (modsByBucket, armor) => {
+      const bySlot = new Map<ArmorSlot, CosmeticPiece>();
+      for (const ref of armor) {
+        const piece = ref.id !== undefined ? pieceOf?.(ref.id) : undefined;
+        if (piece) bySlot.set(piece.slot, piece);
+      }
+      return fashionForPieces(manifest, modsByBucket, (slot) => bySlot.get(slot));
     },
   };
 }

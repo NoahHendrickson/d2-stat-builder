@@ -130,3 +130,51 @@ test("the saved loadout's fashion is kept", () => {
   });
   expect(mergeBuildIntoLoadout(existing, build, gunslinger, lookups).parameters).not.toHaveProperty("modsByBucket");
 });
+
+test("fashion is kept, minus an ornament the new piece can't take", () => {
+  const ORN = 701;
+  const EXOTIC_ORN = 702;
+  const SHADER = 801;
+  const fashionDefs: Record<number, object> = {
+    ...defs,
+    [ORN]: { plug: { plugCategoryIdentifier: "armor_skins_hunter_head" } },
+    [EXOTIC_ORN]: { plug: { plugCategoryIdentifier: "armor_skins_hunter_exotic_head" } },
+    [SHADER]: { plug: { plugCategoryIdentifier: "shader" } },
+  };
+  const fashionManifest = {
+    def: (table: string, hash: number) =>
+      table === "DestinyPlugSetDefinition"
+        ? hash === 9 && { reusablePlugItems: [{ plugItemHash: ORN }] }
+        : fashionDefs[hash],
+  } as unknown as Manifest;
+  const newHelmet = {
+    itemHash: 102,
+    slot: "helmet" as const,
+    cosmeticSockets: {
+      ornament: { index: 10, plugSetHash: 9, emptyPlugHash: 702981643 },
+      shader: { index: 4, emptyPlugHash: 4248210736 },
+    },
+  };
+  const withFashion = (hashes: number[]): DimLoadout => ({
+    ...existing,
+    parameters: { ...existing.parameters, modsByBucket: { [HELMET_BUCKET]: hashes } },
+  });
+  const fashionLookups = {
+    ...updateLookups(fashionManifest, 1, () => false, (id) => (id === "new-helmet" ? newHelmet : undefined)),
+    withFragments,
+  };
+
+  // The new helmet takes the universal ornament: everything stays.
+  expect(
+    mergeBuildIntoLoadout(withFashion([ORN, SHADER]), build, gunslinger, fashionLookups).parameters.modsByBucket,
+  ).toEqual({ [HELMET_BUCKET]: [ORN, SHADER] });
+  // An exotic ornament can't go on it: the shader stays, the ornament goes.
+  expect(
+    mergeBuildIntoLoadout(withFashion([EXOTIC_ORN, SHADER]), build, gunslinger, fashionLookups).parameters
+      .modsByBucket,
+  ).toEqual({ [HELMET_BUCKET]: [SHADER] });
+  // Without fashion, none appears.
+  expect(mergeBuildIntoLoadout(existing, build, gunslinger, fashionLookups).parameters).not.toHaveProperty(
+    "modsByBucket",
+  );
+});

@@ -70,6 +70,8 @@ export interface EditorCommitValues {
   /** Absent when the editor showed no artifact slot; null removes it. */
   artifact?: DimLoadoutItem | null;
   stats?: EditorTotals;
+  /** Absent when the editor showed no fashion: the stored fashion is kept. null clears it. */
+  modsByBucket?: Record<number, number[]> | null;
 }
 
 /**
@@ -103,6 +105,17 @@ export function commitLoadout(
         values.artifact ? [values.artifact] : [],
         (ref) => isLoadoutArtifactRef(manifest, ref),
       ),
+    };
+  }
+  if (values.modsByBucket !== undefined) {
+    const { modsByBucket: _old, ...parameters } = next.loadout.parameters;
+    void _old;
+    next = {
+      ...next,
+      loadout: {
+        ...next.loadout,
+        parameters: values.modsByBucket ? { ...parameters, modsByBucket: values.modsByBucket } : parameters,
+      },
     };
   }
   if (values.placement !== undefined) {

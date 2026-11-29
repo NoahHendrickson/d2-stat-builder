@@ -33,6 +33,8 @@ const LIVE_COMPONENTS = [300, 305] as DestinyComponentType[];
 
 export const NOT_STUCK_MESSAGE =
   "Bungie accepted it, but it didn't stay in the socket — apply again";
+/** A fashion socket that holds a plug Bungie protects: it's left as it is. */
+export const KEPT_MESSAGE = "Left as it is — what it wears now couldn't be put back once replaced";
 export const UNCHECKED_MESSAGE =
   "Bungie accepted it, but couldn't show whether it went in — refresh your gear to check";
 
@@ -109,7 +111,7 @@ export interface PlugOutcome {
   retried: boolean;
   /** Absent when the insert failed before anything could be checked, or was skipped. */
   checkedBy?: CheckedBy;
-  /** Not attempted: the item's equip failed. */
+  /** Not attempted: the item's equip failed, or the socket holds a protected plug. */
   skipped?: true;
 }
 
@@ -169,6 +171,7 @@ const SKIPPED_ITEM: Record<ItemTarget["kind"], string> = {
   armor: "its armor piece",
   subclass: "the subclass",
   artifact: "the artifact",
+  cosmetic: "its armor piece",
 };
 
 /**
@@ -181,6 +184,7 @@ export async function applyPlugTargets({
   targets,
   membershipId,
   skip,
+  protectedPlugs,
   onPlanned,
   onOutcome,
   onProgress,
@@ -189,6 +193,8 @@ export async function applyPlugTargets({
   targets: ApplyTargets;
   membershipId: string;
   skip: ReadonlyMap<string, string>;
+  /** Plugs a fashion insert must never replace (see planFromLive). */
+  protectedPlugs?: ReadonlySet<number>;
   onPlanned?: (plan: LivePlan) => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
@@ -196,7 +202,7 @@ export async function applyPlugTargets({
   const { http, membershipType } = inserter;
   const read = (ids: string[]) => readLiveItems({ http, membershipType, membershipId, itemInstanceIds: ids });
   const live = await read(targets.items.map((t) => t.itemInstanceId));
-  const plan = planFromLive(targets, (id) => live.get(id));
+  const plan = planFromLive(targets, (id) => live.get(id), protectedPlugs);
   onPlanned?.(plan);
 
   const insert = plugInserter(inserter);
@@ -236,11 +242,14 @@ export async function applyPlugTargets({
 
   const kindOf = new Map(targets.items.map((t) => [t.itemInstanceId, t.kind]));
   const outcomes: PlugOutcome[] = [];
-  for (const { itemInstanceId, socketIndex, plugItemHash } of plan.plugs) {
+  for (const { itemInstanceId, socketIndex, plugItemHash, keep } of plan.plugs) {
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const reason = skip.get(itemInstanceId);
     let outcome: PlugOutcome;
-    if (reason === undefined) outcome = await attemptPlug(plug);
+    if (keep) {
+      onProgress?.({ phase: "start", plug });
+      outcome = { result: failed(plug, KEPT_MESSAGE), retried: false, skipped: true };
+    } else if (reason === undefined) outcome = await attemptPlug(plug);
     else {
       onProgress?.({ phase: "start", plug });
       const what = SKIPPED_ITEM[kindOf.get(itemInstanceId) ?? "armor"];

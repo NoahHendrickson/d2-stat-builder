@@ -57,6 +57,14 @@ describe("parseApplyTargets", () => {
     expect(parse({ items: [] })).toEqual({ items: [], costs: {} });
   });
 
+  test("a cosmetic target may name a piece that also has an armor target", () => {
+    const cosmetic = { kind: "cosmetic", itemInstanceId: armor.itemInstanceId, sockets: [{ index: 4, plug: 5, current: 6 }] };
+    expect(parse({ items: [armor, cosmetic] })?.items).toHaveLength(2);
+    expect(parse({ items: [cosmetic, cosmetic] })).toBeNull();
+    expect(parse({ items: [{ ...cosmetic, sockets: [{ index: 4 }] }] })).toBeNull(); // no plug
+    expect(parse({ items: [{ ...cosmetic, sockets: [{ index: 4, plug: -1 }] }] })).toBeNull();
+  });
+
   test("rejects malformed, oversized, or repeated items", () => {
     expect(parse(null)).toBeNull();
     expect(parse({ items: [{ ...armor, kind: "weapon" }] })).toBeNull();

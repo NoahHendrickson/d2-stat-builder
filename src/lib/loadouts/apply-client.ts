@@ -20,6 +20,7 @@ import { planPiecesFromArmor } from "./plan-pieces";
 import { plugInfoFromManifest } from "./plug-info";
 import { planExoticWeaponSwap } from "./weapons";
 import { planArtifactApply } from "./artifact-apply";
+import { planFashionApply, type FashionApplyPiece } from "./fashion-apply";
 import {
   armorTargets,
   artifactTarget,
@@ -69,6 +70,7 @@ export async function applySavedLoadout({
   character,
   armory,
   weapons: ownedWeapons = [],
+  fashionUnlocks,
   manifest,
   queryClient,
   batch,
@@ -80,6 +82,8 @@ export async function applySavedLoadout({
   armory: Iterable<ArmorPiece>;
   /** Every owned weapon — the same for weapon slots, plus the exotic swap (see below). */
   weapons?: readonly LoadoutWeapon[];
+  /** Unlocked ornaments and shaders (Armory.fashionUnlocks); fashion not in it is skipped. */
+  fashionUnlocks?: ReadonlySet<number>;
   manifest: Manifest;
   queryClient: QueryClient;
   /**
@@ -195,6 +199,21 @@ export async function applySavedLoadout({
   }
   const artifact = artifactTarget(artifactPlan);
   if (artifact) targetItems.push(artifact);
+  // Fashion goes last: it changes no stats, so if time runs short it's what gets cut. It
+  // goes on the loadout's own pieces, or what the character wears in a slot it leaves empty.
+  const fashionPieces: Partial<Record<FashionApplyPiece["slot"], FashionApplyPiece>> = {};
+  for (const p of owned) {
+    if (p.location === "equipped" && p.characterId === character.id) fashionPieces[p.slot] = p;
+  }
+  for (const p of pieces) fashionPieces[p.slot] = p;
+  const fashion = planFashionApply({
+    modsByBucket: saved.loadout.parameters.modsByBucket,
+    pieces: fashionPieces,
+    manifest,
+    unlocks: fashionUnlocks,
+  });
+  targetItems.push(...fashion.targets);
+  plan.skipped.push(...fashion.skipped);
   const targets: ApplyTargets = { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) };
 
   const iconOf = (hash: number | undefined) =>

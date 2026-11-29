@@ -392,3 +392,55 @@ describe("checking each insert stayed in", () => {
     expect(out.summary).toMatchObject({ retried: 0, failed: 1, codes: { 1676: 1 } });
   });
 });
+
+describe("fashion", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    getItem.mockReset();
+    insertSocketPlugFree.mockReset();
+  });
+
+  test("a protected shader is kept and reported; the rest goes in", async () => {
+    const COBALT = 3110332187;
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, COBALT, 0] } };
+    fakeBungie(real);
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: "2305843009200000000",
+      targets: {
+        items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }, { index: 3, plug: 901 }] }],
+        costs: {},
+      },
+      skip: new Map(),
+      protectedPlugs: new Set([COBALT]),
+    });
+    await vi.runAllTimersAsync();
+    const { outcomes } = await run;
+    expect(outcomes.map((o) => [o.result.plugItemHash, o.result.ok, o.skipped ?? false])).toEqual([
+      [900, false, true],
+      [901, true, false],
+    ]);
+    expect(outcomes[0].result.message).toMatch(/couldn't be put back/);
+    expect(real[HELMET].sockets).toEqual([E_GEN, E_HEAD, COBALT, 901]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
+  });
+
+  test("fashion on a piece whose equip failed is skipped", async () => {
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 0] } };
+    fakeBungie(real);
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: "2305843009200000000",
+      targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }] }], costs: {} },
+      skip: new Map([[HELMET, "Vault full"]]),
+    });
+    await vi.runAllTimersAsync();
+    const { outcomes } = await run;
+    expect(outcomes[0].result.message).toBe("Skipped — its armor piece wasn't equipped (Vault full)");
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+  });
+});

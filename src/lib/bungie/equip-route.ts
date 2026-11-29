@@ -15,6 +15,7 @@ import type {
   ApplyTargets,
   ArmorSocketTarget,
   ArtifactSocketTarget,
+  CosmeticSocketTarget,
   ItemTarget,
   SubclassGroupTarget,
 } from "../loadouts/apply-targets";
@@ -124,6 +125,13 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
             optional(s.current, isHash),
         )
       );
+    case "cosmetic":
+      return (
+        list(t.sockets) &&
+        (t.sockets as Partial<CosmeticSocketTarget>[]).every(
+          (s) => isIndex(s?.index) && isHash(s.plug) && optional(s.current, isHash),
+        )
+      );
     case "artifact":
       return (
         list(t.sockets) &&
@@ -157,13 +165,14 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
 
 /**
  * Validate the apply route's socket targets (see apply-targets.ts); null if malformed,
- * oversized, or naming one item twice.
+ * oversized, or naming one item twice for the same kind. A piece may have both an armor
+ * (mods) and a cosmetic (fashion) target.
  */
 export function parseApplyTargets(v: unknown, { maxItems }: { maxItems: number }): ApplyTargets | null {
   const t = v as Partial<ApplyTargets> | null;
   if (!t || typeof t !== "object" || !Array.isArray(t.items) || t.items.length > maxItems) return null;
   if (!t.items.every((item) => isItemTarget(item as Partial<ItemTarget>))) return null;
-  const ids = t.items.map((item) => item.itemInstanceId);
+  const ids = t.items.map((item) => `${item.kind}:${item.itemInstanceId}`);
   if (new Set(ids).size !== ids.length) return null;
   const costs = t.costs ?? {};
   if (!costs || typeof costs !== "object" || Array.isArray(costs)) return null;

@@ -67,6 +67,7 @@ export const LoadoutRow = memo(function LoadoutRow({
   pieceMap,
   weaponMap,
   weapons,
+  fashionUnlocks,
   provisional = false,
   setRunning = false,
   manifest,
@@ -92,6 +93,8 @@ export const LoadoutRow = memo(function LoadoutRow({
   weaponMap: ReadonlyMap<string, LoadoutWeapon>;
   /** Every owned weapon, for making room and swapping an equipped exotic on equip. */
   weapons?: readonly LoadoutWeapon[];
+  /** Unlocked ornaments and shaders, so Equip skips fashion that can't go in. */
+  fashionUnlocks?: ReadonlySet<number>;
   /** The pieces are last visit's copy; Equip waits for the live profile. */
   provisional?: boolean;
   /** An activity set is equipping gear; another apply now would fight it. */
@@ -153,6 +156,7 @@ export const LoadoutRow = memo(function LoadoutRow({
         character: targetCharacter,
         armory: pieceMap.values(),
         weapons,
+        fashionUnlocks,
         manifest,
         queryClient,
       };

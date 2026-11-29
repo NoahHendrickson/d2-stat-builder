@@ -74,10 +74,29 @@ export interface ArtifactTarget {
   sockets: ArtifactSocketTarget[];
 }
 
-export type ItemTarget = ArmorTarget | SubclassTarget | ArtifactTarget;
+export interface CosmeticSocketTarget {
+  index: number;
+  /** The ornament or shader the socket should end with. */
+  plug: number;
+  /** The client's copy of the socket's plug. Used only when the live read fails. */
+  current?: number;
+}
+
+/**
+ * A piece's ornament and shader sockets (fashion). Kept apart from its `armor` target, which
+ * may name the same piece: cosmetics cost no energy, take no part in clearing leftover
+ * mods, and run after every mod, subclass and artifact insert.
+ */
+export interface CosmeticTarget {
+  kind: "cosmetic";
+  itemInstanceId: string;
+  sockets: CosmeticSocketTarget[];
+}
+
+export type ItemTarget = ArmorTarget | SubclassTarget | ArtifactTarget | CosmeticTarget;
 
 export interface ApplyTargets {
-  /** Armor first, then the subclass, then the artifact: the order the inserts run in. */
+  /** Armor first, then the subclass, the artifact, then fashion: the order the inserts run in. */
   items: ItemTarget[];
   /**
    * Armor energy per plug hash, for every plug with a cost that a targeted armor socket
@@ -101,6 +120,11 @@ export interface PlannedPlug extends PlugRequest {
   current?: number;
   /** The insert empties the socket: a leftover mod is removed, or a perk is freed to move. */
   clear?: true;
+  /**
+   * Not sent: the socket holds a plug Bungie protects (it couldn't be put back once
+   * replaced). Reported as skipped, with the plug it keeps in `current`.
+   */
+  keep?: true;
 }
 
 export interface LivePlan {
@@ -177,6 +201,29 @@ function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost): ItemPlan {
   };
 }
 
+/**
+ * Fashion: each socket gets its plug unless it already has it, or holds a plug Bungie
+ * protects (`isProtected`), which is never overwritten.
+ */
+function planCosmetic(
+  target: CosmeticTarget,
+  item: LiveItem,
+  isProtected: (hash: number) => boolean,
+): ItemPlan {
+  const id = target.itemInstanceId;
+  const out: ItemPlan = { freeing: [], using: [], inPlace: [] };
+  for (const s of target.sockets) {
+    const current = item.sockets[s.index]?.plugHash || undefined;
+    if (current === s.plug) {
+      out.inPlace.push({ itemInstanceId: id, socketIndex: s.index, plugItemHash: s.plug });
+      continue;
+    }
+    const plug = planned(id, s.index, s.plug, current, false);
+    out.using.push(current !== undefined && isProtected(current) ? { ...plug, keep: true } : plug);
+  }
+  return out;
+}
+
 function planSubclass(target: SubclassTarget, item: LiveItem): ItemPlan {
   const id = target.itemInstanceId;
   const groups = target.groups.map((g) => {
@@ -225,12 +272,14 @@ function planArtifact(target: ArtifactTarget, item: LiveItem): ItemPlan {
  * The inserts that bring every target item to its target, from each item's live sockets
  * (`live` returns undefined for an item Bungie didn't return: it is planned from the
  * client's copy instead). Every piece's energy-freeing inserts run before any that use
- * energy, then the rest in item order (armor, subclass, artifact): the order the client
- * planner used.
+ * energy, then the rest in item order (armor, subclass, artifact, fashion): the order the
+ * client planner used.
  */
 export function planFromLive(
   targets: ApplyTargets,
   live: (itemInstanceId: string) => LiveItem | undefined,
+  /** Plugs Bungie won't let a free insert replace (destiny2CoreSettings); fashion keeps them. */
+  protectedPlugs: ReadonlySet<number> = new Set(),
 ): LivePlan {
   const cost: Cost = (h) => (h === undefined ? 0 : (targets.costs[h] ?? 0));
   const out: LivePlan & { using: PlannedPlug[] } = { plugs: [], using: [], inPlace: [], fromSnapshot: [], overEnergy: [] };
@@ -242,7 +291,9 @@ export function planFromLive(
         ? planArmor(target, item, cost)
         : target.kind === "subclass"
           ? planSubclass(target, item)
-          : planArtifact(target, item);
+          : target.kind === "cosmetic"
+            ? planCosmetic(target, item, (h) => protectedPlugs.has(h))
+            : planArtifact(target, item);
     out.plugs.push(...plan.freeing);
     out.using.push(...plan.using);
     if (plan.overEnergy) out.overEnergy.push(target.itemInstanceId);

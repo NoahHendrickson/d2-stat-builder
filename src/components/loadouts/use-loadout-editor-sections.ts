@@ -77,5 +77,17 @@ export function useLoadoutEditorSections(
     };
   }, [data, manifest]);
 
-  return { weapons, artifact, subclass };
+  const fashion = useMemo(
+    () =>
+      data
+        ? {
+            manifest,
+            unlocks: armory.fashionUnlocks,
+            initial: data.loadout.parameters.modsByBucket,
+          }
+        : undefined,
+    [data, manifest, armory.fashionUnlocks],
+  );
+
+  return { weapons, artifact, subclass, fashion };
 }

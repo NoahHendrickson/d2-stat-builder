@@ -2,12 +2,10 @@
 
 import { memo, useCallback, useMemo } from "react";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
-import Image from "next/image";
 import { armorPipTier, type ArmorPiece, type ArmorSocket } from "@/lib/armory/normalize";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
 import { SLOT_LABELS } from "@/lib/armory/stats";
-import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
-import { ArmorThumb, ItemWatermark } from "@/components/armor-thumb";
+import { ArmorThumb } from "@/components/armor-thumb";
 import { PowerValue } from "@/components/power-value";
 import type { ModOption, ModOptionCatalog } from "@/lib/loadouts/mod-options";
 import {
@@ -18,6 +16,10 @@ import {
 } from "@/lib/loadouts/mod-placement";
 import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
+import { ItemIcon } from "@/components/loadouts/item-icon";
+import { PieceFashion, type PieceFashionProps } from "@/components/loadouts/piece-fashion";
+
+export { ItemIcon };
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL: Record<ArmorSocket["kind"], string> = {
@@ -26,53 +28,6 @@ const KIND_LABEL: Record<ArmorSocket["kind"], string> = {
   tuning: "Tuning",
   artifice: "Artifice",
 };
-
-/** A Bungie icon, or a muted square when the item has none. */
-export function ItemIcon({
-  icon,
-  watermark,
-  className,
-  size = 32,
-}: {
-  icon?: string;
-  watermark?: string;
-  className?: string;
-  size?: 24 | 32 | 40 | 48 | 64;
-}) {
-  const sizeClass =
-    size === 64
-      ? "size-16"
-      : size === 48
-        ? "size-12"
-        : size === 40
-          ? "size-10"
-          : size === 24
-            ? "size-6"
-            : "size-8";
-  return (
-    <span
-      className={cn(
-        "relative inline-block shrink-0 overflow-hidden rounded-none",
-        sizeClass,
-        className,
-      )}
-    >
-      {icon ? (
-        <Image
-          src={`${BUNGIE_IMAGE_BASE}${icon}`}
-          alt=""
-          width={size}
-          height={size}
-          className="size-full"
-          unoptimized
-        />
-      ) : (
-        <span className="bg-muted block size-full" aria-hidden />
-      )}
-      {watermark && <ItemWatermark watermark={watermark} />}
-    </span>
-  );
-}
 
 /** Square piece art: watermark when supplied, pip rail from gear tier, gold frame when fully masterworked. */
 function PieceThumb({ piece }: { piece: ArmorPiece }) {
@@ -318,6 +273,8 @@ export const PiecePanel = memo(function PiecePanel({
   problems,
   costOf,
   onChange,
+  fashion,
+  fashionPicks,
 }: {
   piece: ArmorPiece;
   catalog: ModOptionCatalog;
@@ -326,6 +283,10 @@ export const PiecePanel = memo(function PiecePanel({
   problems: ReadonlyMap<number | string, string>;
   costOf: (hash: number) => number;
   onChange: (instanceId: string, update: PieceChosenUpdate) => void;
+  /** Fashion's shared setup (keep it stable so the panel stays memoized); absent: no fashion row. */
+  fashion?: Omit<PieceFashionProps, "piece" | "picks">;
+  /** What the loadout stores for this piece's ornament and shader. */
+  fashionPicks?: PieceFashionProps["picks"];
 }) {
   const handleChange = useCallback(
     (update: PieceChosenUpdate) => onChange(piece.instanceId, update),
@@ -401,6 +362,7 @@ export const PiecePanel = memo(function PiecePanel({
             />
           ))
         )}
+        {fashion && <PieceFashion piece={piece} picks={fashionPicks} {...fashion} />}
       </div>
     </section>
   );

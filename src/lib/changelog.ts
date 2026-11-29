@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-11-29",
+    changes: [
+      "Loadouts: set an ornament and shader for each armor piece in Edit, and Equip puts them on along with the mods.",
+    ],
+  },
+  {
     date: "2026-11-27",
     changes: [
       "Weapon search: Popularity shows which masterwork players have on each weapon.",

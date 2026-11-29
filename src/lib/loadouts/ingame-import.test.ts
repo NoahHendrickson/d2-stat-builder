@@ -257,3 +257,46 @@ test("slotItemOrder lists subclass, weapons, armor, then the artifact", () => {
   hashes.sort((a, b) => slotItemOrder(manifest, a) - slotItemOrder(manifest, b));
   expect(hashes).toEqual([STRIKER, 700, 701, 900, 903, 1000]);
 });
+
+describe("fashion from an in-game slot", () => {
+  items[850] = item("An ornament", { plug: { plugCategoryIdentifier: "armor_skins_titan_head" } });
+  const dressed = (p: ArmorPiece): ArmorPiece => ({
+    ...p,
+    cosmeticSockets: {
+      shader: { index: 5, plugHash: 1, emptyPlugHash: 4248210736 },
+      ornament: { index: 6, plugHash: 2, emptyPlugHash: 702981643 },
+    },
+  });
+  const dressedMap = new Map(pieces.map((p) => [p.instanceId, dressed(p)]));
+  const data = inGameSlotToLoadout({
+    slot: {
+      ...slot,
+      items: [
+        // The slot names both cosmetics on the helmet, only the shader on the arms.
+        { itemInstanceId: "helmet", itemHash: 900, plugs: { 5: 802, 6: 850 } },
+        { itemInstanceId: "arms", itemHash: 901, plugs: { 5: 802 } },
+        // A plug of the wrong kind in a cosmetic socket isn't fashion.
+        { itemInstanceId: "chest", itemHash: 902, plugs: { 5: 850 } },
+      ],
+    },
+    name: "Look",
+    classType: 0,
+    pieceMap: dressedMap,
+    weaponMap,
+    manifest,
+  });
+
+  test("the slot's ornaments and shaders become the loadout's fashion, by bucket", () => {
+    expect(data.loadout.parameters.modsByBucket).toEqual({
+      [SLOT_BUCKETS.helmet]: [850, 802],
+      [SLOT_BUCKETS.arms]: [802],
+    });
+    // Cosmetics never become mods.
+    expect(data.loadout.parameters.mods).not.toContain(802);
+  });
+
+  test("a slot without cosmetics leaves the loadout with no fashion", () => {
+    const plain = inGameSlotToLoadout({ slot, name: "Raid", classType: 0, pieceMap: dressedMap, weaponMap, manifest });
+    expect(plain.loadout.parameters).not.toHaveProperty("modsByBucket");
+  });
+});

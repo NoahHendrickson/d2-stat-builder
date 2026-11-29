@@ -466,6 +466,7 @@ export function LoadoutsList({
     weapons: editorWeapons,
     artifact: editorArtifact,
     subclass: editorSubclass,
+    fashion: editorFashion,
   } = useLoadoutEditorSections(editorLoadout, armory, pieceMap, manifest);
   const importSubclass = useMemo(() => {
     if (!importData || importData.loadout.classType >= 3) return undefined;
@@ -739,6 +740,7 @@ export function LoadoutsList({
                         pieceMap={pieceMap}
                         weaponMap={weaponMap}
                         weapons={armory.weapons}
+                        fashionUnlocks={armory.fashionUnlocks}
                         provisional={provisional}
                         setRunning={setRun !== null}
                         manifest={manifest}
@@ -785,6 +787,7 @@ export function LoadoutsList({
         subclass={editorSubclass}
         weapons={editorWeapons}
         artifact={editorArtifact}
+        fashion={editorFashion}
         busy={update.isPending}
         onSubmit={editLoadout}
       />

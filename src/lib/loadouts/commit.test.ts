@@ -148,3 +148,21 @@ test("commitLoadout swaps weapon and artifact refs, keeping armor", () => {
     { id: "rocket", hash: 2 },
   ]);
 });
+
+test("commitLoadout stores, replaces, clears or keeps the fashion", () => {
+  const HELMET = 3448274439;
+  const dressed = (): SavedLoadoutData => {
+    const d = data();
+    d.loadout.parameters.modsByBucket = { [HELMET]: [1, 2] };
+    return d;
+  };
+  const manifest = {} as Manifest;
+  expect(commitLoadout(data(), manifest, { modsByBucket: { [HELMET]: [5] } }).loadout.parameters.modsByBucket).toEqual(
+    { [HELMET]: [5] },
+  );
+  expect(commitLoadout(dressed(), manifest, { modsByBucket: null }).loadout.parameters).not.toHaveProperty(
+    "modsByBucket",
+  );
+  // An editor without a fashion row leaves it as it is.
+  expect(commitLoadout(dressed(), manifest, {}).loadout.parameters.modsByBucket).toEqual({ [HELMET]: [1, 2] });
+});

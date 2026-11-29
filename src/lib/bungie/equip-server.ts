@@ -101,11 +101,12 @@ function pullMessage(message: string): string {
  */
 const PLUG_MESSAGES: Record<number, string> = {
   1623: "Item not found — refresh your gear", // DestinyItemNotFound
-  1671: "Can't change mods during an activity — go to orbit or a social space", // DestinyCannotPerformActionAtThisLocation
-  1676: "That mod can't go in that socket (or there isn't enough armor energy)", // DestinyFailedPlugInsertionRules
+  1663: "Bungie won't allow that change on this item right now — try it in-game", // DestinyItemActionForbidden
+  1671: "Can't change mods or cosmetics during an activity — go to orbit or a social space", // DestinyCannotPerformActionAtThisLocation
+  1676: "That mod or cosmetic can't go in that socket (or there isn't enough armor energy)", // DestinyFailedPlugInsertionRules
   1677: "Socket not found — refresh your gear", // DestinySocketNotFound
   1678: "Socket is locked — unlock it in-game first (e.g. a fragment slot)", // DestinySocketActionNotAllowed
-  1680: "You don't own that mod (or it isn't unlocked this season)", // DestinyPlugItemNotAvailable
+  1680: "You don't own that mod or cosmetic (or it isn't unlocked this season)", // DestinyPlugItemNotAvailable
 };
 /** A plug left over when `insertPlugs` hits its deadline. */
 const OUT_OF_TIME_MESSAGE = "Not attempted — the apply ran out of time. Apply again to finish";

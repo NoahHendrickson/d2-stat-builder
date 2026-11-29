@@ -225,7 +225,12 @@ export function BuildActions({
       subclass?.itemHash !== undefined
         ? { itemHash: subclass.itemHash, fragmentHashes: subclass.fragmentHashes }
         : undefined,
-      updateLookups(manifest, dim.classType, (id) => pieceMap.has(id)),
+      updateLookups(
+        manifest,
+        dim.classType,
+        (id) => pieceMap.has(id),
+        (id) => pieceMap.get(id),
+      ),
     );
   };
 

@@ -43,6 +43,10 @@ export function equippedGearItems(
     if (!onCharacter(p)) continue;
     const plugs: Record<number, number> = {};
     for (const socket of p.armorSockets ?? []) if (socket.plugHash !== undefined) plugs[socket.index] = socket.plugHash;
+    // The worn ornament and shader too: a save of what's equipped is a snapshot of the look.
+    for (const socket of Object.values(p.cosmeticSockets ?? {})) {
+      if (socket.plugHash !== undefined) plugs[socket.index] = socket.plugHash;
+    }
     items.push({ itemInstanceId: p.instanceId, itemHash: p.itemHash, plugs });
   }
   const artifact = character.artifacts?.find((a) => a.equipped);

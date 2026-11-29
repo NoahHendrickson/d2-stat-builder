@@ -14,6 +14,7 @@ import {
   stageAndEquip,
   type ApplyStreamEvent,
 } from "@/lib/bungie/equip-server";
+import { protectedPlugHashes } from "@/lib/bungie/protected-plugs";
 import { getValidAccessToken, readUser } from "@/lib/bungie/session";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 import { isApplyCancelled, isApplyId } from "@/lib/loadouts/apply-cancel-store";
@@ -42,6 +43,11 @@ const PLUG_DEADLINE_MS = (maxDuration - 30) * 1000;
  * slot + the artifact.
  */
 const MAX_ITEMS = 11;
+/**
+ * Socket targets: 5 armor (mods) + 5 cosmetic (fashion, on the same pieces) + the
+ * subclass + the artifact, with a little room.
+ */
+const MAX_TARGETS = 14;
 
 interface ApplyRequestBody {
   characterId: string;
@@ -68,7 +74,7 @@ function parseBody(body: unknown): ApplyRequestBody | null {
   const b = body as Partial<ApplyRequestBody> | null;
   if (!b || !isBungieId(b.characterId)) return null;
   const items = parseEquipItems(b.items ?? [], { min: 0, max: MAX_ITEMS });
-  const targets = parseApplyTargets(b.targets, { maxItems: MAX_ITEMS });
+  const targets = parseApplyTargets(b.targets, { maxItems: MAX_TARGETS });
   const spares = parseSpares(b.spares);
   if (!items || !targets || !spares) return null;
   if (items.length === 0 && targets.items.length === 0) return null;
@@ -209,6 +215,10 @@ export async function POST(request: Request) {
           equip.filter((r) => !r.ok).map((r) => [r.itemInstanceId, r.message ?? "Equip failed"]),
         );
         equipCounts = { ok: equip.filter((r) => r.ok).length, failed: failedItems.size };
+        // Only fashion reads it, so only an apply with fashion waits on it.
+        const protectedPlugs = targets.items.some((t) => t.kind === "cosmetic")
+          ? await protectedPlugHashes(http)
+          : undefined;
         const out = await applyPlugTargets({
           http,
           membershipType,
@@ -216,6 +226,7 @@ export async function POST(request: Request) {
           characterId,
           targets,
           skip: failedItems,
+          protectedPlugs,
           shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
