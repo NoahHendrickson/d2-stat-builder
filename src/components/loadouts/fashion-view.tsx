@@ -199,6 +199,16 @@ export function FashionView({
   const discard = () => setDraft(saved ? savedOutfitDraft(saved) : first ? savedOutfitDraft(first) : null);
   const setSlot = (slot: ArmorSlot, picks: SlotFashion) =>
     draft && setDraft({ ...draft, modsByBucket: withSlotFashion(draft.modsByBucket, slot, picks) });
+  // The shader picker's "Apply to all slots": stays checked between openings.
+  const [shaderToAll, setShaderToAll] = useState(false);
+  const setAllShaders = (hash: number | undefined) => {
+    if (!draft) return;
+    let modsByBucket = draft.modsByBucket;
+    for (const slot of ARMOR_SLOTS) {
+      modsByBucket = withSlotFashion(modsByBucket, slot, { ...fashion[slot], shader: hash });
+    }
+    setDraft({ ...draft, modsByBucket });
+  };
   const copyFromEquipped = () => {
     if (!draft || !character) return;
     const modsByBucket = fashionFromEquipped(armory.pieces, character.id, draft.classType);
@@ -524,6 +534,11 @@ export function FashionView({
                             pick={fashion[slot]?.[kind]}
                             worn={undefined}
                             onPick={(hash) => setSlot(slot, { ...fashion[slot], [kind]: hash })}
+                            pickAll={
+                              kind === "shader"
+                                ? { checked: shaderToAll, onCheckedChange: setShaderToAll, onPick: setAllShaders }
+                                : undefined
+                            }
                           />
                         ))}
                       </div>

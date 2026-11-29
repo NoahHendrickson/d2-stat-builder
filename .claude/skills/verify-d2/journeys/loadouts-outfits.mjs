@@ -164,4 +164,19 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     expect(stub.requests.filter((r) => r.method === "POST" && r.path === "/api/loadouts").length === posts, "nothing saved yet");
     await shot("shared-outfit");
   });
+
+  await step("lo-outfits: a shader picked with Apply to all slots goes on every slot", async () => {
+    const arms = { role: "button", name: /^Shader on Hunter Arms: / };
+    await page.click(arms);
+    await page.click({ role: "checkbox", name: "Apply to all slots" });
+    await page.click({ role: "button", name: "Glass Keepsake" });
+    const glass = { role: "button", name: /^Shader on Hunter .*: Glass Keepsake, in this loadout$/ };
+    await page.waitFor(async () => (await page.count(glass)) === 5);
+    expect((await page.count(glass)) === 5, "all five slots wear the shader");
+    // It stays checked for the next pick.
+    await page.click(arms);
+    expect((await page.attr({ role: "checkbox", name: "Apply to all slots" }, "aria-checked")) === "true", "the box stays checked");
+    await page.press("Escape");
+    await shot("shader-to-all");
+  });
 }

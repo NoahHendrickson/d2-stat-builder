@@ -15,6 +15,7 @@ import {
 } from "@/lib/loadouts/fashion-options";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { TooltipContent, TooltipLabel, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
 import { ItemIcon } from "@/components/loadouts/item-icon";
@@ -99,6 +100,7 @@ export function FashionCell({
   pick,
   worn,
   onPick,
+  pickAll,
 }: {
   kind: CosmeticKind;
   /** What the cell dresses, for its name: the piece, or the slot. */
@@ -112,6 +114,15 @@ export function FashionCell({
   worn: number | undefined;
   /** undefined: back to "Wearing now" (nothing stored). */
   onPick: (hash: number | undefined) => void;
+  /**
+   * An "Apply to all slots" checkbox at the top of the picker (the Fashion tab's shaders):
+   * while it's checked, a pick goes to every slot through `onPick` here instead.
+   */
+  pickAll?: {
+    checked: boolean;
+    onCheckedChange: (checked: boolean) => void;
+    onPick: (hash: number | undefined) => void;
+  };
 }) {
   const [open, setOpen] = useState(false);
   // Nothing picked and nothing worn (an outfit's empty slot): the game's own empty-socket
@@ -145,8 +156,11 @@ export function FashionCell({
             manifest={manifest}
             unlocks={unlocks}
             pick={pick}
+            clearLabel={worn === undefined ? "Clear" : "Use what it wears"}
+            pickAll={pickAll && { checked: pickAll.checked, onCheckedChange: pickAll.onCheckedChange }}
             onPick={(hash) => {
-              onPick(hash);
+              if (pickAll?.checked) pickAll.onPick(hash);
+              else onPick(hash);
               setOpen(false);
             }}
           />
@@ -166,11 +180,16 @@ function FashionPicker({
   manifest,
   unlocks,
   pick,
+  clearLabel,
+  pickAll,
   onPick,
 }: {
   kind: CosmeticKind;
   targetName: string;
   getOptions: () => FashionOptions;
+  /** What the link that clears the pick says. */
+  clearLabel: string;
+  pickAll?: { checked: boolean; onCheckedChange: (checked: boolean) => void };
   manifest: Manifest;
   unlocks: ReadonlySet<number> | undefined;
   pick: number | undefined;
@@ -226,6 +245,12 @@ function FashionPicker({
 
   return (
     <>
+      {pickAll && (
+        <label className="flex cursor-pointer items-center gap-2 px-1 text-xs">
+          <Checkbox checked={pickAll.checked} onCheckedChange={(checked) => pickAll.onCheckedChange(checked === true)} />
+          Apply to all slots
+        </label>
+      )}
       <div className="flex items-center gap-2">
         <Input
           type="search"
@@ -242,7 +267,7 @@ function FashionPicker({
             onClick={() => onPick(undefined)}
             className="text-foreground/70 hover:text-foreground shrink-0 cursor-pointer text-xs underline-offset-2 hover:underline"
           >
-            Use what it wears
+            {clearLabel}
           </button>
         )}
       </div>
