@@ -4,9 +4,6 @@ import { useMemo, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { PaintBrush02Icon } from "@hugeicons/core-free-icons";
 import type { Manifest } from "@/lib/manifest/load";
-import { ARMOR_SLOTS } from "@/lib/armory/stats";
-import { COSMETIC_KINDS } from "@/lib/armory/cosmetics";
-import { loadoutFashion } from "@/lib/loadouts/fashion";
 import { fashionOptionFor } from "@/lib/loadouts/fashion-options";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import type { CosmeticPiece } from "@/lib/armory/cosmetics";
@@ -15,26 +12,7 @@ import { copyOutfit, type ModsByBucket } from "@/lib/loadouts/fashion";
 import { toast } from "@/lib/toast";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { LOADOUT_SLOT_CLASS } from "@/components/loadouts/loadout-weapons-editor";
-import { ItemIcon } from "@/components/loadouts/item-icon";
-
-/** An outfit's ornaments and shaders, slot by slot, as small icons. */
-export function OutfitIcons({ outfit, manifest }: { outfit: SavedLoadout; manifest: Manifest }) {
-  const fashion = useMemo(
-    () => loadoutFashion(manifest, outfit.loadout.parameters.modsByBucket),
-    [manifest, outfit.loadout.parameters.modsByBucket],
-  );
-  return (
-    <span className="flex flex-wrap gap-1" aria-hidden>
-      {ARMOR_SLOTS.flatMap((slot) =>
-        COSMETIC_KINDS.flatMap((kind) => {
-          const hash = fashion[slot]?.[kind];
-          if (hash === undefined) return [];
-          return [<ItemIcon key={`${slot}-${kind}`} icon={fashionOptionFor(manifest, hash)?.icon} size={24} />];
-        }),
-      )}
-    </span>
-  );
-}
+import { OutfitTiles } from "@/components/loadouts/outfit-tiles";
 
 /**
  * The editor's Choose outfit slot: the Fashion tab's outfits for the loadout's class, plus
@@ -118,7 +96,7 @@ export function ChooseOutfit({
                     {exoticName(outfit.loadout.parameters.exoticArmorHash)}
                   </span>
                 )}
-                <OutfitIcons outfit={outfit} manifest={manifest} />
+                <OutfitTiles outfit={outfit} manifest={manifest} size="sm" />
               </button>
             ))}
           </div>

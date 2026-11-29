@@ -53,7 +53,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
 import { FashionCell } from "@/components/loadouts/piece-fashion";
-import { OutfitIcons } from "@/components/loadouts/choose-outfit";
+import { OutfitTiles } from "@/components/loadouts/outfit-tiles";
+import { UNSAVED_DOT } from "@/components/loadouts/set-card";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { cn } from "@/lib/utils";
 
@@ -357,27 +358,44 @@ export function FashionView({
             </p>
           )}
           {groups.map((sub) => (
-            <section key={sub.key} aria-label={sub.label} className="flex flex-col gap-1">
-              <h3 className="flex min-w-0 items-center gap-2 px-1 pt-1 text-xs">
+            <section key={sub.key} aria-label={sub.label} className="flex flex-col gap-2">
+              <h3 className="mt-2 flex h-6 min-w-0 items-center gap-2 px-1">
                 {sub.exotic && <ArmorThumb icon={sub.exotic.icon} size={24} />}
-                <span className={cn("truncate", sub.exotic ? "text-exotic" : "text-muted-foreground")}>{sub.label}</span>
+                <span className={cn("d2-label truncate", sub.exotic && "text-exotic")}>{sub.label}</span>
+                <span className="text-muted-foreground ml-auto text-xs tabular-nums">{sub.items.length}</span>
               </h3>
               {sub.items.map((outfit) => {
                 const selected = outfit.id === draft?.id;
                 return (
-                  <button
+                  // The In-game tab's set card: a framed card, clickable all over.
+                  <div
                     key={outfit.id}
-                    type="button"
-                    aria-current={selected || undefined}
-                    onClick={() => open(outfit)}
                     className={cn(
-                      "d2-hover-ring flex min-w-0 cursor-pointer flex-col gap-1 p-2 text-left outline-none transition-[background-color,outline-offset]",
-                      selected ? "bg-foreground/8" : "hover:bg-foreground/6 focus-visible:bg-foreground/6",
+                      "d2-card-frame group/outfit relative flex shrink-0 flex-col gap-2 p-1.5 transition-[background-color,outline-offset]",
+                      "has-[button:focus-visible]:ring-outline-strong has-[button:focus-visible]:ring-1",
+                      selected
+                        ? "bg-foreground/8"
+                        : "d2-hover-ring hover:bg-[color-mix(in_srgb,var(--foreground)_5%,var(--lifted))]",
                     )}
                   >
-                    <span className="truncate text-sm">{outfit.loadout.name}</span>
-                    <OutfitIcons outfit={outfit} manifest={manifest} />
-                  </button>
+                    <div className="flex h-8 min-w-0 items-center gap-2 px-2 text-sm">
+                      <button
+                        type="button"
+                        aria-current={selected || undefined}
+                        onClick={() => open(outfit)}
+                        className={cn(
+                          "min-w-0 cursor-pointer text-left outline-none transition-colors after:absolute after:inset-0",
+                          selected ? "text-foreground" : "text-muted-foreground group-hover/outfit:text-foreground",
+                        )}
+                      >
+                        <span className="block truncate">{outfit.loadout.name}</span>
+                      </button>
+                      {selected && dirty && <span className="ml-auto">{UNSAVED_DOT}</span>}
+                    </div>
+                    <div className="px-2 pb-1.5">
+                      <OutfitTiles outfit={outfit} manifest={manifest} />
+                    </div>
+                  </div>
                 );
               })}
             </section>
