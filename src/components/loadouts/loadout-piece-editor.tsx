@@ -308,12 +308,12 @@ export const PiecePanel = memo(function PiecePanel({
       aria-label={`${piece.name}, ${SLOT_LABELS[piece.slot]}`}
       className={EDITOR_COLUMN_CLASS}
     >
-      <div className="flex min-w-0 shrink-0 items-center gap-2.5">
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2.5">
         <PieceThumb piece={piece} />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-24 flex-1 flex-col">
           <span className="truncate text-sm font-medium">{piece.name}</span>
           {(piece.power !== undefined || capacity !== undefined) && (
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-x-2">
               {piece.power !== undefined && (
                 <PowerValue
                   value={piece.power}
@@ -336,6 +336,7 @@ export const PiecePanel = memo(function PiecePanel({
             </span>
           )}
         </div>
+        {fashion && <PieceFashion piece={piece} ornament={fashionOrnament} shader={fashionShader} {...fashion} />}
       </div>
       {/* Mods scroll inside the column, not the drawer. Inset (p-1, given back by -m-1)
           so the scroller doesn't clip the hover ring. */}
@@ -362,7 +363,6 @@ export const PiecePanel = memo(function PiecePanel({
             />
           ))
         )}
-        {fashion && <PieceFashion piece={piece} ornament={fashionOrnament} shader={fashionShader} {...fashion} />}
       </div>
     </section>
   );

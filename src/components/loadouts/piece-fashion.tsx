@@ -26,9 +26,12 @@ const DEFAULT_HINT: Record<CosmeticKind, string> = {
   shader: "Removes the shader",
 };
 
-/** The 56px cell look the mod grid uses. */
+/** The 56px cell look the mod grid uses (the picker's options). */
 const CELL_CLASS =
   "relative flex size-14 shrink-0 cursor-pointer items-center justify-center rounded-none border p-1 outline-none transition-[opacity,border-color,background-color,box-shadow,outline-offset] focus-visible:d2-tile-selected";
+/** The same look at 40px, for the two cells in a piece's header. */
+const SLOT_CLASS =
+  "relative flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-none border p-0.5 outline-none transition-[opacity,border-color,background-color,box-shadow,outline-offset] focus-visible:d2-tile-selected";
 const CELL_PICKED = "border-foreground bg-foreground/10 d2-tile-selected";
 const CELL_IDLE =
   "d2-hover-ring border-foreground/25 hover:border-foreground/70 hover:bg-foreground/6 focus-visible:bg-foreground/6";
@@ -63,23 +66,8 @@ export const PieceFashion = memo(function PieceFashion({
   const kinds = COSMETIC_KINDS.filter((k) => sockets[k]);
   if (kinds.length === 0) return null;
   return (
-    // The mod grids' layout: 56px cells, 4px gaps, and a Clear row that keeps its height.
-    <section
-      aria-label={`Fashion on ${piece.name}`}
-      className="grid grid-cols-[repeat(auto-fill,3.5rem)] gap-1 text-xs"
-    >
-      <div className="col-span-full flex h-4 justify-end">
-        {(ornament !== undefined || shader !== undefined) && (
-          <button
-            type="button"
-            aria-label={`Clear fashion on ${piece.name}`}
-            onClick={() => onChange(piece.slot, {})}
-            className="text-foreground/70 hover:text-foreground cursor-pointer leading-4 underline-offset-2 hover:underline"
-          >
-            Clear
-          </button>
-        )}
-      </div>
+    // Two small cells in the top right of the piece's header.
+    <section aria-label={`Fashion on ${piece.name}`} className="ml-auto flex shrink-0 gap-1 self-start">
       {kinds.map((kind) => (
           <FashionCell
             key={kind}
@@ -129,12 +117,12 @@ function FashionCell({
         <PopoverTrigger
           aria-label={`${KIND_LABEL[kind]} on ${piece.name}: ${name}, ${state.toLowerCase()}`}
           aria-description={note}
-          className={cn(CELL_CLASS, picked ? CELL_PICKED : CELL_IDLE)}
+          className={cn(SLOT_CLASS, picked ? CELL_PICKED : CELL_IDLE)}
         >
-          <ItemIcon icon={shown?.icon} size={48} className={cn(!picked && "opacity-60")} />
+          <ItemIcon icon={shown?.icon} size={32} className={cn(!picked && "opacity-60")} />
         </PopoverTrigger>
       </TooltipLabel>
-      <PopoverContent align="start" className="d2-frost w-96 max-w-[calc(100vw-2rem)] gap-2 p-2">
+      <PopoverContent align="end" className="d2-frost w-96 max-w-[calc(100vw-2rem)] gap-2 p-2">
         {open && (
           <FashionPicker
             kind={kind}
