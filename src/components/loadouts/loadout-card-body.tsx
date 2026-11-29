@@ -19,6 +19,7 @@ import type {
 } from "@/lib/loadouts/resolve";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { loadoutFashion, type SlotFashion } from "@/lib/loadouts/fashion";
+import { COSMETIC_KINDS, isDefaultCosmetic } from "@/lib/armory/cosmetics";
 import { archetypeStatIcon } from "@/lib/armory/archetypes";
 import { ArmorThumb } from "@/components/armor-thumb";
 import {
@@ -348,7 +349,7 @@ function PieceColumn({
 }: {
   item: ResolvedArmorItem;
   placement: Record<number, number> | undefined;
-  /** The ornament and shader the loadout puts on this piece (only what it stores). */
+  /** The ornament and shader the loadout saves for this piece; the rest shows what it wears now. */
   fashion?: SlotFashion;
   manifest: Manifest;
   /** The box has the card's full width to share, so mods can run larger. */
@@ -374,6 +375,14 @@ function PieceColumn({
     top.sort((a, b) => a.index - b.index);
   }
   const slotLabel = item.slot ? SLOT_LABELS[item.slot] : "Armor";
+  // The look: what the loadout saves, else (faded) what the piece wears now, from the
+  // page's copy of the profile. A worn default (no ornament, no shader) shows nothing.
+  const looks = COSMETIC_KINDS.flatMap((kind) => {
+    const saved = fashion?.[kind];
+    if (saved !== undefined) return [{ kind, hash: saved, saved: true }];
+    const worn = piece?.cosmeticSockets?.[kind]?.plugHash;
+    return worn !== undefined && !isDefaultCosmetic(worn) ? [{ kind, hash: worn, saved: false }] : [];
+  });
   // A missing piece's empty slot, the tile's size; from @6xl it spans both rows of the
   // box's grid, at the top.
   const artClass = "h-[76px] w-15 max-md:w-full max-md:max-w-15 @6xl:row-span-2";
@@ -416,21 +425,19 @@ function PieceColumn({
           </div>
         )}
       </div>
-      {fashion && (fashion.ornament !== undefined || fashion.shader !== undefined) && (
+      {looks.length > 0 && (
         <div role="group" aria-label="Fashion" className="flex gap-1">
-          {[fashion.ornament, fashion.shader].map(
-            (hash) =>
-              hash !== undefined && (
-                <PlugIcon
-                  key={hash}
-                  hash={hash}
-                  manifest={manifest}
-                  size={24}
-                  sizeClassName="size-6"
-                  className="rounded-none"
-                />
-              ),
-          )}
+          {looks.map(({ kind, hash, saved }) => (
+            <PlugIcon
+              key={kind}
+              hash={hash}
+              manifest={manifest}
+              size={24}
+              suffix={saved ? "In this loadout" : "Wearing now; Equip leaves it"}
+              sizeClassName="size-6"
+              className={cn("rounded-none", !saved && "opacity-55")}
+            />
+          ))}
         </div>
       )}
     </section>

@@ -64,7 +64,11 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
   await step("lo-fashion: an untouched piece shows what it wears now", async () => {
     await app.open("/loadouts");
     await page.waitFor(card);
-    expect(!(await page.exists({ role: "group", name: "Fashion" })), "a loadout with no fashion shows no marks on its card");
+    // Nothing saved: the card still shows the look each piece wears now (faded).
+    expect(
+      await page.exists({ role: "image", name: /^Glass Keepsake — Wearing now/, nth: 0 }, { within: card }),
+      "the card shows the worn shader when nothing is saved",
+    );
     await edit();
     const shader = await page.name(cell("Shader", "wearing now"));
     expect(/Glass Keepsake/i.test(shader), `the shader cell shows the worn shader (${shader})`);
@@ -96,7 +100,15 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
       "PUT /api/loadouts/:id stored only the helmet's two picks",
     );
     await page.waitFor({ role: "group", name: "Fashion" });
-    expect((await page.count({ role: "group", name: "Fashion" })) === 1, "the card marks the one piece with fashion");
+    await page.waitFor({ role: "image", name: /^Hollow Heart Mask — In this loadout/ }, { within: card });
+    expect(
+      await page.exists({ role: "image", name: /^Iron Banner Keepsake — In this loadout/ }, { within: card }),
+      "the card shows the saved ornament and shader on the helmet",
+    );
+    expect(
+      (await page.count({ role: "image", name: /— Wearing now/ }, { within: card })) >= 4,
+      "the other pieces still show what they wear",
+    );
     await shot("card-marks", { within: card });
   });
 
