@@ -15,8 +15,8 @@ import { cn } from "@/lib/utils";
  * An outfit at a glance: a column per armor slot, its ornament on top (the exotic's own
  * art in the exotic's slot when there's none, else the slot's glyph) and its shader right
  * below, the same size. Default plugs (which strip a cosmetic) show as nothing; an empty
- * shader is a faint bracket. A filled tile has the in-game item frame, drawn above the
- * art so the edge stays even. Shared by the Fashion tab's list and Choose outfit.
+ * shader is a faint bracket. A filled tile has a quiet 1px frame, drawn above the art so
+ * the edge stays even. Used by Choose outfit.
  */
 export function OutfitTiles({
   outfit,
@@ -42,7 +42,7 @@ export function OutfitTiles({
   const frame = (
     <span
       aria-hidden
-      className={cn("pointer-events-none absolute inset-0 z-10 border-white/24", size === "sm" ? "border" : "border-2")}
+      className="pointer-events-none absolute inset-0 z-10 border border-white/24"
     />
   );
   return (

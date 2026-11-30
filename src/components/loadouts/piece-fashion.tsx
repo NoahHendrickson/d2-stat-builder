@@ -35,7 +35,9 @@ const CELL_CLASS =
 /** The same look at 40px, for the two cells in a piece's header. */
 const SLOT_CLASS =
   "relative flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-none border p-0.5 outline-none transition-[opacity,border-color,background-color,box-shadow,outline-offset] focus-visible:d2-tile-selected";
-const CELL_PICKED = "border-foreground bg-foreground/10 d2-tile-selected";
+// A pick has the in-game item frame: one quiet edge, no glow (a bright ring on every pick
+// was too loud in a grid of them).
+const CELL_PICKED = "border-white/24 bg-black/25";
 const CELL_IDLE =
   "d2-hover-ring border-foreground/25 hover:border-foreground/70 hover:bg-foreground/6 focus-visible:bg-foreground/6";
 
