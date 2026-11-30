@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
  * An outfit at a glance: a column per armor slot, its ornament on top (the exotic's own
  * art in the exotic's slot when there's none, else the slot's glyph) and its shader right
  * below, the same size. Default plugs (which strip a cosmetic) show as nothing; an empty
- * shader is a faint bracket. Shared by the Fashion tab's list and Choose outfit.
+ * shader is a faint bracket. A filled tile has the in-game item frame, drawn above the
+ * art so the edge stays even. Shared by the Fashion tab's list and Choose outfit.
  */
 export function OutfitTiles({
   outfit,
@@ -38,6 +39,12 @@ export function OutfitTiles({
   const tile = size === "sm" ? "size-8" : "size-10";
   const box = (filled: boolean) =>
     cn("relative flex shrink-0 items-center justify-center", tile, filled ? "bg-black/25" : "d2-brackets bg-black/15");
+  const frame = (
+    <span
+      aria-hidden
+      className={cn("pointer-events-none absolute inset-0 z-10 border-white/24", size === "sm" ? "border" : "border-2")}
+    />
+  );
   return (
     // One column per slot: the ornament on top, its shader right below, the same size.
     <span className="grid grid-flow-col grid-rows-2 justify-start gap-1" aria-hidden>
@@ -51,7 +58,10 @@ export function OutfitTiles({
         return [
           <span key={`${slot}-ornament`} title={SLOT_LABELS[slot]} className={box(!!(ornament || exoticArt))}>
             {ornament || exoticArt ? (
-              <ItemIcon icon={ornament?.icon ?? exoticArt} size={40} className="size-full" />
+              <>
+                <ItemIcon icon={ornament?.icon ?? exoticArt} size={40} className="size-full" />
+                {frame}
+              </>
             ) : (
               <ArmorSlotGlyph
                 slot={slot}
@@ -61,7 +71,12 @@ export function OutfitTiles({
             )}
           </span>,
           <span key={`${slot}-shader`} title={`${SLOT_LABELS[slot]} shader`} className={box(!!shader)}>
-            {shader && <ItemIcon icon={shader.icon} size={40} className="size-full" />}
+            {shader && (
+              <>
+                <ItemIcon icon={shader.icon} size={40} className="size-full" />
+                {frame}
+              </>
+            )}
           </span>,
         ];
       })}
