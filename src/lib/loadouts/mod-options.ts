@@ -7,6 +7,7 @@ import {
   type ArmorSocketKind,
 } from "@/lib/armory/stats";
 import { describePlug } from "@/lib/armory/plug-text";
+import { plugSetHashes } from "@/lib/armory/plug-sets";
 import { getArtificeModHashes, getTuningPlugHashes } from "@/lib/dim/mod-hashes";
 
 /** One pickable mod for a socket. */
@@ -104,16 +105,6 @@ export function dedupeModOptions(
     );
   }
   return out.sort((a, b) => a.cost - b.cost || a.label.localeCompare(b.label));
-}
-
-/** Plug hashes a plug set lists (everything, including the empty plug). */
-export function plugSetHashes(manifest: Manifest, plugSetHash: number | undefined): Set<number> {
-  const out = new Set<number>();
-  if (!plugSetHash) return out;
-  for (const p of manifest.def("DestinyPlugSetDefinition", plugSetHash)?.reusablePlugItems ?? []) {
-    out.add(p.plugItemHash);
-  }
-  return out;
 }
 
 /**

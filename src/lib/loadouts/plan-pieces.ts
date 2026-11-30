@@ -1,7 +1,7 @@
 import type { Manifest } from "@/lib/manifest/load";
 import type { ArmorPiece } from "@/lib/armory/normalize";
 import type { PlanPiece } from "./apply-plan";
-import { plugSetHashes } from "./mod-options";
+import { plugSetHashes } from "../armory/plug-sets";
 
 /** Live armor pieces → what the planner needs (sockets with plug-set acceptance, energy, roll). */
 export function planPiecesFromArmor(pieces: ArmorPiece[], manifest: Manifest): PlanPiece[] {

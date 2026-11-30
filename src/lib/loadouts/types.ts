@@ -12,6 +12,7 @@ import {
 } from "../builder/selection-storage";
 import { SUBCLASSES, type Subclass } from "../armory/fragments";
 import { parseRaidReqs } from "../armory/legacy-raids";
+import { parseModsByBucket } from "./fashion";
 
 export const LOADOUT_SCHEMA_VERSION = 1;
 
@@ -229,6 +230,11 @@ export function parseDimLoadout(v: unknown): DimLoadout | null {
       unlockedItemHashes: hashes,
       seasonNumber: a.seasonNumber,
     };
+  }
+  if (p.modsByBucket !== undefined) {
+    const mb = parseModsByBucket(p.modsByBucket);
+    if (mb === null) return null;
+    if (mb) loadout.parameters.modsByBucket = mb;
   }
   return loadout;
 }

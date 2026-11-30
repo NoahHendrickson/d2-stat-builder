@@ -347,3 +347,45 @@ test("a tag longer than the add limit can still be read and removed", () => {
   // …but the checkbox can still take it off.
   expect(withLoadoutTag(noted, long, false).notes).toBe("Run notes");
 });
+
+describe("parameters.modsByBucket (fashion)", () => {
+  const HELMET = 3448274439;
+  const CHEST = 14239492;
+  const withFashion = (modsByBucket: unknown) => ({
+    ...dim(),
+    parameters: { ...dim().parameters, modsByBucket },
+  });
+
+  test("an armor bucket map is kept, with repeats dropped", () => {
+    const parsed = parseDimLoadout(withFashion({ [HELMET]: [11, 22, 11], [CHEST]: [33] }));
+    expect(parsed?.parameters.modsByBucket).toEqual({ [HELMET]: [11, 22], [CHEST]: [33] });
+  });
+
+  test("empty lists and an empty map are dropped, not stored", () => {
+    expect(parseDimLoadout(withFashion({}))?.parameters).not.toHaveProperty("modsByBucket");
+    expect(parseDimLoadout(withFashion({ [HELMET]: [] }))?.parameters).not.toHaveProperty(
+      "modsByBucket",
+    );
+    expect(parseDimLoadout(withFashion({ [HELMET]: [], [CHEST]: [5] }))?.parameters.modsByBucket).toEqual({
+      [CHEST]: [5],
+    });
+  });
+
+  test("a loadout from before fashion has none", () => {
+    expect(parseDimLoadout(dim())?.parameters).not.toHaveProperty("modsByBucket");
+  });
+
+  test("a bucket that isn't armor, more than two plugs, or junk is rejected", () => {
+    for (const bad of [
+      { 4023194814: [1] },
+      { [HELMET]: [1, 2, 3] },
+      { [HELMET]: [1.5] },
+      { [HELMET]: "1" },
+      { abc: [1] },
+      [1, 2],
+      5,
+    ]) {
+      expect(parseDimLoadout(withFashion(bad))).toBeNull();
+    }
+  });
+});

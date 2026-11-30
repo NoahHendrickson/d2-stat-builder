@@ -54,6 +54,12 @@ export interface DimLoadout {
     /** Required set-bonus piece counts (set hash → 2 | 4). */
     setBonuses?: Record<number, number>;
     artifactUnlocks?: DimArtifactUnlocks;
+    /**
+     * Fashion: armor bucket hash → the cosmetic plugs for the piece in that slot (an
+     * ornament and/or a shader). DIM's own field, so Open in DIM applies it too. See
+     * lib/loadouts/fashion.ts.
+     */
+    modsByBucket?: Record<number, number[]>;
   };
 }
 

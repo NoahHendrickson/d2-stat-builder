@@ -881,3 +881,61 @@ test("only Armor 2.0 pieces with a raid mod socket count as legacy raid armor", 
   expect(withArchetype.archetype).toBe("Gunner");
   expect(withArchetype.legacyRaid).toBeUndefined();
 });
+
+test("the ornament and shader sockets are found by their default plugs, with what's worn now", () => {
+  const ITEM = 4242;
+  const DEFAULT_ORNAMENT = 702981643;
+  const DEFAULT_SHADER = 4248210736;
+  const GLOW_DEFAULT = 3807544519;
+  const ORN = 71;
+  const SHADER = 72;
+  const MOD = 73;
+  const defs: Record<number, object> = {
+    [ITEM]: {
+      itemType: 2,
+      classType: 1,
+      displayProperties: { name: "Helm" },
+      inventory: { bucketTypeHash: 3448274439, tierType: 5 },
+      investmentStats: [],
+      sockets: {
+        socketEntries: [
+          { singleInitialItemHash: MOD, reusablePlugSetHash: 1 },
+          { singleInitialItemHash: DEFAULT_SHADER, reusablePlugSetHash: 236342179 },
+          { singleInitialItemHash: GLOW_DEFAULT, reusablePlugSetHash: 3 },
+          { singleInitialItemHash: DEFAULT_ORNAMENT, reusablePlugSetHash: 667102694 },
+        ],
+      },
+    },
+    [MOD]: { plug: { plugCategoryIdentifier: "enhancements.v2_head" }, investmentStats: [] },
+    [DEFAULT_SHADER]: { plug: { plugCategoryIdentifier: "shader" }, investmentStats: [] },
+    [DEFAULT_ORNAMENT]: { plug: { plugCategoryIdentifier: "armor_skins_empty" }, investmentStats: [] },
+    [GLOW_DEFAULT]: { plug: { plugCategoryIdentifier: "armor_skins_empty" }, investmentStats: [] },
+    [ORN]: { plug: { plugCategoryIdentifier: "armor_skins_hunter_head" }, investmentStats: [] },
+    [SHADER]: { plug: { plugCategoryIdentifier: "shader" }, investmentStats: [] },
+  };
+  const manifest = {
+    def: (_table: string, hash: number | null | undefined) => (hash == null ? undefined : defs[hash]),
+    all: () => defs,
+  } as unknown as Manifest;
+  const profile = (plugs: number[]) =>
+    ({
+      itemComponents: {
+        sockets: { data: { h1: { sockets: plugs.map((plugHash) => ({ plugHash })) } } },
+      },
+      profileInventory: { data: { items: [{ itemInstanceId: "h1", itemHash: ITEM }] } },
+    }) as unknown as DestinyProfileResponse;
+
+  const [worn] = normalizeArmory(profile([MOD, SHADER, GLOW_DEFAULT, ORN]), manifest);
+  expect(worn.cosmeticSockets).toEqual({
+    shader: { index: 1, plugHash: SHADER, plugSetHash: 236342179, emptyPlugHash: DEFAULT_SHADER },
+    ornament: { index: 3, plugHash: ORN, plugSetHash: 667102694, emptyPlugHash: DEFAULT_ORNAMENT },
+  });
+  // Cosmetics stay out of the mod sockets.
+  expect(worn.armorSockets?.map((s) => s.index)).toEqual([0]);
+
+  // A socket the live item doesn't have is left out.
+  const [short] = normalizeArmory(profile([MOD, DEFAULT_SHADER]), manifest);
+  expect(short.cosmeticSockets).toEqual({
+    shader: { index: 1, plugHash: DEFAULT_SHADER, plugSetHash: 236342179, emptyPlugHash: DEFAULT_SHADER },
+  });
+});
