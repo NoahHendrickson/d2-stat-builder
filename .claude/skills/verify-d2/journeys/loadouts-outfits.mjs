@@ -61,16 +61,15 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.click({ role: "tab", name: "Fashion" });
     // The character tabs (as on In-game) pick the class whose outfits show.
     await page.click({ role: "tab", name: /^Hunter, Power/ });
-    await page.waitFor({ role: "button", name: /^Gold look/ }, { within: outfits });
+    await page.waitFor({ role: "group", name: "Gold look" }, { within: outfits });
     expect(/view=fashion/.test(await page.evalJs("location.search")), "the tab is in the URL");
-    await page.waitFor({ role: "article", name: "Gold look" });
-    const shader = await page.name({ role: "button", name: /^Shader on Hunter Helmet: .*, in this loadout$/i });
-    expect(/Iron Banner Keepsake/i.test(shader), `the open outfit shows its shader (${shader})`);
+    expect(!(await page.exists({ role: "article", name: "Gold look" })), "nothing is open until Edit");
     await shot("fashion-tab");
   });
 
   await step("lo-outfits: Apply puts the outfit on what's worn, moving nothing", async () => {
-    await page.click({ role: "button", name: "Apply" });
+    // Each card has Apply along its bottom, and Edit in its menu.
+    await page.click({ role: "button", name: "Apply Gold look" });
     await page.waitFor(() => stub.last("POST", "/api/bungie/apply-loadout"), { timeout: 15000 });
     const body = stub.last("POST", "/api/bungie/apply-loadout").body;
     log(`  targets: ${JSON.stringify(body.targets.items)}`);
@@ -85,6 +84,17 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.waitFor({ role: "status", name: /applied/i }, { timeout: 15000 });
     await shot("applied");
     await page.click({ role: "button", name: /^Dismiss/ });
+  });
+
+  await step("lo-outfits: Edit (in the card menu) opens the outfit in the drawer", async () => {
+    await page.click({ role: "button", name: "Actions for Gold look" });
+    await page.click({ role: "menuitem", name: "Edit" });
+    await page.waitFor({ role: "article", name: "Gold look" });
+    const shader = await page.name({ role: "button", name: /^Shader on Hunter Helmet: .*, in this loadout$/i });
+    expect(/Iron Banner Keepsake/i.test(shader), `the open outfit shows its shader (${shader})`);
+    await shot("edit-drawer");
+    await page.click({ role: "button", name: "Cancel" });
+    await page.waitFor({ role: "article", name: "Gold look" }, { gone: true });
   });
 
   await step("lo-outfits: New outfit starts from an exotic, then Copy from equipped, Save", async () => {
@@ -116,7 +126,9 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     expect(loadout?.equipped?.length === 0 && loadout?.parameters?.mods?.length === 0, "an outfit has no items and no mods");
     expect(Number.isInteger(loadout?.parameters?.exoticArmorHash), "it stores the exotic it's built around");
     expect(JSON.stringify(loadout?.parameters?.modsByBucket?.[HELMET_BUCKET]) === JSON.stringify([DEFAULT_ORNAMENT, GLASS]), "the helmet's worn look was copied");
-    await page.waitFor({ role: "button", name: /^Worn look/ }, { within: outfits });
+    // Saved, the drawer closes and the outfit has its card.
+    await page.waitFor({ role: "group", name: "Worn look" }, { within: outfits });
+    await page.waitFor({ role: "article", name: "Worn look" }, { gone: true });
     expect(
       await page.exists({ role: "image", name: exoticName }, { within: { role: "group", name: "Worn look" } }),
       "its card shows the exotic it's built around",
