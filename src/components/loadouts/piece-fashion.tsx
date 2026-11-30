@@ -11,9 +11,12 @@ import {
   fashionOptionFor,
   fashionOptionsForPiece,
   type FashionOption,
+  type FashionOptions,
 } from "@/lib/loadouts/fashion-options";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
+import { shaderMatches } from "@/lib/loadouts/shader-colors";
+import { Checkbox } from "@/components/ui/checkbox";
 import { TooltipContent, TooltipLabel, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
 import { ItemIcon } from "@/components/loadouts/item-icon";
@@ -32,7 +35,9 @@ const CELL_CLASS =
 /** The same look at 40px, for the two cells in a piece's header. */
 const SLOT_CLASS =
   "relative flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-none border p-0.5 outline-none transition-[opacity,border-color,background-color,box-shadow,outline-offset] focus-visible:d2-tile-selected";
-const CELL_PICKED = "border-foreground bg-foreground/10 d2-tile-selected";
+// A pick has the in-game item frame: one quiet edge, no glow (a bright ring on every pick
+// was too loud in a grid of them).
+const CELL_PICKED = "border-white/24 bg-black/25";
 const CELL_IDLE =
   "d2-hover-ring border-foreground/25 hover:border-foreground/70 hover:bg-foreground/6 focus-visible:bg-foreground/6";
 
@@ -72,7 +77,8 @@ export const PieceFashion = memo(function PieceFashion({
           <FashionCell
             key={kind}
             kind={kind}
-            piece={piece}
+            targetName={piece.name}
+            getOptions={() => fashionOptionsForPiece(manifest, piece, unlocks)}
             manifest={manifest}
             unlocks={unlocks}
             pick={picks[kind]}
@@ -84,54 +90,80 @@ export const PieceFashion = memo(function PieceFashion({
   );
 });
 
-function FashionCell({
+/**
+ * One ornament or shader cell, 56px like a mod cell, opening the picker. Shared by the
+ * loadout editor (a piece) and the Fashion tab (a class and slot).
+ */
+export function FashionCell({
   kind,
-  piece,
+  targetName,
+  getOptions,
   manifest,
   unlocks,
   pick,
   worn,
   onPick,
+  pickAll,
 }: {
   kind: CosmeticKind;
-  piece: ArmorPiece;
+  /** What the cell dresses, for its name: the piece, or the slot. */
+  targetName: string;
+  /** What the picker offers; called when it opens. */
+  getOptions: () => FashionOptions;
   manifest: Manifest;
   unlocks: ReadonlySet<number> | undefined;
   pick: number | undefined;
+  /** What the piece wears now, shown while nothing is picked. */
   worn: number | undefined;
   /** undefined: back to "Wearing now" (nothing stored). */
   onPick: (hash: number | undefined) => void;
+  /**
+   * An "Apply to all slots" checkbox at the top of the picker (the Fashion tab's shaders):
+   * while it's checked, a pick goes to every slot through `onPick` here instead.
+   */
+  pickAll?: {
+    checked: boolean;
+    onCheckedChange: (checked: boolean) => void;
+    onPick: (hash: number | undefined) => void;
+  };
 }) {
   const [open, setOpen] = useState(false);
+  // Nothing picked and nothing worn (an outfit's empty slot): the game's own empty-socket
+  // art (the Default Ornament or Default Shader icon), faint.
+  const empty = pick === undefined && worn === undefined;
   const shown = fashionOptionFor(manifest, pick ?? worn ?? DEFAULT_COSMETIC_HASH[kind]);
   const wornOption = worn !== undefined ? fashionOptionFor(manifest, worn) : undefined;
   const picked = pick !== undefined;
-  const state = picked ? "In this loadout" : "Wearing now";
+  const state = picked ? "In this loadout" : empty ? "Not set" : "Wearing now";
   const wearsOther = picked && worn !== undefined && worn !== pick;
-  const name = shown?.name ?? KIND_LABEL[kind];
+  const name = empty ? KIND_LABEL[kind] : (shown?.name ?? KIND_LABEL[kind]);
   const note = wearsOther && wornOption ? `${state}. Wearing ${wornOption.name} now.` : state;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <TooltipLabel label={<PlugTooltip name={name} suffix={KIND_LABEL[kind]} description={note} />}>
         <PopoverTrigger
-          aria-label={`${KIND_LABEL[kind]} on ${piece.name}: ${name}, ${state.toLowerCase()}`}
+          aria-label={`${KIND_LABEL[kind]} on ${targetName}: ${name}, ${state.toLowerCase()}`}
           aria-description={note}
           className={cn(SLOT_CLASS, picked ? CELL_PICKED : CELL_IDLE)}
         >
-          <ItemIcon icon={shown?.icon} size={32} className={cn(!picked && "opacity-60")} />
+          <ItemIcon icon={shown?.icon} size={32} className={cn(empty ? "opacity-30" : !picked && "opacity-60")} />
         </PopoverTrigger>
       </TooltipLabel>
       <PopoverContent align="end" className="d2-frost w-96 max-w-[calc(100vw-2rem)] gap-2 p-2">
         {open && (
           <FashionPicker
             kind={kind}
-            piece={piece}
+            targetName={targetName}
+            getOptions={getOptions}
             manifest={manifest}
             unlocks={unlocks}
             pick={pick}
+            clearLabel={worn === undefined ? "Clear" : "Use what it wears"}
+            pickAll={pickAll && { checked: pickAll.checked, onCheckedChange: pickAll.onCheckedChange }}
             onPick={(hash) => {
-              onPick(hash);
+              if (pickAll?.checked) pickAll.onPick(hash);
+              else onPick(hash);
               setOpen(false);
             }}
           />
@@ -146,24 +178,34 @@ const MAX_SHOWN = 240;
 
 function FashionPicker({
   kind,
-  piece,
+  targetName,
+  getOptions,
   manifest,
   unlocks,
   pick,
+  clearLabel,
+  pickAll,
   onPick,
 }: {
   kind: CosmeticKind;
-  piece: ArmorPiece;
+  targetName: string;
+  getOptions: () => FashionOptions;
+  /** What the link that clears the pick says. */
+  clearLabel: string;
+  pickAll?: { checked: boolean; onCheckedChange: (checked: boolean) => void };
   manifest: Manifest;
   unlocks: ReadonlySet<number> | undefined;
   pick: number | undefined;
   onPick: (hash: number | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
-  const options = useMemo(() => fashionOptionsForPiece(manifest, piece, unlocks), [manifest, piece, unlocks]);
+  // The picker mounts when it opens, so this runs once per opening.
+  const [options] = useState(getOptions);
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const match = (o: FashionOption) => !q || o.name.toLowerCase().includes(q);
+    // Shaders also match a color ("pink"), read off their icons (shader-colors.ts).
+    const match = (o: FashionOption) =>
+      !q || (o.kind === "shader" ? shaderMatches(o.hash, o.name, q) : o.name.toLowerCase().includes(q));
     const list =
       kind === "shader"
         ? [{ heading: "Shaders", items: options.shaders.filter(match) }]
@@ -208,13 +250,19 @@ function FashionPicker({
 
   return (
     <>
+      {pickAll && (
+        <label className="flex cursor-pointer items-center gap-2 px-1 text-xs">
+          <Checkbox checked={pickAll.checked} onCheckedChange={(checked) => pickAll.onCheckedChange(checked === true)} />
+          Apply to all slots
+        </label>
+      )}
       <div className="flex items-center gap-2">
         <Input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${label}s`}
-          aria-label={`Search ${label}s for ${piece.name}`}
+          placeholder={kind === "shader" ? "Search shaders by name or color" : `Search ${label}s`}
+          aria-label={`Search ${label}s for ${targetName}`}
           autoFocus
           className="min-w-0 flex-1"
         />
@@ -224,7 +272,7 @@ function FashionPicker({
             onClick={() => onPick(undefined)}
             className="text-foreground/70 hover:text-foreground shrink-0 cursor-pointer text-xs underline-offset-2 hover:underline"
           >
-            Use what it wears
+            {clearLabel}
           </button>
         )}
       </div>

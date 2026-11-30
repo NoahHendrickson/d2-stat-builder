@@ -15,6 +15,8 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-11-29",
     changes: [
       "Loadouts: set an ornament and shader for each armor piece in Edit, and Equip puts them on along with the mods.",
+      "Loadouts: the Fashion tab saves outfits built around an exotic, to apply to whatever you're wearing or copy into a loadout with Choose outfit in Edit.",
+      "Loadouts: search shaders by color, such as pink or gold, in the shader picker.",
     ],
   },
   {

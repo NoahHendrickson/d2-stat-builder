@@ -4,6 +4,7 @@ import { getServerLoadoutStore } from "@/lib/loadouts/neon-store";
 import { parseSavedLoadoutData, type SavedLoadoutData } from "@/lib/loadouts/types";
 import { isLoadoutId, notConfigured, storageError } from "@/lib/loadouts/api-responses";
 import { rejectCrossSite } from "@/lib/http/same-origin";
+import { isFashionOnly } from "@/lib/loadouts/fashion";
 import { LoadoutLimitError, MAX_LOADOUTS_PER_ACCOUNT } from "@/lib/loadouts/store";
 
 /**
@@ -85,7 +86,8 @@ export async function DELETE(request: Request) {
 
   const body = (await request.json().catch(() => null)) as { ids?: unknown; all?: unknown } | null;
   // `{ all: true }` comes from tabs still running the release before activity sets' copies;
-  // it means every loadout they could see. Drop it once those tabs are gone.
+  // it means every loadout they could see (outfits weren't on their list either). Drop it
+  // once those tabs are gone.
   const legacyAll = body?.all === true;
   if (
     !legacyAll &&
@@ -96,7 +98,9 @@ export async function DELETE(request: Request) {
 
   try {
     const ids = legacyAll
-      ? (await store.list(user.membershipId)).filter((l) => !l.setOnly).map((l) => l.id)
+      ? (await store.list(user.membershipId))
+          .filter((l) => !l.setOnly && !isFashionOnly(l.loadout))
+          .map((l) => l.id)
       : [...new Set(body!.ids as string[])];
     const deleted = await store.deleteMany(user.membershipId, ids);
     return NextResponse.json({ deleted });

@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { ArmorSlot } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
 import { loadoutFashion, withSlotFashion, type ModsByBucket, type SlotFashion } from "@/lib/loadouts/fashion";
+import type { SavedLoadout } from "@/lib/loadouts/types";
 
 /** The editor's fashion row on each piece: what the loadout stores, and what's unlocked. */
 export interface FashionSection {
@@ -11,6 +12,8 @@ export interface FashionSection {
   /** Armory.fashionUnlocks. */
   unlocks?: ReadonlySet<number>;
   initial?: ModsByBucket;
+  /** The Fashion tab's outfits, for Choose outfit. */
+  outfits?: readonly SavedLoadout[];
 }
 
 /**

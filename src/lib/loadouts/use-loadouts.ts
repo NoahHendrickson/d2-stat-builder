@@ -14,6 +14,7 @@ import {
   type SavedLoadoutData,
   type TagEditResult,
 } from "./types";
+import { isFashionOnly } from "./fashion";
 
 export const LOADOUTS_QUERY_KEY = ["loadouts"] as const;
 /** The same list with activity sets' private copies, which the server leaves out unless asked. */
@@ -69,9 +70,20 @@ function writeData(saved: SavedLoadout, loadout = saved.loadout): SavedLoadoutDa
   };
 }
 
-/** The signed-in player's saved loadouts, newest-edited first. */
+// One query holds every row; these split it, once, into gear loadouts and outfits (rows
+// with only fashion, the Fashion tab's). Module-level so the selected lists keep their
+// identity between renders.
+const gearOnly = (rows: SavedLoadout[]) => rows.filter((l) => !isFashionOnly(l.loadout));
+const outfitsOnly = (rows: SavedLoadout[]) => rows.filter((l) => isFashionOnly(l.loadout));
+
+/** The signed-in player's saved loadouts (not outfits), newest-edited first. */
 export function useLoadouts() {
-  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true);
+  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true, gearOnly);
+}
+
+/** The signed-in player's outfits: loadouts with only fashion (the Fashion tab). */
+export function useOutfits() {
+  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true, outfitsOnly);
 }
 
 /**
@@ -79,13 +91,20 @@ export function useLoadouts() {
  * for what has to see those; anything showing the player's loadouts wants useLoadouts.
  */
 export function useLoadoutsWithSetCopies(enabled = true) {
-  return useLoadoutRows(WITH_SET_COPIES_KEY, "/api/loadouts?copies=1", enabled);
+  // An in-game slot needs gear, so outfits are left out here too.
+  return useLoadoutRows(WITH_SET_COPIES_KEY, "/api/loadouts?copies=1", enabled, gearOnly);
 }
 
-function useLoadoutRows(queryKey: readonly string[], path: string, enabled: boolean) {
+function useLoadoutRows(
+  queryKey: readonly string[],
+  path: string,
+  enabled: boolean,
+  select: (rows: SavedLoadout[]) => SavedLoadout[],
+) {
   const session = useSession();
-  return useQuery<SavedLoadout[], LoadoutsApiError>({
+  return useQuery<SavedLoadout[], LoadoutsApiError, SavedLoadout[]>({
     queryKey,
+    select,
     enabled: enabled && session.data?.authenticated === true,
     staleTime: 60_000,
     // A 503 (not configured) or 401 can't be fixed by retrying.

@@ -136,3 +136,60 @@ export function fashionForPieces(
   }
   return out;
 }
+
+/**
+ * An outfit: a loadout with no items and no mods, only fashion (the same shape DIM uses
+ * for a fashion-only loadout). It lives on the Fashion tab; every reader that shows or
+ * applies gear leaves it out (it isn't `actionable` either, so a missed reader can't
+ * equip it).
+ */
+export function isFashionOnly(loadout: {
+  equipped: readonly unknown[];
+  unequipped: readonly unknown[];
+  parameters: { mods: readonly number[]; modsByBucket?: ModsByBucket };
+}): boolean {
+  return (
+    loadout.equipped.length === 0 &&
+    loadout.unequipped.length === 0 &&
+    loadout.parameters.mods.length === 0 &&
+    Object.keys(loadout.parameters.modsByBucket ?? {}).length > 0
+  );
+}
+
+/** An outfit pick Choose outfit couldn't copy, and the piece it didn't fit (if any). */
+/** An outfit pick Choose outfit couldn't copy: it doesn't fit the loadout's piece. */
+export interface OutfitLeftOut {
+  slot: ArmorSlot;
+  hash: number;
+  pieceName: string;
+}
+
+/**
+ * Choose outfit: copy an outfit's picks into a loadout's fashion. A slot the outfit leaves
+ * unset keeps what the loadout has; a pick replaces the loadout's. A pick goes in where the
+ * loadout's piece can take it (an exotic ornament on a legendary can't), the same rule as
+ * apply. A slot the loadout leaves empty takes the picks as they are: Equip dresses what
+ * the character wears there, and skips what doesn't fit. What's left out comes back.
+ */
+export function copyOutfit(
+  manifest: Manifest,
+  modsByBucket: ModsByBucket | undefined,
+  outfit: ModsByBucket | undefined,
+  pieceFor: (slot: ArmorSlot) => (CosmeticPiece & { name: string }) | undefined,
+): { modsByBucket: ModsByBucket | undefined; leftOut: OutfitLeftOut[] } {
+  let out = modsByBucket;
+  const leftOut: OutfitLeftOut[] = [];
+  const current = loadoutFashion(manifest, modsByBucket);
+  for (const [slot, picks] of Object.entries(loadoutFashion(manifest, outfit)) as [ArmorSlot, SlotFashion][]) {
+    const piece = pieceFor(slot);
+    const next: SlotFashion = { ...current[slot] };
+    for (const kind of COSMETIC_KINDS) {
+      const hash = picks[kind];
+      if (hash === undefined) continue;
+      if (!piece || cosmeticPlugFor(manifest, piece, hash) !== undefined) next[kind] = hash;
+      else leftOut.push({ slot, hash, pieceName: piece.name });
+    }
+    out = withSlotFashion(out, slot, next);
+  }
+  return { modsByBucket: out, leftOut };
+}

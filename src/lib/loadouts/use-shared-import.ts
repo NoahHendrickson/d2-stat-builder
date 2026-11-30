@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
-import { shareSourceFrom } from "./share";
+import { SHARE_PARAM, shareSourceFrom } from "./share";
 import { fetchShare, type ShareFetchError } from "./share-client";
 import type { SavedLoadoutData } from "./types";
 
@@ -46,9 +46,14 @@ export function useSharedImport() {
   const [dismissed, setDismissed] = useState(() => dismissedKey);
 
   // Takes the link out of the URL, and keeps it dismissed if the list remounts.
+  // Other query params (the tab, ?view=) stay; the URL is read now, not at render, so a
+  // tab switched just before this sticks.
   const forget = useCallback(() => {
     dismissedKey = key;
-    router.replace(pathname);
+    const params = new URLSearchParams(window.location.search);
+    params.delete(SHARE_PARAM);
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname);
   }, [key, router, pathname]);
   const dismiss = useCallback(() => {
     forget();

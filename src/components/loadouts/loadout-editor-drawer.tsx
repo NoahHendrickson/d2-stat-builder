@@ -18,6 +18,7 @@ import {
   STAT_LABELS,
   STAT_ORDER,
 } from "@/lib/armory/stats";
+import { ChooseOutfit } from "@/components/loadouts/choose-outfit";
 import { StatGlyph } from "@/components/stat-glyph";
 import { statIconsFromManifest } from "@/lib/manifest/stat-icons";
 import { sumEditorStats } from "@/lib/loadouts/editor-stats";
@@ -577,9 +578,12 @@ function EditorForm({
         {description && !mods && (
           <p className="text-muted-foreground mb-3 text-xs">{description}</p>
         )}
-        {(weapons || artifact) && (
-          // One row of equal equipment slots: kinetic, energy, power, artifact.
-          <div className="grid shrink-0 grid-cols-1 gap-2 pb-2 sm:grid-cols-2 xl:grid-cols-4">
+        {(weapons || artifact || fashion?.outfits) && (
+          // One row of equal equipment slots: kinetic, energy, power, artifact, outfit.
+          <div
+            className="grid shrink-0 grid-cols-1 gap-2 pb-2 sm:grid-cols-2 xl:grid-cols-[repeat(var(--slots),minmax(0,1fr))]"
+            style={{ "--slots": (weapons ? 3 : 0) + (artifact ? 1 : 0) + (fashion?.outfits ? 1 : 0) } as CSSProperties}
+          >
             {weapons && (
               <LoadoutWeaponsEditor section={weapons} value={weaponPicks} onChange={setWeaponPicks} />
             )}
@@ -588,6 +592,15 @@ function EditorForm({
                 section={artifact}
                 value={artifactPick}
                 onChange={setArtifactPick}
+              />
+            )}
+            {fashion?.outfits && (
+              <ChooseOutfit
+                outfits={fashion.outfits}
+                pieces={mods?.pieces ?? []}
+                modsByBucket={fashionEditor.modsByBucket}
+                manifest={fashion.manifest}
+                onChange={fashionEditor.setModsByBucket}
               />
             )}
           </div>

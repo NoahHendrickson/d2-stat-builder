@@ -105,3 +105,44 @@ describe("normalizeModsByBucket (a DIM import)", () => {
     }
   });
 });
+
+describe("isFashionOnly and copyOutfit", () => {
+  test("an outfit has fashion and nothing else", async () => {
+    const { isFashionOnly } = await import("./fashion");
+    const base = { equipped: [], unequipped: [], parameters: { mods: [] as number[] } };
+    expect(isFashionOnly({ ...base, parameters: { mods: [], modsByBucket: { [HELMET]: [SHADER_A] } } })).toBe(true);
+    expect(isFashionOnly(base)).toBe(false);
+    expect(isFashionOnly({ ...base, equipped: [{}], parameters: { mods: [], modsByBucket: { [HELMET]: [1] } } })).toBe(false);
+    expect(isFashionOnly({ ...base, parameters: { mods: [5], modsByBucket: { [HELMET]: [1] } } })).toBe(false);
+  });
+
+  test("copies picks, keeps unset slots, leaves out an ornament the piece can't take", async () => {
+    const { copyOutfit } = await import("./fashion");
+    // Only ORN_A fits the helmet; the shader socket takes anything (the fit check reads the plug set).
+    const plugSets: Record<number, number[]> = { 1: [ORN_A], 2: [SHADER_A, SHADER_B] };
+    const fitManifest = {
+      def: (table: string, hash: number) =>
+        table === "DestinyPlugSetDefinition"
+          ? plugSets[hash] && { reusablePlugItems: plugSets[hash].map((plugItemHash) => ({ plugItemHash })) }
+          : manifest.def("DestinyInventoryItemDefinition", hash),
+    } as unknown as Manifest;
+    const helmet = {
+      itemHash: 7,
+      name: "Helm",
+      cosmeticSockets: {
+        ornament: { index: 10, plugSetHash: 1, emptyPlugHash: 702981643 },
+        shader: { index: 4, plugSetHash: 2, emptyPlugHash: DEFAULT_SHADER_HASH },
+      },
+    };
+    const { modsByBucket, leftOut } = copyOutfit(
+      fitManifest,
+      { [HELMET]: [ORN_A, SHADER_A], [CHEST]: [SHADER_A] },
+      { [HELMET]: [ORN_B, SHADER_B], [CHEST]: [ORN_A] },
+      (slot) => (slot === "helmet" ? helmet : undefined),
+    );
+    // The helmet keeps its ornament (ORN_B doesn't fit) and takes the outfit's shader. The
+    // loadout has no chest piece, so the chest takes the pick: Equip dresses what's worn there.
+    expect(modsByBucket).toEqual({ [HELMET]: [ORN_A, SHADER_B], [CHEST]: [ORN_A, SHADER_A] });
+    expect(leftOut).toEqual([{ slot: "helmet", hash: ORN_B, pieceName: "Helm" }]);
+  });
+});

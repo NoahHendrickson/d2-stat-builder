@@ -86,7 +86,7 @@ export const ExoticPicker = memo(function ExoticPicker({
       {selected !== null && (
         <p className="text-muted-foreground text-xs">
           Requiring{" "}
-          <span className="text-exotic-line font-medium">{options[selected]?.name}</span>.{" "}
+          <span className="text-foreground font-medium">{options[selected]?.name}</span>.{" "}
           <Button
             variant="link"
             className="h-auto p-0 text-xs font-normal text-inherit underline"
