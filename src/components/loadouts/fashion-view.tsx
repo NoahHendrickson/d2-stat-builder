@@ -426,29 +426,18 @@ export function FashionView({
                   <span className="text-muted-foreground text-xs">Any class (shaders only)</span>
                 )}
                 <div className="ml-auto flex flex-wrap items-center gap-2">
-                  {dirty && (
-                    <>
-                      <Button variant="outline" onClick={discard} disabled={saving}>
-                        Discard
-                      </Button>
-                      <Button variant="default" onClick={() => void save()} disabled={saving || !data}>
-                        {saving && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
-                        Save
-                      </Button>
-                    </>
-                  )}
+                  <Button variant="outline" className="gap-1.5" onClick={copyFromEquipped} disabled={!character}>
+                    <HugeiconsIcon icon={TShirtIcon} aria-hidden />
+                    Copy from equipped
+                  </Button>
                   <Button
-                    variant="emphatic"
+                    variant="outline"
                     onClick={() => void apply()}
                     disabled={applying || applyBlocked !== undefined}
                     title={applyBlocked}
                   >
                     {applying && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
                     Apply
-                  </Button>
-                  <Button variant="outline" className="gap-1.5" onClick={copyFromEquipped} disabled={!character}>
-                    <HugeiconsIcon icon={TShirtIcon} aria-hidden />
-                    Copy from equipped
                   </Button>
                   {saved && (
                     <DropdownMenu>
@@ -474,6 +463,18 @@ export function FashionView({
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
+                  )}
+                  {/* Save is the one loud button, always last. */}
+                  {dirty && (
+                    <>
+                      <Button variant="outline" onClick={discard} disabled={saving}>
+                        Discard
+                      </Button>
+                      <Button variant="emphatic" onClick={() => void save()} disabled={saving || !data}>
+                        {saving && <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />}
+                        Save
+                      </Button>
+                    </>
                   )}
                 </div>
               </div>
