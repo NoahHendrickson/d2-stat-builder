@@ -8,7 +8,13 @@
 // lenient normalizer for DIM's looser data.
 //
 // Runtime imports are relative so the module runs under vitest.
-import { cosmeticKind, COSMETIC_KINDS, type CosmeticKind } from "../armory/cosmetics";
+import {
+  COSMETIC_KINDS,
+  cosmeticKind,
+  cosmeticPlugFor,
+  type CosmeticKind,
+  type CosmeticPiece,
+} from "../armory/cosmetics";
 import { ARMOR_SLOTS, SLOT_BUCKETS, isArmorBucketHash, type ArmorSlot } from "../armory/stats";
 import type { Manifest } from "../manifest/load";
 
@@ -108,4 +114,25 @@ export function withSlotFashion(
   if (hashes.length > 0) out[SLOT_BUCKETS[slot]] = hashes;
   else delete out[SLOT_BUCKETS[slot]];
   return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Fashion carried onto new pieces (Update loadout from build): each slot keeps its
+ * shader, and its ornament if the slot's new piece can take it. A slot whose piece isn't
+ * known keeps everything; apply skips what doesn't fit. Other buckets are copied as is.
+ */
+export function fashionForPieces(
+  manifest: Manifest,
+  modsByBucket: ModsByBucket | undefined,
+  pieceFor: (slot: ArmorSlot) => CosmeticPiece | undefined,
+): ModsByBucket | undefined {
+  let out = modsByBucket;
+  for (const [slot, picks] of Object.entries(loadoutFashion(manifest, modsByBucket)) as [ArmorSlot, SlotFashion][]) {
+    const piece = pieceFor(slot);
+    if (picks.ornament === undefined || !piece) continue;
+    if (cosmeticPlugFor(manifest, piece, picks.ornament) === undefined) {
+      out = withSlotFashion(out, slot, { shader: picks.shader });
+    }
+  }
+  return out;
 }

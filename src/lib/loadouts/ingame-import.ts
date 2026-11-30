@@ -13,6 +13,8 @@ import { subclassFromItemHash } from "../dim/subclasses";
 import type { Manifest } from "../manifest/load";
 import { loadoutPower } from "../optimizer/power";
 import { optimizerFromEditorTotals, sumEditorStats } from "./editor-stats";
+import { COSMETIC_KINDS, cosmeticKind } from "../armory/cosmetics";
+import { withSlotFashion, type ModsByBucket, type SlotFashion } from "./fashion";
 import { isPlaceholderPlug } from "./mod-options";
 import { placementToMods } from "./mod-placement";
 import { selectedSubclassPlugs, subclassOptions } from "./subclass";
@@ -98,7 +100,7 @@ function isEmptyPlug(socket: ArmorSocket, hash: number, manifest: Manifest): boo
  * left out — Apply clears energy-costing leftovers anyway — but an empty tuning or
  * artifice socket the item names is kept as its empty plug: Apply leaves those 0-cost
  * plugs in place unless the loadout names the socket. Cosmetics (shaders, ornaments)
- * are left out.
+ * are left out here: they're the loadout's fashion (`pieceFashion`).
  *
  * Equipped gear (equipped-gear.ts) names every live socket, so its empty tuning and
  * artifice sockets are saved as empty through this same rule.
@@ -116,6 +118,21 @@ function piecePlacement(item: InGameLoadoutItem, piece: ArmorPiece, manifest: Ma
     }
     const category = manifest.def("DestinyInventoryItemDefinition", hash)?.plug?.plugCategoryIdentifier;
     if (category && plugKindForCategory(category)) out[socket.index] = hash;
+  }
+  return out;
+}
+
+/**
+ * The ornament and shader the slot puts on a piece. In-game loadouts store both
+ * explicitly and the game re-applies them, so the copy does too. A socket the slot
+ * doesn't name stays unset (Apply leaves it alone).
+ */
+function pieceFashion(item: InGameLoadoutItem, piece: ArmorPiece, manifest: Manifest): SlotFashion {
+  const out: SlotFashion = {};
+  for (const kind of COSMETIC_KINDS) {
+    const socket = piece.cosmeticSockets?.[kind];
+    const hash = socket ? item.plugs?.[socket.index] : undefined;
+    if (hash !== undefined && cosmeticKind(manifest, hash) === kind) out[kind] = hash;
   }
   return out;
 }
@@ -175,6 +192,7 @@ export function gearToLoadout({
   const weapons: DimLoadoutItem[] = [];
   const armor: { ref: DimLoadoutItem; piece?: ArmorPiece }[] = [];
   const placement: ModPlacement = {};
+  let modsByBucket: ModsByBucket | undefined;
 
   for (const item of items) {
     const hash = item.itemHash;
@@ -199,6 +217,7 @@ export function gearToLoadout({
     if (piece) {
       const sockets = piecePlacement(item, piece, manifest);
       if (Object.keys(sockets).length > 0) placement[piece.instanceId] = sockets;
+      modsByBucket = withSlotFashion(modsByBucket, piece.slot, pieceFashion(item, piece, manifest));
     }
   }
 
@@ -226,6 +245,7 @@ export function gearToLoadout({
         mods: placementToMods(placement, pieces),
         ...(exotic ? { exoticArmorHash: exotic.itemHash } : {}),
         assumeArmorMasterwork: ASSUME_MASTERWORK_ALL,
+        ...(modsByBucket ? { modsByBucket } : {}),
       },
     },
     ...(Object.keys(placement).length > 0 ? { modPlacement: placement } : {}),

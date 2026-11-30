@@ -9,6 +9,7 @@ import {
   type ModsSection,
 } from "./mod-placement";
 import { getModCatalog } from "./mod-options";
+import type { ModsByBucket } from "./fashion";
 import { planPiecesFromArmor } from "./plan-pieces";
 import { plugInfoFromManifest } from "./plug-info";
 import { withLoadoutSubclass } from "./subclass";
@@ -70,6 +71,8 @@ export interface EditorCommitValues {
   /** Absent when the editor showed no artifact slot; null removes it. */
   artifact?: DimLoadoutItem | null;
   stats?: EditorTotals;
+  /** Absent when the editor showed no fashion: the stored fashion is kept. null clears it. */
+  modsByBucket?: ModsByBucket | null;
 }
 
 /**
@@ -104,6 +107,11 @@ export function commitLoadout(
         (ref) => isLoadoutArtifactRef(manifest, ref),
       ),
     };
+  }
+  if (values.modsByBucket !== undefined) {
+    const parameters = { ...next.loadout.parameters, modsByBucket: values.modsByBucket ?? undefined };
+    if (!parameters.modsByBucket) delete parameters.modsByBucket;
+    next = { ...next, loadout: { ...next.loadout, parameters } };
   }
   if (values.placement !== undefined) {
     next = {

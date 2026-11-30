@@ -165,6 +165,7 @@ export async function runActivitySet({
         character,
         armory: current.pieces,
         weapons: current.weapons,
+        fashionUnlocks: current.fashionUnlocks,
         manifest,
         queryClient,
         batch: `${set.name}: slot ${assignment.index + 1} (${i + 1} of ${total})`,

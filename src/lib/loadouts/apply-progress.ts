@@ -1,6 +1,6 @@
 import type { ApplyStreamEvent, PlugRequest } from "@/lib/bungie/equip-server";
 
-/** "skipped": never ran because the apply was cancelled. */
+/** "skipped": never ran, because the apply was cancelled or (fashion) the socket was kept. */
 export type ApplyStepStatus = "pending" | "active" | "ok" | "fail" | "skipped";
 
 export interface ApplyStep {

@@ -37,6 +37,8 @@ import {
   subclassSelectionValid,
 } from "@/lib/loadouts/subclass";
 import { subclassFromItemHash } from "@/lib/dim/subclasses";
+import type { ModsByBucket } from "@/lib/loadouts/fashion";
+import { useFashionEditor, type FashionSection } from "@/components/loadouts/use-fashion-editor";
 import {
   MAX_NAME_LENGTH,
   MAX_NOTES_LENGTH,
@@ -53,10 +55,10 @@ import { Input } from "@/components/ui/input";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import {
   EDITOR_COLUMN_CLASS,
-  ItemIcon,
   PiecePanel,
   type PieceChosenUpdate,
 } from "@/components/loadouts/loadout-piece-editor";
+import { ItemIcon } from "@/components/loadouts/item-icon";
 import {
   LoadoutSubclassEditor,
   type SubclassSection,
@@ -95,7 +97,13 @@ export interface LoadoutDetailsValues {
    * piece was known (a `mods` section), so the total is complete.
    */
   stats?: EditorTotals;
+  /**
+   * Present only when a `fashion` section was shown (with `mods`): the loadout's
+   * ornaments and shaders. null stores none.
+   */
+  modsByBucket?: ModsByBucket | null;
 }
+
 
 const NO_FRAGMENTS: number[] = [];
 const STAT_COLS = STAT_DISPLAY_ORDER.map((key) => ({
@@ -113,6 +121,8 @@ interface EditorProps {
   subclass?: SubclassSection;
   weapons?: WeaponsSection;
   artifact?: ArtifactSection;
+  /** Shown on each piece of the `mods` section. */
+  fashion?: FashionSection;
   busy?: boolean;
   /**
    * Other ways to submit the same form, left of the main button (Update loadout's
@@ -314,12 +324,14 @@ function EditorForm({
   subclass,
   weapons,
   artifact,
+  fashion,
   busy = false,
   secondaryActions,
   showGrids = true,
   onSubmit,
   onCancel,
 }: EditorProps) {
+  const fashionEditor = useFashionEditor(fashion);
   const identityRef = useRef({ name: initialName, notes: initialNotes });
   const [nameValid, setNameValid] = useState(() => nameIsValid(initialName));
   const [modEditor, setModEditor] = useState<ModEditorState>(() => ({
@@ -451,6 +463,7 @@ function EditorForm({
       ...(weapons ? { weapons: weaponPickRefs(weaponPicks) } : {}),
       ...(artifact ? { artifact: artifactPickRef(artifact, artifactPick) } : {}),
       ...(mods && totals ? { stats: totals } : {}),
+      ...(mods && fashionEditor.value !== undefined ? { modsByBucket: fashionEditor.value } : {}),
     });
   };
   const submit = (e: FormEvent) => {
@@ -620,6 +633,9 @@ function EditorForm({
                 problems={problems}
                 costOf={costOf}
                 onChange={updatePieceChosen}
+                fashion={fashionEditor.context}
+                fashionOrnament={fashionEditor.picks(piece.slot)?.ornament}
+                fashionShader={fashionEditor.picks(piece.slot)?.shader}
               />
             ))}
           </div>

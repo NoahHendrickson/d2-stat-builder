@@ -58,6 +58,24 @@ describe("equippedGearItems", () => {
       { itemInstanceId: "a-on", itemHash: 401, plugs: { 0: 8 } },
     ]);
   });
+
+  test("the worn ornament and shader go along: the save is a snapshot of the look", () => {
+    const items = equippedGearItems(
+      { id: "c1", subclassItems: [] },
+      [
+        {
+          ...piece("p-on", "equipped", "c1"),
+          armorSockets: [{ index: 0, kind: "general", category: "c", plugHash: 801 }],
+          cosmeticSockets: {
+            shader: { index: 4, plugHash: 77, emptyPlugHash: 1 },
+            ornament: { index: 10, plugHash: 88, emptyPlugHash: 2 },
+          },
+        },
+      ],
+      [],
+    );
+    expect(items).toEqual([{ itemInstanceId: "p-on", itemHash: 100, plugs: { 0: 801, 4: 77, 10: 88 } }]);
+  });
 });
 
 describe("equippedGearAsLoadout", () => {

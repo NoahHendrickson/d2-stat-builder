@@ -42,6 +42,11 @@ const PLUG_DEADLINE_MS = (maxDuration - 30) * 1000;
  * slot + the artifact.
  */
 const MAX_ITEMS = 11;
+/**
+ * Socket targets: 5 armor (mods) + 5 cosmetic (fashion, on the same pieces) + the
+ * subclass + the artifact, with a little room.
+ */
+const MAX_TARGETS = 14;
 
 interface ApplyRequestBody {
   characterId: string;
@@ -68,7 +73,7 @@ function parseBody(body: unknown): ApplyRequestBody | null {
   const b = body as Partial<ApplyRequestBody> | null;
   if (!b || !isBungieId(b.characterId)) return null;
   const items = parseEquipItems(b.items ?? [], { min: 0, max: MAX_ITEMS });
-  const targets = parseApplyTargets(b.targets, { maxItems: MAX_ITEMS });
+  const targets = parseApplyTargets(b.targets, { maxItems: MAX_TARGETS });
   const spares = parseSpares(b.spares);
   if (!items || !targets || !spares) return null;
   if (items.length === 0 && targets.items.length === 0) return null;
@@ -220,7 +225,7 @@ export async function POST(request: Request) {
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
             plan = p;
-            send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace });
+            send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace, kept: p.kept });
           },
           onOutcome: (o) => outcomes.push(o),
           onProgress: (event) => {

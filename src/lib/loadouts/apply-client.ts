@@ -20,9 +20,11 @@ import { planPiecesFromArmor } from "./plan-pieces";
 import { plugInfoFromManifest } from "./plug-info";
 import { planExoticWeaponSwap } from "./weapons";
 import { planArtifactApply } from "./artifact-apply";
+import { planFashionApply } from "./fashion-apply";
 import {
   armorTargets,
   artifactTarget,
+  NO_PROTECTED_PLUGS,
   planFromLive,
   plugCosts,
   type ApplyTargets,
@@ -69,6 +71,7 @@ export async function applySavedLoadout({
   character,
   armory,
   weapons: ownedWeapons = [],
+  fashionUnlocks,
   manifest,
   queryClient,
   batch,
@@ -80,6 +83,8 @@ export async function applySavedLoadout({
   armory: Iterable<ArmorPiece>;
   /** Every owned weapon — the same for weapon slots, plus the exotic swap (see below). */
   weapons?: readonly LoadoutWeapon[];
+  /** Unlocked ornaments and shaders (Armory.fashionUnlocks); fashion not in it is skipped. */
+  fashionUnlocks?: ReadonlySet<number>;
   manifest: Manifest;
   queryClient: QueryClient;
   /**
@@ -195,6 +200,17 @@ export async function applySavedLoadout({
   }
   const artifact = artifactTarget(artifactPlan);
   if (artifact) targetItems.push(artifact);
+  // Fashion goes last: it changes no stats, so if time runs short it's what gets cut.
+  const fashion = planFashionApply({
+    modsByBucket: saved.loadout.parameters.modsByBucket,
+    loadoutPieces: pieces,
+    owned,
+    characterId: character.id,
+    manifest,
+    unlocks: fashionUnlocks,
+  });
+  targetItems.push(...fashion.targets);
+  plan.skipped.push(...fashion.skipped);
   const targets: ApplyTargets = { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) };
 
   const iconOf = (hash: number | undefined) =>
@@ -264,7 +280,14 @@ export async function applySavedLoadout({
   });
   // Until the server has read the live sockets, the card shows the server's planner run
   // on the page's copy, all pending: that copy may be minutes old, so nothing is in place yet.
-  for (const plug of planFromLive(targets, () => undefined).plugs) steps.push(plugStep(plug, "pending"));
+  for (const plug of planFromLive(targets, () => undefined, NO_PROTECTED_PLUGS).plugs) {
+    steps.push(plugStep(plug, "pending"));
+  }
+  /** Fashion the server left as it is: not a failure, so it doesn't make the apply partial. */
+  const keptStep = (plug: PlannedPlug): ApplyStep => ({
+    ...plugStep(plug, "skipped"),
+    message: `Left as it is: ${plugName(plug.current)} couldn't be put back once replaced`,
+  });
 
   const showCard = steps.length > 0;
   // Names this apply for the card's Cancel button (see apply-loadout/cancel).
@@ -339,6 +362,7 @@ export async function applySavedLoadout({
           replaceApplyPlugSteps(session, [
             ...event.inPlace.map((p) => plugStep(p, "ok")),
             ...event.plugs.map((p) => plugStep(p, "pending")),
+            ...(event.kept ?? []).map(keptStep),
           ]);
         }
         continue;

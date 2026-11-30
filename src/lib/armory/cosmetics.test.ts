@@ -6,7 +6,7 @@ import {
   cosmeticFits,
   cosmeticKindOf,
   isDefaultCosmetic,
-  ornamentInsertHash,
+  cosmeticPlugFor,
   type CosmeticPiece,
 } from "./cosmetics";
 
@@ -86,9 +86,11 @@ describe("cosmeticFits", () => {
   });
 });
 
-test("a transmog ornament of the piece itself is sent as the socket's default", () => {
-  expect(ornamentInsertHash(helmet, ORN)).toBe(ORN);
-  expect(ornamentInsertHash(helmet, helmet.itemHash)).toBe(DEFAULT_ORNAMENT_HASH);
-  // Without an ornament socket there's nothing to swap to.
-  expect(ornamentInsertHash({ itemHash: 7 }, 7)).toBe(7);
+test("cosmeticPlugFor: what fits goes as is, a transmog of the piece itself as the default", () => {
+  expect(cosmeticPlugFor(manifest, helmet, ORN)).toBe(ORN);
+  expect(cosmeticPlugFor(manifest, helmet, SHADER)).toBe(SHADER);
+  expect(cosmeticPlugFor(manifest, helmet, helmet.itemHash)).toBe(DEFAULT_ORNAMENT_HASH);
+  expect(cosmeticPlugFor(manifest, helmet, EXOTIC_ORN)).toBeUndefined();
+  // Without an ornament socket there's nothing to swap to, and nothing fits.
+  expect(cosmeticPlugFor(manifest, { itemHash: 7 }, 7)).toBeUndefined();
 });
