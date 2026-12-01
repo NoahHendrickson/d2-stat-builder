@@ -1,9 +1,12 @@
-// Armor table (/armor): name search, Junk toggle, sorting, column header filters, Duplicates.
+// Armor table (/armor): name search, Junk toggle, sorting, column header filters, the Slot
+// filter, Duplicates.
 // Usage history is seeded as 30 recorded searches that every piece could join; every other
 // piece was used by 12 of them.
 // See features/armor.md.
 export const meta = {
   fixture: "full",
+  // Wide enough for every toolbar filter inline (the toolbar is at least 89rem from about 1750px).
+  width: 1760,
   // The fixture has no duplicate armor: clone one vault piece (same hash and roll, new id).
   profile: (profile) => {
     const stats = profile.itemComponents.stats.data;
@@ -121,6 +124,69 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.click({ role: "button", name: "Clear class filter" });
     await page.waitFor(async () => (await pieces()) === total);
     expect(!(await page.exists({ role: "button", name: /^Filter Class: Titan/ })), "the header filter clears with the toolbar one");
+  });
+
+  await step("arm-slot: the Slot filter narrows by slot, alongside class, search and sort", async () => {
+    const slotMenu = { role: "button", name: /^Slot: / };
+    const pick = async (...labels) => {
+      await page.click(slotMenu);
+      for (const label of labels) await page.click({ role: "menuitemcheckbox", name: label });
+      await page.press("Escape");
+    };
+    const clear = async () => {
+      await page.click({ role: "button", name: "Clear slot filter" });
+      await page.waitFor(async () => (await pieces()) === total);
+    };
+    // One slot at a time: each narrows, and the five together are every piece.
+    const counts = {};
+    for (const label of ["Helmet", "Arms", "Chest", "Legs", "Class Item"]) {
+      await pick(label);
+      await page.waitFor({ role: "button", name: `Slot: ${label} — 1 selected` });
+      await page.waitFor(async () => (await pieces()) < total);
+      counts[label] = await pieces();
+      await clear();
+    }
+    log(`  per slot: ${JSON.stringify(counts)}`);
+    const sum = Object.values(counts).reduce((a, b) => a + b, 0);
+    expect(Object.values(counts).every((n) => n > 0), "every slot has pieces");
+    expect(sum === total, `the five slots add up to every piece (${sum} of ${total})`);
+    // Multi-select: Helmet + Arms shows both.
+    await pick("Helmet", "Arms");
+    await page.waitFor({ role: "button", name: "Slot: Helmet, Arms — 2 selected" });
+    await page.waitFor(async () => (await pieces()) === counts.Helmet + counts.Arms);
+    await shot("slot-menu-closed");
+    await page.click(slotMenu);
+    await shot("slot-menu");
+    await page.press("Escape");
+    await clear();
+    // AND with class: Titan helmets are fewer than either filter alone.
+    await pick("Helmet");
+    await page.click({ role: "button", name: /^Class: / });
+    await page.click({ role: "menuitemcheckbox", name: "Titan" });
+    await page.press("Escape");
+    await page.waitFor(async () => (await pieces()) < counts.Helmet);
+    const titanHelmets = await pieces();
+    const classes = await page.evalJs(`[...new Set([...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > 6).map((r) => r.cells[1].innerText.trim()))]`);
+    expect(titanHelmets > 0 && classes.length === 1 && classes[0] === "Titan", `Titan helmets only: ${titanHelmets} (${classes.join(", ")})`);
+    // The earlier sort chain (Health high → low) still orders what's left.
+    const health = await page.evalJs(`[...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > 6).map((r) => Number(r.cells[6].innerText.trim()))`);
+    expect(health.every((h, i) => i === 0 || h <= health[i - 1]), `rows still sort by Health (${health.slice(0, 5).join(", ")}…)`);
+    // Search ANDs too: the first Titan helmet's name leaves just that piece (or its namesakes).
+    const helmetName = await nameOf({ ...ROW, nth: 0 });
+    await page.fill({ role: "searchbox", name: "Search armor by name" }, helmetName);
+    await page.waitFor(async () => (await pieces()) < titanHelmets || titanHelmets === 1);
+    expect((await nameOf({ ...ROW, nth: 0 })) === helmetName, `search keeps "${helmetName}" under both filters`);
+    await page.fill({ role: "searchbox", name: "Search armor by name" }, "");
+    await page.waitFor(async () => (await pieces()) === titanHelmets);
+    await shot("slot-filtered");
+    // Persisted like the other filters: a reload restores it.
+    await page.waitFor(async () => /"slots":\["helmet"\]/.test((await page.evalJs(`localStorage.getItem("stat-builder:armor-table")`)) ?? ""));
+    await app.open("/armor");
+    await page.waitFor({ role: "button", name: "Slot: Helmet — 1 selected" });
+    await page.waitFor(async () => (await pieces()) === titanHelmets);
+    log(`  after reload: Slot: Helmet + Class: Titan, ${titanHelmets} pieces`);
+    await page.click({ role: "button", name: "Clear all" });
+    await page.waitFor(async () => (await pieces()) === total);
   });
 
   await step("arm-dupes: Duplicates lists only the duplicate pair", async () => {

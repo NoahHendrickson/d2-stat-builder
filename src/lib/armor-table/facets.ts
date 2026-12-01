@@ -3,10 +3,13 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias.
 import {
+  ARMOR_SLOTS,
   CLASS_NAMES,
+  SLOT_LABELS,
   STAT_DISPLAY_ORDER,
   STAT_LABELS,
   STAT_ORDER,
+  type ArmorSlot,
 } from "../armory/stats";
 import type { ArmorVersion, FacetFilters, TuningFilter } from "./filters";
 import type { FilterOption } from "./pinned";
@@ -18,6 +21,11 @@ export type FacetValue<K extends FacetKey> = FacetFilters[K][number];
 export const CLASS_OPTIONS: FilterOption<number>[] = [0, 1, 2].map((c) => ({
   value: c,
   label: CLASS_NAMES[c],
+}));
+
+export const SLOT_OPTIONS: FilterOption<ArmorSlot>[] = ARMOR_SLOTS.map((slot) => ({
+  value: slot,
+  label: SLOT_LABELS[slot],
 }));
 
 export const ARMOR_VERSION_OPTIONS: FilterOption<ArmorVersion>[] = [
@@ -41,6 +49,7 @@ export const FACETS: Record<FacetKey, { label: string; allLabel: string }> = {
   classes: { label: "Class", allLabel: "All classes" },
   armorVersions: { label: "Armor", allLabel: "All armor" },
   setHashes: { label: "Set", allLabel: "All sets" },
+  slots: { label: "Slot", allLabel: "All slots" },
   archetypes: { label: "Archetype", allLabel: "All archetypes" },
   tunings: { label: "Tuning", allLabel: "Any tuning" },
   tertiaries: { label: "Tertiary", allLabel: "Any tertiary" },

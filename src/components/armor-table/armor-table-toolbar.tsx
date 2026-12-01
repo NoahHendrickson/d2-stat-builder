@@ -29,7 +29,7 @@ import {
 import { CleanupButton, type CleanupButtonProps } from "@/components/armor-table/cleanup-button";
 import { BUILD_USAGE_PAUSED } from "@/lib/build-usage/paused";
 
-const OVERFLOW_FACETS = ["archetypes", "tunings", "tertiaries"] as const;
+const OVERFLOW_FACETS = ["slots", "archetypes", "tunings", "tertiaries"] as const;
 
 /**
  * Both halves of the Duplicates split button turn amber while it's on, outline included:
@@ -107,7 +107,7 @@ function DuplicatesButton({
 }
 
 /**
- * The table's filter bar: result count, search, the six multiselect filters,
+ * The table's filter bar: result count, search, the seven multiselect filters,
  * and the Cleanup and Duplicates buttons. Sits above the sticky column headers.
  */
 export const ArmorTableToolbar = memo(function ArmorTableToolbar({
@@ -195,12 +195,13 @@ export const ArmorTableToolbar = memo(function ArmorTableToolbar({
           <FacetFilterMenu facet="armorVersions" filters={filters} />
           <FacetFilterMenu facet="setHashes" filters={filters} />
         </div>
-        <div className="hidden min-w-0 items-center gap-2 @[82.5rem]/toolbar:flex">
+        <div className="hidden min-w-0 items-center gap-2 @[89rem]/toolbar:flex">
+          <FacetFilterMenu facet="slots" filters={filters} />
           <FacetFilterMenu facet="archetypes" filters={filters} />
           <FacetFilterMenu facet="tunings" filters={filters} />
           <FacetFilterMenu facet="tertiaries" filters={filters} />
         </div>
-        <div className="hidden shrink-0 @[58rem]/toolbar:block @[82.5rem]/toolbar:hidden">
+        <div className="hidden shrink-0 @[58rem]/toolbar:block @[89rem]/toolbar:hidden">
           <FilterCascadeMenu
             {...cascadeMenuProps}
             includedFacets={OVERFLOW_FACETS}

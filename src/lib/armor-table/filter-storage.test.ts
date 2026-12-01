@@ -19,6 +19,7 @@ function sampleState(): PersistedTableState {
     filters: {
       search: "ferro",
       classes: [0, 2],
+      slots: ["helmet", "classItem"],
       setHashes: [123456],
       archetypes: ["Gunner"],
       tunings: ["none", 4],
@@ -60,6 +61,7 @@ test("drops invalid entries and falls back to defaults", () => {
       filters: {
         search: 7,
         classes: [1, "x"],
+        slots: ["arms", "boots", 3],
         armorVersions: ["3.0", "4.0"],
         tunings: [2, "sometimes"],
       },
@@ -71,6 +73,7 @@ test("drops invalid entries and falls back to defaults", () => {
     filters: {
       ...emptyFilters(),
       classes: [1],
+      slots: ["arms"],
       armorVersions: ["3.0"],
       tunings: [2],
     },

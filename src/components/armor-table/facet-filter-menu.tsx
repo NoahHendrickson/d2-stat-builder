@@ -7,6 +7,7 @@ import {
   ARMOR_VERSION_OPTIONS,
   CLASS_OPTIONS,
   FACETS,
+  SLOT_OPTIONS,
   STAT_FILTER_OPTIONS,
   TUNING_FILTER_OPTIONS,
   type FacetKey,
@@ -54,6 +55,7 @@ export function useFacetSpecs({
   return useMemo(
     () => ({
       classes: { ...FACETS.classes, options: CLASS_OPTIONS },
+      slots: { ...FACETS.slots, options: SLOT_OPTIONS },
       armorVersions: { ...FACETS.armorVersions, options: ARMOR_VERSION_OPTIONS },
       setHashes: {
         ...FACETS.setHashes,

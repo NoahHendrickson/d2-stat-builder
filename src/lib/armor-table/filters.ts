@@ -3,7 +3,7 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias,
 // matching the convention in normalize.ts / solve.ts.
-import { STAT_ORDER, type StatKey } from "../armory/stats";
+import { STAT_ORDER, type ArmorSlot, type StatKey } from "../armory/stats";
 import { tokenizeSearchQuery } from "./search";
 
 /** A tuning facet value: a tuned-stat index, or "none" for untunable pieces. */
@@ -16,6 +16,7 @@ export type ArmorVersion = "2.0" | "3.0";
 export interface FacetFilters {
   /** classType values (0 Titan, 1 Hunter, 2 Warlock). */
   classes: number[];
+  slots: ArmorSlot[];
   setHashes: number[];
   /** Archetype plug names (e.g. "Gunner"). */
   archetypes: string[];
@@ -33,6 +34,7 @@ export interface TableFilters extends FacetFilters {
 export function emptyFacets(): FacetFilters {
   return {
     classes: [],
+    slots: [],
     setHashes: [],
     archetypes: [],
     tunings: [],
@@ -49,6 +51,7 @@ export function hasActiveFilters(f: TableFilters): boolean {
   return (
     tokenizeSearchQuery(f.search).length > 0 ||
     f.classes.length > 0 ||
+    f.slots.length > 0 ||
     f.setHashes.length > 0 ||
     f.archetypes.length > 0 ||
     f.tunings.length > 0 ||
@@ -60,6 +63,7 @@ export function hasActiveFilters(f: TableFilters): boolean {
 /** The piece fields the filters read (structural subset of ArmorPiece). */
 export interface FilterablePiece {
   classType: number;
+  slot: ArmorSlot;
   setHash?: number;
   archetype?: string;
   tunedStat?: number;
@@ -80,6 +84,7 @@ export function pieceMatchesFilters(
   f: FacetFilters,
 ): boolean {
   if (f.classes.length > 0 && !f.classes.includes(piece.classType)) return false;
+  if (f.slots.length > 0 && !f.slots.includes(piece.slot)) return false;
   if (
     f.armorVersions.length > 0 &&
     !f.armorVersions.includes(pieceArmorVersion(piece))

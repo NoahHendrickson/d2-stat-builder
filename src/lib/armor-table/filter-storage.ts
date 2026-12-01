@@ -17,6 +17,7 @@ import {
   type TableFilters,
   type TuningFilter,
 } from "./filters";
+import { ARMOR_SLOTS, type ArmorSlot } from "../armory/stats";
 
 export const TABLE_STATE_KEY = "stat-builder:armor-table";
 /**
@@ -52,6 +53,11 @@ const ARMOR_VERSION_SET = new Set<string>(["2.0", "3.0"]);
 
 const armorVersions = (v: unknown): ArmorVersion[] =>
   strings(v).filter((s): s is ArmorVersion => ARMOR_VERSION_SET.has(s));
+
+const ARMOR_SLOT_SET = new Set<string>(ARMOR_SLOTS);
+
+const armorSlots = (v: unknown): ArmorSlot[] =>
+  strings(v).filter((s): s is ArmorSlot => ARMOR_SLOT_SET.has(s));
 
 const REMOVED_SORT_KEYS = new Set(["slot", "location"]);
 
@@ -128,6 +134,7 @@ function parseFilters(f: Record<string, unknown>): TableFilters {
     ...emptyFilters(),
     search: typeof f.search === "string" ? f.search : "",
     classes: numbers(f.classes),
+    slots: armorSlots(f.slots),
     setHashes: numbers(f.setHashes),
     archetypes: strings(f.archetypes),
     tunings: Array.isArray(f.tunings)
