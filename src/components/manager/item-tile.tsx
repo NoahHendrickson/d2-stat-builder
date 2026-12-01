@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, type CSSProperties } from "react";
-import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArmorThumb } from "@/components/armor-thumb";
 import {
@@ -150,24 +149,28 @@ export const ItemTile = memo(function ItemTile({ item }: { item: InventoryItem }
         {item.archetype?.icon && <ArchetypeGlyph icon={item.archetype.icon} />}
         {/* The champion it stuns, beside the element; Bungie's icon is white, so blacken it. */}
         {item.breakerIcon && championInFooter && (
-          <Image
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
             src={`${BUNGIE_IMAGE_BASE}${item.breakerIcon}`}
             alt=""
             width={12}
             height={12}
+            loading="lazy"
+            decoding="async"
             className="size-3 brightness-0"
-            unoptimized
           />
         )}
         {item.damageIcon && (
-          <Image
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
             src={`${BUNGIE_IMAGE_BASE}${item.damageIcon}`}
             alt=""
             width={12}
             height={12}
+            loading="lazy"
+            decoding="async"
             // Kinetic's glyph is uncoloured; grey it so it reads as "no element".
             className={cn("size-3", item.element === "kinetic" && "opacity-50 brightness-0")}
-            unoptimized
           />
         )}
         {showQuantity ? item.quantity.toLocaleString() : item.power}

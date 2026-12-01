@@ -40,6 +40,8 @@ import { VaultPane } from "./manager-vault";
 
 /** Phone tiles before the page is first measured (it is before the first paint). */
 const UNMEASURED_PHONE_PX = 360;
+/** Last measured container width across remounts so revisiting /manager skips the blank pass. */
+let lastLayoutWidth = 0;
 
 /**
  * The inventory manager: a row per character, laid out like the game's character screen
@@ -65,7 +67,7 @@ export function ManagerView({
 
   const [menu, setMenu] = useState<ItemDetailsTarget | null>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
-  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [layoutWidth, setLayoutWidth] = useState(() => lastLayoutWidth);
   // The saved layout, read before the first layout decision (the measure below) so a
   // character-rows user never mounts the default layout first.
   useLayoutEffect(loadViewSettings, []);
@@ -75,6 +77,7 @@ export function ManagerView({
     const measure = () => {
       // Hidden along with its view (the router keeps recent views mounted): keep what it had.
       if (el.clientWidth === 0) return;
+      lastLayoutWidth = el.clientWidth;
       setLayoutWidth(el.clientWidth);
     };
     // Now, before paint, so a phone's first frame already has its tile size.

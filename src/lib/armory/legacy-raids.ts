@@ -10,6 +10,7 @@
  * Runtime imports are relative (not `@/`) so the module also runs under vitest.
  */
 import type { Manifest } from "../manifest/load";
+import { getManifestPlugIndex } from "../manifest/item-scan";
 import { memoByManifest } from "../manifest/memo";
 import { syntheticSetHash } from "../optimizer/synthetic-set";
 import type { SetRequirement } from "../optimizer/types";
@@ -85,11 +86,11 @@ export function legacyRaidOf(
  */
 const raidPlugs = memoByManifest((manifest) => {
   const out = new Map<number, LegacyRaidKey>();
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const cat = table[key].plug?.plugCategoryIdentifier;
-    const raid = cat ? BY_CATEGORY.get(cat) : undefined;
-    if (raid) out.set(Number(key), raid);
+  const { byCategory } = getManifestPlugIndex(manifest);
+  for (const [cat, raid] of BY_CATEGORY) {
+    const entries = byCategory.get(cat);
+    if (!entries) continue;
+    for (const [hash] of entries) out.set(hash, raid);
   }
   return out;
 });

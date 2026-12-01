@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter } from "next/navigation";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Cancel01Icon, Menu01Icon } from "@hugeicons/core-free-icons";
@@ -28,6 +29,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useSession } from "@/lib/auth/use-session";
 import { stampFirstSeen } from "@/lib/browser-since";
 import { useLoadouts } from "@/lib/loadouts/use-loadouts";
+import { getOptimizerStore } from "@/lib/optimizer/optimizer-store";
+import { prefetchWeaponCatalog } from "@/lib/weapons/use-weapon-catalog";
 import { useMinWidth } from "@/lib/use-min-width";
 import { cn } from "@/lib/utils";
 import { whenIdle } from "@/lib/when-idle";
@@ -115,14 +118,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   useLoadouts();
   // Its code too: the list is a chunk of its own, and a first visit that had to wait
   // for it sat on the placeholder for ~300ms (see ReadyLoadoutsPage).
+  const queryClient = useQueryClient();
   const session = useSession();
   const authed = session.data?.authenticated === true;
   const checked = session.data !== undefined || session.isError;
   useAuthResultToast();
   useEffect(() => {
     if (!authed) return;
-    return whenIdle(() => void loadLoadoutsPage());
-  }, [authed]);
+    // Start booting the optimizer worker immediately on auth so it's ready before armory lands.
+    getOptimizerStore().warm();
+    return whenIdle(() => {
+      void loadLoadoutsPage();
+      void prefetchWeaponCatalog(queryClient);
+    });
+  }, [authed, queryClient]);
   const desktop = useMinWidth(SIDEBAR_BREAKPOINT_PX);
   // The sidebar's links prefetch their views as soon as they're on screen. Below the
   // breakpoint they only exist while the menu drawer is open, so the first tap raced

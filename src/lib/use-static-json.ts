@@ -1,24 +1,8 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryOptions } from "@tanstack/react-query";
 
-/**
- * A JSON snapshot fetched once and kept for the session, or for `staleTime`
- * (the weapon catalog, boss DPS, perk popularity, Clarity's insights). `parse`
- * checks what arrived and shapes it, throwing if it isn't usable; a failed
- * fetch or parse leaves the query in error, and callers that treat the data as
- * optional go without.
- * Returns the query, so callers choose between `.data` and the loading state.
- */
-export function useStaticJson<T>({
-  key,
-  urls,
-  what,
-  parse,
-  retry = 3,
-  revalidateInDev = false,
-  staleTime = Infinity,
-}: {
+export interface StaticJsonConfig<T> {
   key: string;
   /**
    * Tried in order: one that is missing (404) or that `parse` rejects moves on
@@ -42,8 +26,18 @@ export function useStaticJson<T>({
    * copy on its next focus or mount after that.
    */
   staleTime?: number;
-}) {
-  return useQuery({
+}
+
+export function staticJsonQueryOptions<T>({
+  key,
+  urls,
+  what,
+  parse,
+  retry = 3,
+  revalidateInDev = false,
+  staleTime = Infinity,
+}: StaticJsonConfig<T>): UseQueryOptions<T> {
+  return {
     queryKey: [key],
     staleTime,
     gcTime: Infinity,
@@ -69,5 +63,17 @@ export function useStaticJson<T>({
       }
       throw new Error(`${what} has nowhere to load from.`);
     },
-  });
+  };
+}
+
+/**
+ * A JSON snapshot fetched once and kept for the session, or for `staleTime`
+ * (the weapon catalog, boss DPS, perk popularity, Clarity's insights). `parse`
+ * checks what arrived and shapes it, throwing if it isn't usable; a failed
+ * fetch or parse leaves the query in error, and callers that treat the data as
+ * optional go without.
+ * Returns the query, so callers choose between `.data` and the loading state.
+ */
+export function useStaticJson<T>(config: StaticJsonConfig<T>) {
+  return useQuery(staticJsonQueryOptions(config));
 }

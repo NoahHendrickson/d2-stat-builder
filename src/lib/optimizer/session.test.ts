@@ -274,7 +274,7 @@ test("an uncapped search with inexact ceilings refines them in the background", 
   const { results, better, cb } = collector();
   runSolveSession(input, cb, {
     topNBudgetMs: 60_000, // the walk completes uncapped
-    ceilingBudgetMs: 10, // …but the ceilings can't settle in-line
+    ceilingBudgetMs: 1, // …but the ceilings can't settle in-line
     refineCeilingBudgetMs: 120_000, // background refinement converges
   });
 
@@ -309,8 +309,8 @@ test("a ceilings-only refinement that also times out stays honest", () => {
   const { results, better, cb } = collector();
   runSolveSession(input, cb, {
     topNBudgetMs: 60_000,
-    ceilingBudgetMs: 10,
-    refineCeilingBudgetMs: 10, // background refinement expires too
+    ceilingBudgetMs: 1,
+    refineCeilingBudgetMs: 1, // background refinement expires too
   });
   expect(results()).toHaveLength(2);
   const [interim, final] = results();

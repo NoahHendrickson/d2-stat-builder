@@ -4,6 +4,7 @@ import { TooltipLabel } from "@/components/ui/tooltip";
 import {
   Fragment,
   memo,
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -394,7 +395,7 @@ const BuildRow = memo(function BuildRow({
   }
 
   return (
-    <div className={cn(BUILD_CARD_LIFT_CLASS, "d2-hover-ring", "@container/build")}>
+    <div className={cn(BUILD_CARD_LIFT_CLASS, "d2-hover-ring", "@container/build", "[content-visibility:auto] [contain-intrinsic-size:auto_140px]")}>
       <div className="overflow-hidden rounded-none normal:rounded-[19px]">
       {/* Figma 86:862 — 56px exotic, total + six stats, then set pills / light / materials */}
       <button
@@ -936,6 +937,19 @@ export function BuildResults({
     [result.loadouts, sort, costOf],
   );
   const displayed = useMemo(() => sortedLoadouts.slice(0, MAX_SHOWN), [sortedLoadouts]);
+  // Mount the visible first batch immediately and stream the rest on the next animation
+  // frame so first results and route switches don't synchronously mount 50 cards at once.
+  const INITIAL_CARDS = 8;
+  const [renderedFor, setRenderedFor] = useState<OptimizerLoadout[] | null>(null);
+  const fullBatch = renderedFor === displayed || displayed.length <= INITIAL_CARDS;
+  useEffect(() => {
+    if (fullBatch) return;
+    const raf = requestAnimationFrame(() => {
+      startTransition(() => setRenderedFor(displayed));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [displayed, fullBatch]);
+  const visibleCards = fullBatch ? displayed : displayed.slice(0, INITIAL_CARDS);
   // What's on screen, for the armor usage history (see BuildUsageRecorder).
   useEffect(() => displayedBuildsStore.set({ result, loadouts: displayed }), [result, displayed]);
   // New results cascade in; a re-sort only reorders (see useEntrance).
@@ -962,7 +976,7 @@ export function BuildResults({
     <div className="space-y-3">
       {status}
       <div className={cn(BUILD_LIST_WELL_CLASS, entering && "d2-stagger")}>
-        {displayed.map((loadout) => (
+        {visibleCards.map((loadout) => (
           <BuildRow
             key={loadout.pieceIds.join("|")}
             loadout={loadout}

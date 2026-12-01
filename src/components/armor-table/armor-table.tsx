@@ -549,7 +549,7 @@ export function ArmorTable() {
     count: visible.length,
     getScrollElement: () => scrollerEl,
     estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
-    overscan: 10,
+    overscan: 4,
   });
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();

@@ -210,8 +210,6 @@ export function computeSuffixBounds(
   );
   // Subset-sum DP scratch (index 0 stays 0 — the empty mask contributes nothing).
   const statSum = new Array(NUM_MASKS).fill(0);
-  const optSum = new Array(NUM_MASKS).fill(0);
-  const bestTuneUp = new Array(NUM_MASKS).fill(0);
   const slotSubsetMax = new Array(NUM_MASKS).fill(0);
   for (let k = NUM_SLOTS - 1; k >= 0; k--) {
     const slotMax = new Array(NUM_STATS).fill(0);
@@ -240,21 +238,12 @@ export function computeSuffixBounds(
         const low = m & -m;
         statSum[m] = statSum[m ^ low] + p.stats[31 - Math.clz32(low)];
       }
-      // maskTuneUp: the best SINGLE tuning option's contribution to each mask, floored
-      // at 0 — one option per piece, so the +5/−5 directional trade-offs can't be
-      // double-counted the way summed per-stat upsides would. Reproduces
-      // tuneStatUpside exactly on singleton masks.
-      bestTuneUp.fill(0);
-      for (const opt of p.tuneOpts) {
-        for (let m = 1; m < NUM_MASKS; m++) {
-          const low = m & -m;
-          const v = optSum[m ^ low] + opt.vec[31 - Math.clz32(low)];
-          optSum[m] = v;
-          if (v > bestTuneUp[m]) bestTuneUp[m] = v;
-        }
-      }
+      // maskTuneUp is precomputed per piece in makeInternalPiece; floor at 0 here so
+      // subsetSuffix remains monotone with singletons matching tuneStatUpside.
+      const pMask = p.maskTuneUp;
       for (let m = 1; m < NUM_MASKS; m++) {
-        const v = statSum[m] + bestTuneUp[m] + art;
+        const tu = pMask[m];
+        const v = statSum[m] + (tu > 0 ? tu : 0) + art;
         if (v > slotSubsetMax[m]) slotSubsetMax[m] = v;
       }
     }

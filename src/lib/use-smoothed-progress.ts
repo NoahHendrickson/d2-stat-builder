@@ -4,15 +4,21 @@ import { useEffect, useRef, useState } from "react";
 import { createValueStore, type ValueStore } from "./value-store";
 
 /**
- * Smooths raw progress into a fluid displayed value. A rAF loop eases the displayed
- * fraction toward the reported progress while the run is live (with a slight forward
- * trickle so the bar never sits dead, capped just ahead of the real value), and sweeps
- * it to 100% once the run finishes. `showLoading` stays true through that final sweep,
- * so even instant runs render a brief fluid fill instead of a flash.
+ * Grace window before showing the progress bar / skeletons. Searches that finish faster
+ * than this land straight into results instead of flashing skeletons or adding a ~200 ms
+ * sweep delay after the worker has already replied.
+ */
+const SHOW_DELAY_MS = 80;
+
+/**
+ * Smooths raw progress into a fluid displayed value. Runs that finish within
+ * `SHOW_DELAY_MS` skip the loading indicator entirely so results appear immediately.
+ * Longer runs reveal a rAF-smoothed bar that eases toward the reported progress (with a
+ * slight forward trickle so it never sits dead) and sweeps to 100% once the run finishes.
  *
  * The per-frame value is written to a value store, NOT React state: only the progress
  * bar subscribes (`useStoreValue`), so the 60 Hz loop never re-renders the component
- * that owns the search. `showLoading` is React state because it flips twice per run.
+ * that owns the search. `showLoading` is React state because it flips at most twice per run.
  */
 export function useSmoothedProgress(
   progress: ValueStore<number>,
@@ -20,24 +26,30 @@ export function useSmoothedProgress(
   runId: number,
 ): { displayedProgress: ValueStore<number>; showLoading: boolean } {
   const [displayed] = useState(() => createValueStore(0));
-  // On mount, only show the sweep if a run is actually live (a re-mounted builder with
-  // a finished result must not flash the loading state).
-  const [showLoading, setShowLoading] = useState(() => running);
-  // The rAF loop reads `running` per frame; keep it in a ref, updated after commit
-  // (a frame of lag at most, and no ref writes during render).
+  const [showLoading, setShowLoading] = useState(false);
+  // The rAF loop and delay timer read `running` live; keep it in a ref, updated after
+  // commit (no ref writes during render).
   const runningRef = useRef(running);
   useEffect(() => {
     runningRef.current = running;
   }, [running]);
   const seenRunId = useRef(runId);
 
-  // Each new run (including one superseding an in-flight run) restarts the sweep.
+  // Each new run (including one superseding an in-flight run) resets the bar fraction.
   useEffect(() => {
     if (runId === seenRunId.current) return;
     seenRunId.current = runId;
     displayed.set(0);
-    setShowLoading(true);
   }, [runId, displayed]);
+
+  // Only reveal the loading UI if the run is still live past the grace window.
+  useEffect(() => {
+    if (!running || showLoading) return;
+    const timer = setTimeout(() => {
+      if (runningRef.current) setShowLoading(true);
+    }, SHOW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [running, runId, showLoading]);
 
   useEffect(() => {
     if (!showLoading) return;

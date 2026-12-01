@@ -1,6 +1,9 @@
 import type {
   DestinyInventoryItemDefinition,
   DestinyMaterialRequirementSetDefinition,
+  DestinyPlugSetDefinition,
+  DestinySandboxPerkDefinition,
+  DestinySocketTypeDefinition,
 } from "bungie-api-ts/destiny2";
 import { isFestivalMask } from "@/lib/armory/festival-masks";
 import { ARTIFACT_BUCKET } from "@/lib/armory/artifact-items";
@@ -139,6 +142,62 @@ export function filterInventoryItems(
   return out;
 }
 
+/** Project DestinyPlugSetDefinition down to the plug hashes the app reads (~10 MB → ~1.8 MB). */
+export function projectPlugSets(
+  all: Record<number, DestinyPlugSetDefinition>,
+): Record<number, DestinyPlugSetDefinition> {
+  const out: Record<number, DestinyPlugSetDefinition> = {};
+  for (const key in all) {
+    const def = all[key];
+    out[key as unknown as number] = {
+      hash: def.hash,
+      reusablePlugItems: (def.reusablePlugItems ?? []).map((p) => ({
+        plugItemHash: p.plugItemHash,
+      })),
+    } as DestinyPlugSetDefinition;
+  }
+  return out;
+}
+
+/** Project DestinySandboxPerkDefinition down to name/description/icon/isDisplayable (~2.4 MB → ~1.2 MB). */
+export function projectSandboxPerks(
+  all: Record<number, DestinySandboxPerkDefinition>,
+): Record<number, DestinySandboxPerkDefinition> {
+  const out: Record<number, DestinySandboxPerkDefinition> = {};
+  for (const key in all) {
+    const def = all[key];
+    const dp = def.displayProperties;
+    out[key as unknown as number] = {
+      hash: def.hash,
+      displayProperties: {
+        name: dp?.name ?? "",
+        description: dp?.description ?? "",
+        ...(dp?.icon ? { icon: dp.icon } : {}),
+      },
+      isDisplayable: def.isDisplayable,
+    } as DestinySandboxPerkDefinition;
+  }
+  return out;
+}
+
+/** Project DestinySocketTypeDefinition down to socketCategoryHash + plugWhitelist categories (~1.3 MB → ~0.4 MB). */
+export function projectSocketTypes(
+  all: Record<number, DestinySocketTypeDefinition>,
+): Record<number, DestinySocketTypeDefinition> {
+  const out: Record<number, DestinySocketTypeDefinition> = {};
+  for (const key in all) {
+    const def = all[key];
+    out[key as unknown as number] = {
+      hash: def.hash,
+      socketCategoryHash: def.socketCategoryHash,
+      plugWhitelist: (def.plugWhitelist ?? []).map((w) => ({
+        categoryIdentifier: w.categoryIdentifier,
+      })),
+    } as DestinySocketTypeDefinition;
+  }
+  return out;
+}
+
 async function downloadTable(path: string): Promise<Record<number, unknown>> {
   const res = await fetch(`${BUNGIE_ROOT}${path}`);
   if (!res.ok) throw new Error(`Failed to download ${path}: ${res.status}`);
@@ -169,13 +228,21 @@ export async function downloadTables(
         table === "DestinyMaterialRequirementSetDefinition"
           ? await materialSets
           : await downloadTable(paths[table]);
-      const data =
-        table === "DestinyInventoryItemDefinition"
-          ? filterInventoryItems(
-              raw as Record<number, DestinyInventoryItemDefinition>,
-              materialItemHashes(await materialSets),
-            )
-          : raw;
+      let data: unknown;
+      if (table === "DestinyInventoryItemDefinition") {
+        data = filterInventoryItems(
+          raw as Record<number, DestinyInventoryItemDefinition>,
+          materialItemHashes(await materialSets),
+        );
+      } else if (table === "DestinyPlugSetDefinition") {
+        data = projectPlugSets(raw as Record<number, DestinyPlugSetDefinition>);
+      } else if (table === "DestinySandboxPerkDefinition") {
+        data = projectSandboxPerks(raw as Record<number, DestinySandboxPerkDefinition>);
+      } else if (table === "DestinySocketTypeDefinition") {
+        data = projectSocketTypes(raw as Record<number, DestinySocketTypeDefinition>);
+      } else {
+        data = raw;
+      }
       tables[table] = data as never;
       await setCachedTable(stamp, table, data as Record<number, unknown>);
       done++;
