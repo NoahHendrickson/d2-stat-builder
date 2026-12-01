@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { ItemWatermark } from "@/components/armor-thumb";
 import { cn } from "@/lib/utils";
 import type { AmmoTypeRef, ChampionTypeRef, DamageTypeRef, WeaponSummary } from "@/lib/weapons/types";
@@ -29,12 +28,14 @@ export function WeaponIcon({
       style={{ width: size, height: size }}
     >
       {weapon.icon && (
-        <Image
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
           src={`https://www.bungie.net${weapon.icon}`}
           alt=""
           width={size}
           height={size}
-          unoptimized
+          loading="lazy"
+          decoding="async"
         />
       )}
       {weapon.watermark && <ItemWatermark watermark={weapon.watermark} />}
@@ -55,7 +56,8 @@ export function ElementIcon({
   const icon = damageTypes?.find((type) => type.name === element)?.icon;
   if (!icon) return <span>{element}</span>;
   return (
-    <Image
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
       className={cn(
         "shrink-0",
         element === "Kinetic" && "invert dark:invert-0",
@@ -64,7 +66,8 @@ export function ElementIcon({
       alt={element}
       width={size}
       height={size}
-      unoptimized
+      loading="lazy"
+      decoding="async"
     />
   );
 }
@@ -117,13 +120,15 @@ export function ChampionIcon({
   const icon = championTypes?.find((type) => type.name === champion)?.icon;
   if (!icon) return null;
   return (
-    <Image
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
       className="shrink-0 invert dark:invert-0"
       src={`https://www.bungie.net${icon}`}
       alt={`Anti-${champion}`}
       width={18}
       height={18}
-      unoptimized
+      loading="lazy"
+      decoding="async"
     />
   );
 }

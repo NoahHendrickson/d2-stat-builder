@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode, SVGProps } from "react";
-import Image from "next/image";
 import { cn } from "@/lib/utils";
 import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import {
@@ -209,13 +208,16 @@ export function ArmorThumb({
       )}
     >
       {icon ? (
-        <Image
+        // Native <img> skips next/image wrapper hooks across hundreds of repeated tiles/rows.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
           src={`${BUNGIE_IMAGE_BASE}${icon}`}
           alt={alt}
           width={size}
           height={size}
+          loading="lazy"
+          decoding="async"
           className="size-full max-w-none"
-          unoptimized
         />
       ) : (
         <span className="bg-muted block size-full" aria-hidden />

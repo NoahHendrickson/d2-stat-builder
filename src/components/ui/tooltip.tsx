@@ -13,16 +13,32 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 
 import { cn } from "@/lib/utils";
 
+/** Shared detached-trigger handle for all `TooltipLabel`s under `TooltipProvider`. */
+const SharedTooltipHandleContext = createContext<TooltipPrimitive.Handle<ReactNode> | null>(null);
+
 function TooltipProvider({
   delay = 150,
+  children,
   ...props
 }: TooltipPrimitive.Provider.Props) {
+  const [sharedHandle] = useState(() => TooltipPrimitive.createHandle<ReactNode>());
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
       delay={delay}
       {...props}
-    />
+    >
+      <SharedTooltipHandleContext value={sharedHandle}>
+        {children}
+        <TooltipPrimitive.Root
+          data-slot="tooltip"
+          handle={sharedHandle}
+          disableHoverablePopup
+        >
+          {({ payload }) => (payload ? <TooltipContent>{payload}</TooltipContent> : null)}
+        </TooltipPrimitive.Root>
+      </SharedTooltipHandleContext>
+    </TooltipPrimitive.Provider>
   );
 }
 
@@ -200,25 +216,36 @@ function TooltipLabel({
   delay?: number;
   disabled?: boolean;
 }) {
+  const sharedHandle = use(SharedTooltipHandleContext);
   if (!label) return children;
+
+  const triggerRender = disabled ? (
+    <span
+      tabIndex={0}
+      className="inline-flex rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-outline-strong [&>*]:pointer-events-none"
+    >
+      {children}
+    </span>
+  ) : (
+    children
+  );
+
+  // Under TooltipProvider, reuse the single shared Tooltip.Root via detached triggers
+  // instead of mounting a full Root/Portal/Positioner/Popup per tooltip (~350+ on /).
+  if (sharedHandle) {
+    return (
+      <TooltipTrigger
+        handle={sharedHandle}
+        payload={label}
+        render={triggerRender}
+        delay={delay}
+      />
+    );
+  }
 
   return (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          disabled ? (
-            <span
-              tabIndex={0}
-              className="inline-flex rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-outline-strong [&>*]:pointer-events-none"
-            >
-              {children}
-            </span>
-          ) : (
-            children
-          )
-        }
-        delay={delay}
-      />
+      <TooltipTrigger render={triggerRender} delay={delay} />
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );

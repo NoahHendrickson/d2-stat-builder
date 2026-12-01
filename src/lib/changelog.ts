@@ -15,6 +15,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-01",
     changes: [
       "Armor table: show only helmets, arms, chests, legs or class items with the Slot filter.",
+      "Stat optimizer: stat maximums and Theoretical Builds work out several times faster, and the app opens faster on return visits.",
     ],
   },
   {

@@ -1,4 +1,5 @@
 import type { Manifest } from "@/lib/manifest/load";
+import { getManifestPlugIndex } from "@/lib/manifest/item-scan";
 import { memoByManifest } from "@/lib/manifest/memo";
 import { plugDescription } from "./plug-text";
 import { STAT_HASH_TO_INDEX, STAT_LABELS, STAT_ORDER, type StatArray } from "./stats";
@@ -175,24 +176,24 @@ function scanFragments(
     Prismatic: [],
   };
 
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const def = table[key];
-    const cat = def.plug?.plugCategoryIdentifier;
-    const subclass = cat ? CATEGORY_SUBCLASS[cat] : undefined;
-    if (!subclass) continue;
+  const { byCategory } = getManifestPlugIndex(manifest);
+  for (const cat in CATEGORY_SUBCLASS) {
+    const subclass = CATEGORY_SUBCLASS[cat];
+    const entries = byCategory.get(cat);
+    if (!entries) continue;
+    for (const [hash, def] of entries) {
+      const { stats, touches } = buildFragmentStats(def.investmentStats, classType);
+      if (!touches) continue;
 
-    const { stats, touches } = buildFragmentStats(def.investmentStats, classType);
-    if (!touches) continue;
-
-    out[subclass].push({
-      hash: Number(key),
-      name: def.displayProperties?.name ?? "Unknown",
-      icon: def.displayProperties?.icon,
-      description: plugDescription(def, manifest),
-      subclass,
-      stats,
-    });
+      out[subclass].push({
+        hash,
+        name: def.displayProperties?.name ?? "Unknown",
+        icon: def.displayProperties?.icon,
+        description: plugDescription(def, manifest),
+        subclass,
+        stats,
+      });
+    }
   }
 
   for (const s of SUBCLASSES) out[s].sort((a, b) => a.name.localeCompare(b.name));

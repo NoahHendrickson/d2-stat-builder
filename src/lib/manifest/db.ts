@@ -1,5 +1,5 @@
 import { openDB, type IDBPDatabase } from "idb";
-import type { ManifestTableName } from "./tables";
+import { ITEM_TABLE_SHARDS, type ManifestTableName } from "./tables";
 
 /**
  * IndexedDB cache for the Destiny manifest. Tables are stored under `<stamp>/<table>`
@@ -30,7 +30,9 @@ function getDb() {
   return dbPromise;
 }
 
+const ITEM_TABLE: ManifestTableName = "DestinyInventoryItemDefinition";
 const tableKey = (stamp: string, table: ManifestTableName) => `${stamp}/${table}`;
+const itemShardKey = (stamp: string, index: number) => `${stamp}/${ITEM_TABLE}#${index}`;
 
 export async function getCachedVersion(): Promise<string | undefined> {
   return (await getDb()).get(META_STORE, VERSION_KEY);
@@ -40,7 +42,19 @@ export async function getCachedTable<T>(
   stamp: string,
   table: ManifestTableName,
 ): Promise<Record<number, T> | undefined> {
-  return (await getDb()).get(TABLES_STORE, tableKey(stamp, table));
+  const db = await getDb();
+  if (table !== ITEM_TABLE) {
+    return db.get(TABLES_STORE, tableKey(stamp, table));
+  }
+  const tx = db.transaction(TABLES_STORE, "readonly");
+  const store = tx.objectStore(TABLES_STORE);
+  const shards = await Promise.all(
+    Array.from({ length: ITEM_TABLE_SHARDS }, (_, i) => store.get(itemShardKey(stamp, i))),
+  );
+  if (!shards.every((s) => s)) return undefined;
+  const out = {} as Record<number, T>;
+  for (const shard of shards) Object.assign(out, shard);
+  return out;
 }
 
 export async function setCachedTable<T>(
@@ -48,7 +62,25 @@ export async function setCachedTable<T>(
   table: ManifestTableName,
   data: Record<number, T>,
 ): Promise<void> {
-  await (await getDb()).put(TABLES_STORE, data, tableKey(stamp, table));
+  const db = await getDb();
+  if (table !== ITEM_TABLE) {
+    await db.put(TABLES_STORE, data, tableKey(stamp, table));
+    return;
+  }
+  const shards = Array.from(
+    { length: ITEM_TABLE_SHARDS },
+    () => ({}) as Record<string, unknown>,
+  );
+  let i = 0;
+  for (const key in data) {
+    shards[i++ % ITEM_TABLE_SHARDS][key] = (data as Record<string, unknown>)[key];
+  }
+  const tx = db.transaction(TABLES_STORE, "readwrite");
+  const store = tx.objectStore(TABLES_STORE);
+  await Promise.all([
+    ...shards.map((shard, idx) => store.put(shard, itemShardKey(stamp, idx))),
+    tx.done,
+  ]);
 }
 
 /**
