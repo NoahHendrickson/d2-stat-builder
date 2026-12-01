@@ -19,6 +19,7 @@ function sampleState(): PersistedTableState {
     filters: {
       search: "ferro",
       classes: [0, 2],
+      slots: ["helmet", "classItem"],
       setHashes: [123456],
       archetypes: ["Gunner"],
       tunings: ["none", 4],
@@ -52,14 +53,15 @@ test("returns null when absent, corrupt, or a different schema version", () => {
   expect(loadTableState()).toBeNull();
 });
 
-test("drops invalid entries and falls back to defaults", () => {
+test("drops invalid and repeated entries and falls back to defaults", () => {
   localStorage.setItem(
     TABLE_STATE_KEY,
     JSON.stringify({
       version: TABLE_SCHEMA_VERSION,
       filters: {
         search: 7,
-        classes: [1, "x"],
+        classes: [1, "x", 1],
+        slots: ["arms", "boots", 3, "arms"],
         armorVersions: ["3.0", "4.0"],
         tunings: [2, "sometimes"],
       },
@@ -71,6 +73,7 @@ test("drops invalid entries and falls back to defaults", () => {
     filters: {
       ...emptyFilters(),
       classes: [1],
+      slots: ["arms"],
       armorVersions: ["3.0"],
       tunings: [2],
     },

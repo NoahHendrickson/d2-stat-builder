@@ -3,19 +3,21 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias,
 // matching the convention in normalize.ts / solve.ts.
-import { STAT_ORDER, type StatKey } from "../armory/stats";
+import { STAT_ORDER, type ArmorSlot, type StatKey } from "../armory/stats";
 import { tokenizeSearchQuery } from "./search";
 
 /** A tuning facet value: a tuned-stat index, or "none" for untunable pieces. */
 export type TuningFilter = number | "none";
 
+export const ARMOR_VERSIONS = ["2.0", "3.0"] as const;
 /** Armor generation inferred from the tuning socket (same rule as the builder pool). */
-export type ArmorVersion = "2.0" | "3.0";
+export type ArmorVersion = (typeof ARMOR_VERSIONS)[number];
 
 /** The facet selections (search is kept separate so it can be deferred while typing). */
 export interface FacetFilters {
   /** classType values (0 Titan, 1 Hunter, 2 Warlock). */
   classes: number[];
+  slots: ArmorSlot[];
   setHashes: number[];
   /** Archetype plug names (e.g. "Gunner"). */
   archetypes: string[];
@@ -25,20 +27,46 @@ export interface FacetFilters {
   armorVersions: ArmorVersion[];
 }
 
+export type FacetKey = keyof FacetFilters;
+/** One option value of a facet (a class number, an archetype name…). */
+export type FacetValue<K extends FacetKey> = FacetFilters[K][number];
+
 /** Facets + search: the full filter state as persisted. */
 export interface TableFilters extends FacetFilters {
   search: string;
 }
 
+/** The piece fields the filters read (structural subset of ArmorPiece). */
+export interface FilterablePiece {
+  classType: number;
+  slot: ArmorSlot;
+  setHash?: number;
+  archetype?: string;
+  tunedStat?: number;
+}
+
+/**
+ * What each facet reads off a piece (undefined: the piece has no value, so it
+ * fails that facet while it's active). Every facet must be listed, so a new one
+ * can't be left out of matching. Its key order is the filter menus' order.
+ */
+const FACET_VALUE: {
+  [K in FacetKey]: (piece: FilterablePiece, tertiary: number | undefined) => FacetValue<K> | undefined;
+} = {
+  classes: (p) => p.classType,
+  armorVersions: (p) => (p.tunedStat !== undefined ? "3.0" : "2.0"),
+  setHashes: (p) => p.setHash,
+  slots: (p) => p.slot,
+  archetypes: (p) => p.archetype,
+  tunings: (p) => p.tunedStat ?? "none",
+  tertiaries: (_, tertiary) => tertiary,
+};
+
+/** Every facet, in menu order. */
+export const FACET_KEYS = Object.keys(FACET_VALUE) as FacetKey[];
+
 export function emptyFacets(): FacetFilters {
-  return {
-    classes: [],
-    setHashes: [],
-    archetypes: [],
-    tunings: [],
-    tertiaries: [],
-    armorVersions: [],
-  };
+  return Object.fromEntries(FACET_KEYS.map((k) => [k, []])) as unknown as FacetFilters;
 }
 
 export function emptyFilters(): TableFilters {
@@ -48,25 +76,8 @@ export function emptyFilters(): TableFilters {
 export function hasActiveFilters(f: TableFilters): boolean {
   return (
     tokenizeSearchQuery(f.search).length > 0 ||
-    f.classes.length > 0 ||
-    f.setHashes.length > 0 ||
-    f.archetypes.length > 0 ||
-    f.tunings.length > 0 ||
-    f.tertiaries.length > 0 ||
-    f.armorVersions.length > 0
+    FACET_KEYS.some((k) => f[k].length > 0)
   );
-}
-
-/** The piece fields the filters read (structural subset of ArmorPiece). */
-export interface FilterablePiece {
-  classType: number;
-  setHash?: number;
-  archetype?: string;
-  tunedStat?: number;
-}
-
-function pieceArmorVersion(piece: FilterablePiece): ArmorVersion {
-  return piece.tunedStat !== undefined ? "3.0" : "2.0";
 }
 
 /**
@@ -79,28 +90,12 @@ export function pieceMatchesFilters(
   tertiary: number | undefined,
   f: FacetFilters,
 ): boolean {
-  if (f.classes.length > 0 && !f.classes.includes(piece.classType)) return false;
-  if (
-    f.armorVersions.length > 0 &&
-    !f.armorVersions.includes(pieceArmorVersion(piece))
-  )
-    return false;
-  if (
-    f.setHashes.length > 0 &&
-    (piece.setHash === undefined || !f.setHashes.includes(piece.setHash))
-  )
-    return false;
-  if (
-    f.archetypes.length > 0 &&
-    (piece.archetype === undefined || !f.archetypes.includes(piece.archetype))
-  )
-    return false;
-  if (f.tunings.length > 0 && !f.tunings.includes(piece.tunedStat ?? "none"))
-    return false;
-  return (
-    f.tertiaries.length === 0 ||
-    (tertiary !== undefined && f.tertiaries.includes(tertiary))
-  );
+  return FACET_KEYS.every((k) => {
+    const picked: readonly unknown[] = f[k];
+    if (picked.length === 0) return true;
+    const value = FACET_VALUE[k](piece, tertiary);
+    return value !== undefined && picked.includes(value);
+  });
 }
 
 // --- sorting ---

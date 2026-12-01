@@ -27,7 +27,7 @@ import {
   type SortKey,
   type SortState,
 } from "@/lib/armor-table/filters";
-import type { FacetKey } from "@/lib/armor-table/facets";
+import type { FacetKey } from "@/lib/armor-table/filters";
 import {
   activeSortMode,
   applyCustomOrder,

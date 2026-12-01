@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-01",
+    changes: [
+      "Armor table: show only helmets, arms, chests, legs or class items with the Slot filter.",
+    ],
+  },
+  {
     date: "2026-11-29",
     changes: [
       "Loadouts: set an ornament and shader for each armor piece in Edit, and Equip puts them on along with the mods.",

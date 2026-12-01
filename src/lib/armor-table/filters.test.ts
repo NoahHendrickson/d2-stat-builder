@@ -9,6 +9,7 @@ import { normalizeSearchText, searchMatcher, tokenizeSearchQuery } from "./searc
 
 const piece = (overrides: Partial<FilterablePiece> = {}): FilterablePiece => ({
   classType: 1,
+  slot: "helmet",
   setHash: 42,
   archetype: "Gunner",
   tunedStat: 0,
@@ -27,6 +28,16 @@ test("multi-select facets OR within and AND across", () => {
   expect(pieceMatchesFilters(piece(), 3, f)).toBe(true); // Hunter + Gunner
   expect(pieceMatchesFilters(piece({ classType: 2 }), 3, f)).toBe(false); // wrong class
   expect(pieceMatchesFilters(piece({ archetype: "Paragon" }), 3, f)).toBe(false);
+});
+
+test("slot facet: OR within slots, AND with the other facets", () => {
+  const f = { ...emptyFilters(), slots: ["helmet" as const, "classItem" as const] };
+  expect(hasActiveFilters(f)).toBe(true);
+  expect(pieceMatchesFilters(piece({ slot: "helmet" }), 3, f)).toBe(true);
+  expect(pieceMatchesFilters(piece({ slot: "classItem" }), 3, f)).toBe(true);
+  expect(pieceMatchesFilters(piece({ slot: "chest" }), 3, f)).toBe(false);
+  // AND with class: a Hunter helmet fails a Titan-only filter.
+  expect(pieceMatchesFilters(piece({ slot: "helmet" }), 3, { ...f, classes: [0] })).toBe(false);
 });
 
 test("pieces missing a field fail that facet when it's active", () => {

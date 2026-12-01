@@ -1,16 +1,15 @@
 "use client";
 
 import { useMemo } from "react";
-import type { FacetFilters } from "@/lib/armor-table/filters";
+import type { FacetFilters, FacetKey, FacetValue } from "@/lib/armor-table/filters";
 import type { FilterOption } from "@/lib/armor-table/pinned";
 import {
   ARMOR_VERSION_OPTIONS,
   CLASS_OPTIONS,
   FACETS,
+  SLOT_OPTIONS,
   STAT_FILTER_OPTIONS,
   TUNING_FILTER_OPTIONS,
-  type FacetKey,
-  type FacetValue,
 } from "@/lib/armor-table/facets";
 import { FilterMultiselect } from "@/components/armor-table/filter-multiselect";
 import { useSetMenuList } from "@/components/set-menu";
@@ -54,6 +53,7 @@ export function useFacetSpecs({
   return useMemo(
     () => ({
       classes: { ...FACETS.classes, options: CLASS_OPTIONS },
+      slots: { ...FACETS.slots, options: SLOT_OPTIONS },
       armorVersions: { ...FACETS.armorVersions, options: ARMOR_VERSION_OPTIONS },
       setHashes: {
         ...FACETS.setHashes,

@@ -4,12 +4,12 @@ import { TooltipLabel } from "@/components/ui/tooltip";
 import { useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { UnfoldMoreIcon } from "@hugeicons/core-free-icons";
-import type { FacetFilters } from "@/lib/armor-table/filters";
 import {
   FACET_KEYS,
+  type FacetFilters,
   type FacetKey,
   type FacetValue,
-} from "@/lib/armor-table/facets";
+} from "@/lib/armor-table/filters";
 import { cn } from "@/lib/utils";
 import {
   fieldControlInnerTriggerClasses,
