@@ -29,7 +29,13 @@ const ROW = { css: "table tbody tr" };
 
 export default async function ({ page, app, stub, step, shot, expect, log }) {
   const pieces = async () => Number(/(\d[\d,]*)\s+pieces?\b/.exec(await page.text({ role: "main" }))?.[1].replace(/,/g, ""));
-  const nameOf = async (row) => (await page.name({ role: "cell", nth: 0 }, { within: row })).replace(/ Move Equip Junk$/, "");
+  // The name cell's accessible name ends with its row actions (Move, Equip, Favorite, Junk).
+  const nameOf = async (row) => (await page.name({ role: "cell", nth: 0 }, { within: row })).replace(/( (Move|Equip|Favorite|Junk))+$/, "");
+  // Body cells of one column, found from its header (the Searches column shifts the stats).
+  const columnCells = async (sortLabel) => page.evalJs(`(() => {
+    const col = [...document.querySelectorAll("thead th")].findIndex((th) => [...th.querySelectorAll("button")].some((b) => (b.getAttribute("aria-label") ?? "").startsWith(${JSON.stringify(sortLabel)})));
+    return [...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > col).map((r) => r.cells[col].innerText.trim());
+  })()`);
 
   let total, name;
   await step("open the table", async () => {
@@ -78,8 +84,11 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     // The second group is "Then by Health": the nested pick.
     await page.click({ role: "menuitem", name: /High→Low/, nth: 1 });
     await page.waitFor({ role: "button", name: /^Sort by Health \(2nd of 2\)$/ });
-    // Class (cell 1) ascending, and Health (the first stat, cell 6) high → low inside each class.
-    const rows = await page.evalJs(`[...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > 6).slice(0, 40).map((r) => [r.cells[1].innerText.trim(), Number(r.cells[6].innerText)])`);
+    // Class (cell 1) ascending, and Health high → low inside each class.
+    const healths = await columnCells("Sort by Health");
+    const rows = (await page.evalJs(`[...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > 6).map((r) => r.cells[1].innerText.trim())`))
+      .map((cls, i) => [cls, Number(healths[i])])
+      .slice(0, 40);
     const ordered = rows.every(([cls, health], i) => {
       if (i === 0) return true;
       const [prevCls, prevHealth] = rows[i - 1];
@@ -169,12 +178,17 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     const classes = await page.evalJs(`[...new Set([...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > 6).map((r) => r.cells[1].innerText.trim()))]`);
     expect(titanHelmets > 0 && classes.length === 1 && classes[0] === "Titan", `Titan helmets only: ${titanHelmets} (${classes.join(", ")})`);
     // The earlier sort chain (Health high → low) still orders what's left.
-    const health = await page.evalJs(`[...document.querySelectorAll("table tbody tr")].filter((r) => r.cells.length > 6).map((r) => Number(r.cells[6].innerText.trim()))`);
+    const health = (await columnCells("Sort by Health")).map(Number);
     expect(health.every((h, i) => i === 0 || h <= health[i - 1]), `rows still sort by Health (${health.slice(0, 5).join(", ")}…)`);
     // Search ANDs too: the first Titan helmet's name leaves just that piece (or its namesakes).
     const helmetName = await nameOf({ ...ROW, nth: 0 });
     await page.fill({ role: "searchbox", name: "Search armor by name" }, helmetName);
-    await page.waitFor(async () => (await pieces()) < titanHelmets || titanHelmets === 1);
+    // Settled once every row left carries the searched words (namesakes may stay).
+    const words = helmetName.toLowerCase().split(/\s+/);
+    await page.waitFor(async () => {
+      const names = await columnCells("Sort by Name");
+      return names.length >= 1 && names.length === (await pieces()) && names.length <= titanHelmets && names.every((n) => words.every((w) => n.toLowerCase().includes(w)));
+    });
     expect((await nameOf({ ...ROW, nth: 0 })) === helmetName, `search keeps "${helmetName}" under both filters`);
     await page.fill({ role: "searchbox", name: "Search armor by name" }, "");
     await page.waitFor(async () => (await pieces()) === titanHelmets);

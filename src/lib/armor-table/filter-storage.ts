@@ -4,20 +4,22 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias.
 import {
+  ARMOR_VERSIONS,
   CUSTOM_ORDER_COLUMNS,
   DEFAULT_SORT,
-  emptyFilters,
+  FACET_KEYS,
   isCustomOrderColumn,
   isSortKey,
-  type ArmorVersion,
   type CustomOrderColumn,
+  type FacetFilters,
+  type FacetKey,
   type SortKey,
   type SortLevel,
   type SortState,
   type TableFilters,
   type TuningFilter,
 } from "./filters";
-import { ARMOR_SLOTS, type ArmorSlot } from "../armory/stats";
+import { ARMOR_SLOTS } from "../armory/stats";
 
 export const TABLE_STATE_KEY = "stat-builder:armor-table";
 /**
@@ -43,21 +45,29 @@ function storage(): Storage | undefined {
   }
 }
 
-const numbers = (v: unknown): number[] =>
-  Array.isArray(v) ? v.filter((n): n is number => typeof n === "number") : [];
+/** A stored list's valid entries, each once (anything else in it is dropped). */
+const listOf =
+  <T>(valid: (x: unknown) => x is T) =>
+  (v: unknown): T[] =>
+    Array.isArray(v) ? [...new Set(v.filter(valid))] : [];
 
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.filter((s): s is string => typeof s === "string") : [];
+const isNumber = (x: unknown): x is number => typeof x === "number";
+const isString = (x: unknown): x is string => typeof x === "string";
+const oneOf =
+  <T extends string>(allowed: readonly T[]) =>
+  (x: unknown): x is T =>
+    (allowed as readonly unknown[]).includes(x);
 
-const ARMOR_VERSION_SET = new Set<string>(["2.0", "3.0"]);
-
-const armorVersions = (v: unknown): ArmorVersion[] =>
-  strings(v).filter((s): s is ArmorVersion => ARMOR_VERSION_SET.has(s));
-
-const ARMOR_SLOT_SET = new Set<string>(ARMOR_SLOTS);
-
-const armorSlots = (v: unknown): ArmorSlot[] =>
-  strings(v).filter((s): s is ArmorSlot => ARMOR_SLOT_SET.has(s));
+/** How each facet's stored list is read back. Every facet must be listed. */
+const FACET_PARSERS: { [K in FacetKey]: (raw: unknown) => FacetFilters[K] } = {
+  classes: listOf(isNumber),
+  armorVersions: listOf(oneOf(ARMOR_VERSIONS)),
+  setHashes: listOf(isNumber),
+  slots: listOf(oneOf(ARMOR_SLOTS)),
+  archetypes: listOf(isString),
+  tunings: listOf((x): x is TuningFilter => typeof x === "number" || x === "none"),
+  tertiaries: listOf(isNumber),
+};
 
 const REMOVED_SORT_KEYS = new Set(["slot", "location"]);
 
@@ -130,21 +140,10 @@ function parseSort(s: unknown, legacyOrders: LegacyCustomOrders): SortState {
 }
 
 function parseFilters(f: Record<string, unknown>): TableFilters {
-  return {
-    ...emptyFilters(),
-    search: typeof f.search === "string" ? f.search : "",
-    classes: numbers(f.classes),
-    slots: armorSlots(f.slots),
-    setHashes: numbers(f.setHashes),
-    archetypes: strings(f.archetypes),
-    tunings: Array.isArray(f.tunings)
-      ? f.tunings.filter(
-          (t): t is TuningFilter => typeof t === "number" || t === "none",
-        )
-      : [],
-    tertiaries: numbers(f.tertiaries),
-    armorVersions: armorVersions(f.armorVersions),
-  };
+  const facets = Object.fromEntries(
+    FACET_KEYS.map((k) => [k, FACET_PARSERS[k](f[k])]),
+  ) as unknown as FacetFilters;
+  return { ...facets, search: typeof f.search === "string" ? f.search : "" };
 }
 
 /** Parse + validate a stored string. Returns null on any malformed / stale / corrupt input. */

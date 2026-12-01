@@ -53,15 +53,15 @@ test("returns null when absent, corrupt, or a different schema version", () => {
   expect(loadTableState()).toBeNull();
 });
 
-test("drops invalid entries and falls back to defaults", () => {
+test("drops invalid and repeated entries and falls back to defaults", () => {
   localStorage.setItem(
     TABLE_STATE_KEY,
     JSON.stringify({
       version: TABLE_SCHEMA_VERSION,
       filters: {
         search: 7,
-        classes: [1, "x"],
-        slots: ["arms", "boots", 3],
+        classes: [1, "x", 1],
+        slots: ["arms", "boots", 3, "arms"],
         armorVersions: ["3.0", "4.0"],
         tunings: [2, "sometimes"],
       },

@@ -48,6 +48,7 @@ import {
   hasActiveFilters,
   pieceMatchesFilters,
   type FacetFilters,
+  type FacetKey,
   type SortKey,
   type SortState,
 } from "@/lib/armor-table/filters";
@@ -68,7 +69,6 @@ import {
   saveTableState,
 } from "@/lib/armor-table/filter-storage";
 import { togglePinned, type FilterOption } from "@/lib/armor-table/pinned";
-import type { FacetKey } from "@/lib/armor-table/facets";
 import { adoptPinnedSets } from "@/lib/settings/pinned-sets";
 import {
   PINS_SCHEMA_VERSION,

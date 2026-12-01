@@ -29,6 +29,10 @@ import {
 import { CleanupButton, type CleanupButtonProps } from "@/components/armor-table/cleanup-button";
 import { BUILD_USAGE_PAUSED } from "@/lib/build-usage/paused";
 
+/**
+ * Inline from 89rem; narrower, they're under More filters. The two @[89rem] classes
+ * below go together (Tailwind needs them written out): change both, or neither.
+ */
 const OVERFLOW_FACETS = ["slots", "archetypes", "tunings", "tertiaries"] as const;
 
 /**
@@ -196,10 +200,9 @@ export const ArmorTableToolbar = memo(function ArmorTableToolbar({
           <FacetFilterMenu facet="setHashes" filters={filters} />
         </div>
         <div className="hidden min-w-0 items-center gap-2 @[89rem]/toolbar:flex">
-          <FacetFilterMenu facet="slots" filters={filters} />
-          <FacetFilterMenu facet="archetypes" filters={filters} />
-          <FacetFilterMenu facet="tunings" filters={filters} />
-          <FacetFilterMenu facet="tertiaries" filters={filters} />
+          {OVERFLOW_FACETS.map((facet) => (
+            <FacetFilterMenu key={facet} facet={facet} filters={filters} />
+          ))}
         </div>
         <div className="hidden shrink-0 @[58rem]/toolbar:block @[89rem]/toolbar:hidden">
           <FilterCascadeMenu
