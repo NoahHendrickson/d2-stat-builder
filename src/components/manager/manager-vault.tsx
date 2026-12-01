@@ -339,7 +339,7 @@ function VaultTabs({ inventory, action }: { inventory: ManagerInventory; action?
 }
 
 /** Kept mounted past each edge of the viewport, so a scroll brings in tiles, not gaps. */
-const VAULT_OVERSCAN_PX = 400;
+const VAULT_OVERSCAN_PX = 200;
 /** The mounted stretch moves in steps this size: a scroll re-renders once a step, not once a frame. */
 const VAULT_STEP_PX = 200;
 

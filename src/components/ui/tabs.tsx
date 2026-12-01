@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -72,19 +73,46 @@ function TabsList({
   className,
   variant = "default",
   children,
+  onPointerEnter,
+  onPointerDown,
+  onFocus,
   ...props
 }: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+  // Base UI's Tabs.Indicator measures active tabs via getComputedStyle + offsetWidth in
+  // useLayoutEffect on mount (~22ms forced layout on /). Before first interaction, the
+  // active trigger renders the identical plate/underline purely via CSS; hovering or
+  // focusing mounts the sliding Indicator so tab switches still animate smoothly.
+  const [indicatorMounted, setIndicatorMounted] = useState(false)
+  const activate = () => {
+    if (!indicatorMounted) setIndicatorMounted(true)
+  }
+
   return (
     <TabsPrimitive.List
       data-slot="tabs-list"
       data-variant={variant}
+      data-static-indicator={indicatorMounted ? undefined : ""}
       className={cn(tabsListVariants({ variant }), className)}
+      onPointerEnter={(e) => {
+        activate()
+        onPointerEnter?.(e)
+      }}
+      onPointerDown={(e) => {
+        activate()
+        onPointerDown?.(e)
+      }}
+      onFocus={(e) => {
+        activate()
+        onFocus?.(e)
+      }}
       {...props}
     >
-      <TabsPrimitive.Indicator
-        data-slot="tabs-indicator"
-        className={tabsIndicatorVariants({ variant })}
-      />
+      {indicatorMounted && (
+        <TabsPrimitive.Indicator
+          data-slot="tabs-indicator"
+          className={tabsIndicatorVariants({ variant })}
+        />
+      )}
       {children}
     </TabsPrimitive.List>
   )
@@ -99,6 +127,8 @@ function TabsTrigger({ className, ...props }: TabsPrimitive.Tab.Props) {
         // default variant: labelled cell in the well; the green plate is the sliding indicator.
         // Labels at text-sm, the size a Select's value is drawn at.
         "group-data-[variant=default]/tabs-list:h-8 group-data-[variant=default]/tabs-list:text-sm group-data-[variant=default]/tabs-list:min-w-8 normal:rounded-[10px] group-data-[variant=default]/tabs-list:normal:px-3 group-data-[variant=default]/tabs-list:flex-none group-data-[variant=default]/tabs-list:border-0 group-data-[variant=default]/tabs-list:bg-transparent group-data-[variant=default]/tabs-list:px-2.5 group-data-[variant=default]/tabs-list:text-foreground/50 group-data-[variant=default]/tabs-list:transition-[color] group-data-[variant=default]/tabs-list:data-active:text-emphatic-foreground group-data-[variant=default]/tabs-list:normal:data-active:text-foreground",
+        // Static active plate before Tabs.Indicator mounts on first interaction.
+        "group-data-[static-indicator]/tabs-list:group-data-[variant=default]/tabs-list:data-active:d2-equip group-data-[static-indicator]/tabs-list:group-data-[variant=icon]/tabs-list:data-active:d2-equip group-data-[static-indicator]/tabs-list:group-data-[variant=line]/tabs-list:data-active:after:absolute group-data-[static-indicator]/tabs-list:group-data-[variant=line]/tabs-list:data-active:after:inset-x-0 group-data-[static-indicator]/tabs-list:group-data-[variant=line]/tabs-list:data-active:after:bottom-0 group-data-[static-indicator]/tabs-list:group-data-[variant=line]/tabs-list:data-active:after:h-0.5 group-data-[static-indicator]/tabs-list:group-data-[variant=line]/tabs-list:data-active:after:bg-foreground",
         // icon variant: 32×32 idle well; the green plate is the sliding indicator
         "group-data-[variant=icon]/tabs-list:size-8 group-data-[variant=icon]/tabs-list:flex-none group-data-[variant=icon]/tabs-list:rounded-xl normal:rounded-[10px] group-data-[variant=icon]/tabs-list:border-0 group-data-[variant=icon]/tabs-list:bg-transparent group-data-[variant=icon]/tabs-list:px-0 group-data-[variant=icon]/tabs-list:justify-center group-data-[variant=icon]/tabs-list:text-foreground/50 group-data-[variant=icon]/tabs-list:transition-[color] group-data-[variant=icon]/tabs-list:data-active:text-emphatic-foreground group-data-[variant=icon]/tabs-list:normal:data-active:text-foreground",
         // line variant: text on the rule; the underline is the sliding indicator

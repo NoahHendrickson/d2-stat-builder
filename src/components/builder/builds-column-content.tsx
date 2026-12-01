@@ -154,10 +154,13 @@ export function buildsHeader({
   return {
     title: "Builds",
     state,
-    label: getBuildsStatusLabel(state, result),
+    // During the brief grace window before `showLoading` flips true on an initial search,
+    // stay quiet instead of flashing "Adjust targets to search".
+    label: state === "idle" && running ? "" : getBuildsStatusLabel(state, result),
     progress: state === "searching",
-    // Initial search only — `running` is false once refinement starts (see use-optimizer).
-    busy: running,
+    // Initial search only — `running` is false once refinement starts (see use-optimizer),
+    // and `showLoading` avoids flashing Cancel for sub-80 ms searches.
+    busy: running && showLoading,
   };
 }
 
@@ -337,6 +340,7 @@ function ActualBuildsBody({
   tabs,
   header,
   showLoading,
+  running,
   result,
   displayedProgress,
   refinement,
@@ -419,7 +423,7 @@ function ActualBuildsBody({
           poolGap={poolGap}
           overMax={overMax}
         />
-      ) : !showLoading && !failed ? (
+      ) : !showLoading && !running && !failed ? (
         <p className="text-muted-foreground text-sm">
           Pick an exotic, set bonuses, and stat targets — builds update as you go.
         </p>

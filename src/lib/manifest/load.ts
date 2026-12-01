@@ -1,6 +1,8 @@
 import { getDestinyManifest, type DestinyManifest } from "bungie-api-ts/destiny2";
 import { createBungieHttp } from "@/lib/bungie/http";
+import { takeEarlyManifest } from "@/lib/early-fetch";
 import {
+  MANIFEST_CACHE_REVISION,
   MANIFEST_TABLES,
   type ManifestTableName,
   type ManifestTables,
@@ -14,9 +16,9 @@ import {
   type TablePaths,
 } from "./download";
 
-// Bump when the item-table filter or projection changes so IndexedDB isn't stuck
+// Bump in tables.ts when any table filter or projection changes so IndexedDB isn't stuck
 // without new defs.
-const CACHE_REVISION = "item-def-projection-v8";
+const CACHE_REVISION = MANIFEST_CACHE_REVISION;
 
 export interface Manifest {
   version: string;
@@ -85,6 +87,8 @@ const versionOf = (stamp: string): string | undefined =>
 async function readCache(): Promise<
   { stamp: string; tables: ManifestTables } | undefined
 > {
+  const early = await takeEarlyManifest();
+  if (early && versionOf(early.stamp) !== undefined) return early;
   const stamp = await getCachedVersion();
   if (!stamp || versionOf(stamp) === undefined) return undefined;
   const cached = await Promise.all(

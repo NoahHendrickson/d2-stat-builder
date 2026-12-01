@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type CSSProperties } from "react";
+import { memo, startTransition, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { StatGlyph } from "@/components/stat-glyph";
 import { SetBonusChip } from "@/components/loadouts/loadout-row-details";
 import {
@@ -50,6 +50,22 @@ const [GHOST_ROW, SPARROW_ROW, SHIP_ROW] = GENERAL_ROWS as [BucketRow, BucketRow
 export function CharacterRows({ inventory }: { inventory: ManagerInventory }) {
   const { manifest, statIcons, compare, postmasterCapacity } = useCharacterSetup(inventory);
   const tiles = useTileMetrics();
+  // Mount the top/current character immediately (it fills the viewport) and stream each
+  // remaining character one per frame so opening /manager stays under the long-task
+  // threshold instead of mounting ~276 tiles in one pass.
+  const totalCharacters = inventory.characters.length;
+  const [shownCount, setShownCount] = useState(1);
+  useEffect(() => {
+    if (shownCount >= totalCharacters) return;
+    const raf = requestAnimationFrame(() => {
+      startTransition(() => setShownCount((c) => Math.min(totalCharacters, c + 1)));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [shownCount, totalCharacters]);
+  const visibleCharacters =
+    shownCount >= totalCharacters
+      ? inventory.characters
+      : inventory.characters.slice(0, shownCount);
 
   return (
     // At least as wide as the page plan counts a row (characterRowWidth). The strip's name
@@ -60,7 +76,7 @@ export function CharacterRows({ inventory }: { inventory: ManagerInventory }) {
       className="flex shrink-0 flex-col gap-10"
       style={{ minWidth: characterRowWidth(tiles) }}
     >
-      {inventory.characters.map((c) => (
+      {visibleCharacters.map((c) => (
         <CharacterRow
           key={c.id}
           character={c}
@@ -84,7 +100,7 @@ const SLOT_PLACES: { row: BucketRow; line: number; side: "left" | "right" }[] = 
   { row: SHIP_ROW, line: ARMOR_ROWS.length + 1, side: "right" },
 ];
 
-function CharacterRow({
+const CharacterRow = memo(function CharacterRow({
   character,
   statIcons,
   manifest,
@@ -113,7 +129,7 @@ function CharacterRow({
       to={{ kind: "character", characterId: character.id }}
       column
       label={CLASS_NAMES[character.classType] ?? "Guardian"}
-      className="isolate"
+      className="isolate [content-visibility:auto] [contain-intrinsic-size:auto_760px]"
     >
       {/* The strip as a header across the row, carrying the stats, champions, and set
           bonuses; under it the postmaster and the gear, their tops level. */}
@@ -150,7 +166,7 @@ function CharacterRow({
       </div>
     </DropZone>
   );
-}
+});
 
 /**
  * What the nameplate strip carries: the character's six armor stats (value, then icon) in

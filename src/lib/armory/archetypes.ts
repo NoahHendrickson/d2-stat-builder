@@ -1,4 +1,5 @@
 import { memoByManifest } from "../manifest/memo";
+import { getManifestPlugIndex } from "../manifest/item-scan";
 import type { Manifest } from "../manifest/load";
 import {
   ARMOR_ARCHETYPE_PLUG_CATEGORY,
@@ -42,10 +43,9 @@ export function parseArchetypeDescription(
  */
 export const getArchetypes = memoByManifest((manifest): ArmorArchetype[] => {
   const byName = new Map<string, ArmorArchetype>();
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const def = table[key];
-    if (def.plug?.plugCategoryIdentifier !== ARMOR_ARCHETYPE_PLUG_CATEGORY) continue;
+  const entries = getManifestPlugIndex(manifest).byCategory.get(ARMOR_ARCHETYPE_PLUG_CATEGORY);
+  if (!entries) return [];
+  for (const [, def] of entries) {
     const name = def.displayProperties?.name;
     if (def.redacted || !name || byName.has(name)) continue;
     const stats = parseArchetypeDescription(def.displayProperties.description ?? "");

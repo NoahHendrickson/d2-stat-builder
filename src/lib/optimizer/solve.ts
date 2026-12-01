@@ -305,7 +305,7 @@ export function solve(
       if (!canReachMin(NUM_SLOTS)) return;
       if (cannotBeatWorst(NUM_SLOTS)) return;
 
-      const best = tuner(chosen, sum, min, "maximize");
+      const best = tuner(chosen, sum, min, "maximize", heap.full() ? heap.worst : -Infinity);
       if (!best) return;
       combosValid++;
 

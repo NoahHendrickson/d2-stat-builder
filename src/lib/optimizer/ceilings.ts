@@ -1,7 +1,10 @@
 import type { ModBudget, OptimizerInput, SetRequirement } from "./types";
 import { NUM_SLOTS, NUM_STATS, STAT_CAP, clamp, raiseAchievableFloors } from "./floors";
+import { ARTIFICE_MOD_BONUS } from "../armory/stats";
 import {
   createTuningSearcher,
+  deficitPoints,
+  minShortfall,
   type InternalPiece,
   type TuningOutcome,
 } from "./tuning";
@@ -176,6 +179,7 @@ export function runCeilings(
   // The pool a probe walks: `slots` with pieces that are interchangeable FOR THE PROBE
   // collapsed to their first one (see projectSlots). Rebuilt per set of targeted stats.
   let probeSlots: InternalPiece[][] = slots;
+  let probeStat = 0;
   const projected = new Map<number, InternalPiece[][]>();
   const reqSets = new Set(reqs.map((r) => r.setHash));
   const projectFor = (mins: number[]): InternalPiece[][] => {
@@ -190,11 +194,11 @@ export function runCeilings(
   };
 
   const canReachSets = makeSetCheck(slots, reqs, setCounts, setSuffix, needExotic);
-  // Can every probe minimum still be reached from slot k? The SAME bound as the top-N
-  // search (makeJointMinCheck), reading probeMins live as the binary search mutates it —
-  // the joint budget check is what keeps UNsatisfiable probes from degenerating into
-  // exhaustive walks when two stats are demanding at once.
-  const canReachMin = makeJointMinCheck(
+  // Can every probe minimum still be reached from slot k? Uses the same admissible
+  // `subsetSuffix` table as the top-N walk, PLUS pair/triple submask checks involving
+  // `probeStat` when ≥3 stats are simultaneously short: a 6-stat mask can hide an
+  // impossible pair/triple behind the surplus of the remaining stats.
+  const baseJointMin = makeJointMinCheck(
     probeMins,
     sum,
     sumTuneUp,
@@ -204,6 +208,52 @@ export function runCeilings(
     maxModPoints,
     chosenArt,
   );
+  const shortStats = new Int32Array(NUM_STATS);
+  const shortVal = new Int32Array(NUM_STATS);
+  const subMaskArr = new Int32Array(1 << (NUM_STATS - 1));
+  const subSumArr = new Int32Array(1 << (NUM_STATS - 1));
+  const canReachMin = (k: number): boolean => {
+    if (!baseJointMin(k)) return false;
+    const artUp = chosenArt.n;
+    const budget = maxModPoints + artUp * ARTIFICE_MOD_BONUS;
+    const artReach = artUp > 0;
+    const subRow = subsetSuffix[k];
+    let nShort = 0;
+    let targetShort = 0;
+    for (let s = 0; s < NUM_STATS; s++) {
+      const sh = minShortfall(probeMins[s], sum[s] + frag[s] + sumTuneUp[s]);
+      if (sh > 0) {
+        if (s === probeStat) targetShort = sh;
+        else {
+          shortStats[nShort] = s;
+          shortVal[nShort] = sh;
+          nShort++;
+        }
+      }
+    }
+    // Check every subset of size ≥ 2 containing `probeStat` (up to 30 subsets when all 6
+    // stats are short): each is a single O(1) lookup into the precomputed admissible
+    // `subsetSuffix[k]`. Base check already covers singletons and the full mask.
+    if (targetShort > 0 && nShort >= 2) {
+      subMaskArr[0] = 1 << probeStat;
+      subSumArr[0] = targetShort;
+      let count = 1;
+      for (let i = 0; i < nShort; i++) {
+        const bit = 1 << shortStats[i];
+        const sv = shortVal[i];
+        for (let j = 0; j < count; j++) {
+          const m = subMaskArr[j] | bit;
+          const sh = subSumArr[j] + sv;
+          subMaskArr[count + j] = m;
+          subSumArr[count + j] = sh;
+          const d = sh - subRow[m];
+          if (d > 0 && deficitPoints(d, artReach) > budget) return false;
+        }
+        count <<= 1;
+      }
+    }
+    return true;
+  };
 
   // Is there any valid loadout meeting `probeMins`? Depth-first, early-exiting at the
   // first one found — so a satisfiable probe returns almost immediately. Proving a probe
@@ -251,6 +301,7 @@ export function runCeilings(
         if (setCounts[r] < reqs[r].count) return;
       }
       if (power && !power.feasible(NUM_SLOTS)) return;
+      if (!canReachMin(NUM_SLOTS)) return;
       // A witness found after the deadline tripped mid-leaf is still a witness (a found
       // build is proof); a null after it is a timeout, not a disproof (`aborted` is set).
       const w = tuner(chosen, sum, probeMins, "feasible");
@@ -297,7 +348,8 @@ export function runCeilings(
   };
   // Returns the build the probe found (a witness to harvest from), or null if none —
   // `found`/`aborted` still record feasibility vs. timeout for the probe loop.
-  const feasible = (deadline: number): TuningOutcome | null => {
+  const feasible = (targetStat: number, deadline: number): TuningOutcome | null => {
+    probeStat = targetStat;
     probeDeadline = deadline;
     aborted = false;
     found = false;
@@ -366,7 +418,7 @@ export function runCeilings(
         const share = (globalDeadline - now) / (pending.length - i + next.length);
         const mid = ceiling[t] + Math.ceil((optimistic[t] - ceiling[t]) / 2);
         probeMins[t] = mid;
-        const w = feasible(Math.min(globalDeadline, now + share));
+        const w = feasible(t, Math.min(globalDeadline, now + share));
         probeMins[t] = min[t];
         onProbe?.();
         stats.probes++;
