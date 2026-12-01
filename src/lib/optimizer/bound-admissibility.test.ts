@@ -92,7 +92,13 @@ function randomCase(rng: () => number): RandomCase {
  * same makeJointMinCheck arguments. The one place the harness touches the bound's
  * signature, so a signature change updates only this helper.
  */
-function buildBound(c: RandomCase, sum: number[], sumTuneUp: number[], chosenArt: { n: number }) {
+function buildBound(
+  c: RandomCase,
+  sum: number[],
+  sumTuneUp: number[],
+  chosenArt: { n: number },
+  focus: { stat: number } | null,
+) {
   const { suffixStat, subsetSuffix } = computeSuffixBounds(
     c.slots,
     [],
@@ -109,6 +115,7 @@ function buildBound(c: RandomCase, sum: number[], sumTuneUp: number[], chosenArt
     subsetSuffix,
     maxModPoints,
     chosenArt,
+    focus,
   );
 }
 
@@ -123,7 +130,9 @@ describe("joint-min bound admissibility (never prunes a feasible completion)", (
       const sumTuneUp = new Array(NUM_STATS).fill(0);
       const chosenArt = { n: 0 };
       const chosen: InternalPiece[] = new Array(NUM_SLOTS);
-      const canReachMin = buildBound(c, sum, sumTuneUp, chosenArt);
+      const canReachMin = buildBound(c, sum, sumTuneUp, chosenArt, null);
+      // The ceiling probes' variant (focus-stat subsets), on a different stat per pool.
+      const canReachFocused = buildBound(c, sum, sumTuneUp, chosenArt, { stat: iter % NUM_STATS });
 
       const addPiece = (k: number, p: InternalPiece): void => {
         chosen[k] = p;
@@ -162,7 +171,7 @@ describe("joint-min bound admissibility (never prunes a feasible completion)", (
           for (let j = 0; j < k; j++) {
             addPiece(j, c.slots[j][randInt(rng, 0, c.slots[j].length - 1)]);
           }
-          if (!canReachMin(k)) {
+          if (!canReachMin(k) || !canReachFocused(k)) {
             prunedChecked++;
             expect(anyFeasibleCompletion(k), // if this fires: inadmissible bound
               `iter=${iter} k=${k} rep=${rep} prefix=${chosen

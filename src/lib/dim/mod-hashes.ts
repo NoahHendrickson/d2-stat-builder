@@ -1,4 +1,5 @@
 import type { Manifest } from "@/lib/manifest/load";
+import { getManifestPlugIndex, type PlugEntry } from "@/lib/manifest/item-scan";
 import { memoByManifest } from "@/lib/manifest/memo";
 import {
   ARTIFICE_MOD_CATEGORY,
@@ -48,18 +49,17 @@ export function armorStatInvestment(def: PlugDef | undefined): ArmorStatInvestme
  */
 export const getStatModHashes = memoByManifest((manifest): StatModHashes[] => {
   const out: StatModHashes[] = Array.from({ length: 6 }, () => ({}));
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const def = table[key];
-    if (def.plug?.plugCategoryIdentifier !== GENERAL_MOD_CATEGORY) continue;
+  const entries = getManifestPlugIndex(manifest).byCategory.get(GENERAL_MOD_CATEGORY);
+  if (!entries) return out;
+  for (const [hash, def] of entries) {
     if (def.redacted || !def.displayProperties?.name) continue;
 
     const inv = armorStatInvestment(def);
     if (inv.length !== 1) continue;
 
     const { index, value } = inv[0];
-    if (value === MAJOR_MOD_BONUS) out[index].major ??= Number(key);
-    else if (value === MINOR_MOD_BONUS) out[index].minor ??= Number(key);
+    if (value === MAJOR_MOD_BONUS) out[index].major ??= hash;
+    else if (value === MINOR_MOD_BONUS) out[index].minor ??= hash;
   }
   return out;
 });
@@ -103,6 +103,19 @@ function tuningDirection(
 }
 
 /**
+ * Every plug in a tuning category (any category containing TUNING_PLUG_CATEGORY, the
+ * plugKindForCategory rule), in item-table order: ascending hash, the order a scan of
+ * the whole table met them in, so "first one wins" below picks the same plug it did.
+ */
+const tuningPlugs = memoByManifest((manifest): PlugEntry[] => {
+  const out: PlugEntry[] = [];
+  for (const [cat, entries] of getManifestPlugIndex(manifest).byCategory) {
+    if (cat.includes(TUNING_PLUG_CATEGORY)) out.push(...entries);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+});
+
+/**
  * Directional Tier-5 tuning plugs keyed `"plus-minus"` (STAT_ORDER indices).
  * A directional tuning mod is a tuning-category plug investing +5 in one armor
  * stat and −5 in another; the plugs are shared items across pieces, so one
@@ -110,17 +123,12 @@ function tuningDirection(
  */
 export const getTuningPlugHashes = memoByManifest((manifest): Map<string, number> => {
   const out = new Map<string, number>();
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const def = table[key];
-    const cat = def.plug?.plugCategoryIdentifier;
-    if (!cat || !cat.includes(TUNING_PLUG_CATEGORY)) continue;
-
+  for (const [hash, def] of tuningPlugs(manifest)) {
     const dir = tuningDirection(armorStatInvestment(def));
     if (!dir) continue;
 
     const mapKey = `${dir.plus.index}-${dir.minus.index}`;
-    if (!out.has(mapKey)) out.set(mapKey, Number(key));
+    if (!out.has(mapKey)) out.set(mapKey, hash);
   }
   return out;
 });
@@ -135,16 +143,15 @@ const ARTIFICE_BONUS = 3;
  */
 export const getArtificeModHashes = memoByManifest((manifest): (number | undefined)[] => {
   const out: (number | undefined)[] = new Array(6).fill(undefined);
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const def = table[key];
-    if (def.plug?.plugCategoryIdentifier !== ARTIFICE_MOD_CATEGORY) continue;
+  const entries = getManifestPlugIndex(manifest).byCategory.get(ARTIFICE_MOD_CATEGORY);
+  if (!entries) return out;
+  for (const [hash, def] of entries) {
     if (def.redacted || !def.displayProperties?.name) continue;
 
     const inv = armorStatInvestment(def);
     if (inv.length !== 1 || inv[0].value !== ARTIFICE_BONUS) continue;
 
-    out[inv[0].index] ??= Number(key);
+    out[inv[0].index] ??= hash;
   }
   return out;
 });
@@ -180,20 +187,25 @@ const getStatModLabels = memoByManifest((manifest): Map<number, string> => {
   const out = new Map<number, string>();
   const byPerk = new Map<number, string>();
   const unlabeled: { hash: number; perkHash: number }[] = [];
-  const table = manifest.all("DestinyInventoryItemDefinition");
-  for (const key in table) {
-    const def = table[key];
-    const kind = plugKindForCategory(def.plug?.plugCategoryIdentifier ?? "");
-    if (kind !== "general" && kind !== "artifice" && kind !== "tuning") continue;
-    const label = statModLabel(def);
-    const perkHash = def.perks?.[0]?.perkHash;
-    if (label) {
-      out.set(Number(key), label);
-      if (kind === "general" && perkHash !== undefined) byPerk.set(perkHash, label);
-    } else if (kind === "general" && perkHash !== undefined) {
-      unlabeled.push({ hash: Number(key), perkHash });
+  const idx = getManifestPlugIndex(manifest);
+  const scan = (entries: readonly PlugEntry[] | undefined) => {
+    if (!entries) return;
+    for (const [hash, def] of entries) {
+      const kind = plugKindForCategory(def.plug?.plugCategoryIdentifier ?? "");
+      if (kind !== "general" && kind !== "artifice" && kind !== "tuning") continue;
+      const label = statModLabel(def);
+      const perkHash = def.perks?.[0]?.perkHash;
+      if (label) {
+        out.set(hash, label);
+        if (kind === "general" && perkHash !== undefined) byPerk.set(perkHash, label);
+      } else if (kind === "general" && perkHash !== undefined) {
+        unlabeled.push({ hash, perkHash });
+      }
     }
-  }
+  };
+  scan(idx.byCategory.get(GENERAL_MOD_CATEGORY));
+  scan(idx.byCategory.get(ARTIFICE_MOD_CATEGORY));
+  scan(tuningPlugs(manifest));
   for (const { hash, perkHash } of unlabeled) {
     const label = byPerk.get(perkHash);
     if (label) out.set(hash, label);

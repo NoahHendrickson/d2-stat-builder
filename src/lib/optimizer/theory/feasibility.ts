@@ -46,10 +46,41 @@ export function tuningsNeeded(g: ArrayLike<number>, major: number, minor: number
       odd += v & 1;
     }
   }
-  const short = Math.max(
+  return tuningsFromShort(shortAfterMods(need, pairs, odd, major, minor), sum, free, major, minor);
+}
+
+/**
+ * Units still short once the mods are placed (≥ 0), from the targeted stats' totals: `need`
+ * units to gain in all, `pairs` = Σ⌊gᵢ/2⌋ (where a major's 2 units fit whole) and `odd` =
+ * Σ(gᵢ mod 2), over the stats with gᵢ > 0. Majors fill pairs first, then odd units; minors
+ * take one unit each.
+ */
+export function shortAfterMods(
+  need: number,
+  pairs: number,
+  odd: number,
+  major: number,
+  minor: number,
+): number {
+  return Math.max(
     0,
     major <= pairs ? need - 2 * major - minor : odd - Math.min(major - pairs, odd) - minor,
   );
+}
+
+/**
+ * tuningsNeeded's answer from the units still short after mods: the tunings (≥ 0), or
+ * −(units short) when at most MAX_TUNINGS, and only as many as the targeted stats have room
+ * to give (`sum` = Σgᵢ over targeted stats; unlimited when `free`, some stat untargeted),
+ * can't cover them.
+ */
+export function tuningsFromShort(
+  short: number,
+  sum: number,
+  free: boolean,
+  major: number,
+  minor: number,
+): number {
   const room = free ? Infinity : Math.max(0, short - (sum - 2 * major - minor));
   const miss = short - Math.min(short, MAX_TUNINGS, room);
   return miss > 0 ? -miss : short;

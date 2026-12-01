@@ -16,6 +16,7 @@ import { ARTIFICE_MOD_BONUS } from "../armory/stats";
 // without dragging the tuner into its bundle. Re-export here so existing `./tuning` importers
 // keep working.
 import { NUM_STATS, NUM_SLOTS, STAT_CAP, clamp } from "./floors";
+import { assignModsInto, createModAssignment } from "./mod-assign";
 
 export { NUM_STATS, NUM_SLOTS, STAT_CAP, clamp };
 
@@ -66,6 +67,15 @@ export interface InternalPiece {
    * clamp-at-zero absorption once, pool-wide, instead of crediting it per piece.
    */
   tuneNetUpside: number;
+  /**
+   * Best single-option signed sum over each stat-subset mask (length 2^NUM_STATS = 64).
+   * Used by both computeSuffixBounds (floored at 0) and the leaf tuner's joint-mask prune.
+   */
+  maskTuneUp: Int8Array;
+  /** Best single-option sum of positive components over ALL tuneOpts (at most 5). */
+  maxPosTune: number;
+  /** Bitmask of stats this piece can put a directional +5 on (0 if none, 0x3f if exotic). */
+  dirPlusMask: number;
 }
 
 /**
@@ -195,19 +205,36 @@ export function makeInternalPiece(
   const tuneStatDownside = new Array(NUM_STATS).fill(0);
   let tuneTotalUpside = 0;
   let tuneNetUpside = 0;
+  let maxPosTune = 0;
+  let dirPlusMask = 0;
+  const NUM_MASKS = 1 << NUM_STATS;
+  const maskTuneUp = new Int8Array(NUM_MASKS).fill(-128);
+  maskTuneUp[0] = 0;
+  const optMaskSum = new Int8Array(NUM_MASKS);
   for (const opt of tuneOpts) {
     let optTotal = 0;
     let optNet = 0;
+    const vec = opt.vec;
     for (let s = 0; s < NUM_STATS; s++) {
       // Per-stat upside stays unconditioned: ceiling probes raise minimums past the
       // query's, so canReachMin/suffixUp must keep crediting every option's +5.
-      if (opt.vec[s] > tuneStatUpside[s]) tuneStatUpside[s] = opt.vec[s];
-      if (opt.vec[s] < tuneStatDownside[s]) tuneStatDownside[s] = opt.vec[s];
+      if (vec[s] > tuneStatUpside[s]) tuneStatUpside[s] = vec[s];
+      if (vec[s] < tuneStatDownside[s]) tuneStatDownside[s] = vec[s];
       // Positive components only: a directional's −5 can be fully absorbed by the
       // 0-clamp (the minus stat is already ≤0 at the leaf), so a signed sum would
       // undercount its realizable gain and make the top-N prune bound inadmissible.
-      if (opt.vec[s] > 0) optTotal += opt.vec[s];
-      optNet += opt.vec[s];
+      if (vec[s] > 0) optTotal += vec[s];
+      optNet += vec[s];
+    }
+    if (optTotal > maxPosTune) maxPosTune = optTotal;
+    if (opt.applied?.kind === "directional") {
+      dirPlusMask |= 1 << opt.applied.plus;
+    }
+    for (let m = 1; m < NUM_MASKS; m++) {
+      const low = m & -m;
+      const v = optMaskSum[m ^ low] + vec[31 - Math.clz32(low)];
+      optMaskSum[m] = v;
+      if (v > maskTuneUp[m]) maskTuneUp[m] = v;
     }
     if (opt.applied?.kind === "directional" && !dirReachable) continue;
     if (optTotal > tuneTotalUpside) tuneTotalUpside = optTotal;
@@ -228,22 +255,17 @@ export function makeInternalPiece(
     tuneStatDownside,
     tuneTotalUpside,
     tuneNetUpside,
+    maskTuneUp,
+    maxPosTune,
+    dirPlusMask,
   };
 }
 
 /**
- * Cheapest assignment of major (+10) / minor (+5) stat mods — plus free artifice (+3)
- * mods from artifice pieces — covering every stat's deficit within the budgets.
- * Covering prefers majors, then minors, then artifice: an artifice mod left unspent
- * here is worth a full +3 to the maximize dump, while a stat mod left unspent is worth
- * nothing (mods are only ever socketed to cover targets). Returns per-stat mod points,
- * artifice points, and counts, or null if infeasible.
- *
- * CONTRACT with the admission bound (bounds.ts, `MAX_MOD_OVERSHOOT` = 9): the stat-mod
- * points placed on a stat never exceed its deficit by more than 9 — majors first (at most
- * ⌈d/10⌉, so ≤ 9 over), then minors (≤ 4 over). Reordering minors before majors, or
- * covering with more points than the deficit needs, would silently make that bound
- * inadmissible (results change with no type error); tuning.test.ts pins the overshoot.
+ * Allocating wrapper around the covering search (mod-assign.ts, which holds the rules and
+ * the admission-bound contract): per-stat mod points, artifice points, and counts, or null
+ * if no covering fits the budgets. The solver calls `assignModsInto` on reused scratch;
+ * this form is for tests and one-off callers.
  */
 export function assignMods(
   deficits: number[],
@@ -257,82 +279,15 @@ export function assignMods(
   artificePoints: number[];
   usedArtifice: number;
 } | null {
-  const major = new Array(NUM_STATS).fill(0);
-  const minor = new Array(NUM_STATS).fill(0);
-
-  // Zero-artifice recursion, kept as a separate loop shape on purpose: it runs once
-  // per enumerated combo (the solver's hottest call), so it must cost exactly what it
-  // did before artifice existed. The three-resource variant below is the same search
-  // with the artifice dimension added — a fix to one covering rule belongs in BOTH.
-  const rec2 = (s: number, majorsLeft: number, minorsLeft: number): boolean => {
-    if (s === NUM_STATS) return true;
-    const need = deficits[s];
-    if (need <= 0) return rec2(s + 1, majorsLeft, minorsLeft);
-    const maxA = Math.min(majorsLeft, Math.ceil(need / 10));
-    for (let a = maxA; a >= 0; a--) {
-      const remainder = need - a * 10;
-      const b = remainder > 0 ? Math.ceil(remainder / 5) : 0;
-      if (b > minorsLeft) continue;
-      major[s] = a;
-      minor[s] = b;
-      if (rec2(s + 1, majorsLeft - a, minorsLeft - b)) return true;
-    }
-    major[s] = 0;
-    minor[s] = 0;
-    return false;
-  };
-
-  if (maxArtifice === 0) {
-    if (!rec2(0, maxMajor, maxMinor)) return null;
-    return {
-      points: major.map((a, i) => a * 10 + minor[i] * 5),
-      usedMajor: major.reduce((x, y) => x + y, 0),
-      usedMinor: minor.reduce((x, y) => x + y, 0),
-      artificePoints: ZERO_ARTIFICE_POINTS, // shared — treated as immutable
-      usedArtifice: 0,
-    };
-  }
-
-  const artifice = new Array(NUM_STATS).fill(0);
-  const rec3 = (
-    s: number,
-    majorsLeft: number,
-    minorsLeft: number,
-    artLeft: number,
-  ): boolean => {
-    if (s === NUM_STATS) return true;
-    const need = deficits[s];
-    if (need <= 0) return rec3(s + 1, majorsLeft, minorsLeft, artLeft);
-    const maxA = Math.min(majorsLeft, Math.ceil(need / 10));
-    for (let a = maxA; a >= 0; a--) {
-      const afterMajor = need - a * 10;
-      const maxC = Math.min(
-        artLeft,
-        afterMajor > 0 ? Math.ceil(afterMajor / 3) : 0,
-      );
-      for (let c = 0; c <= maxC; c++) {
-        const remainder = afterMajor - c * 3;
-        const b = remainder > 0 ? Math.ceil(remainder / 5) : 0;
-        if (b > minorsLeft) continue;
-        major[s] = a;
-        minor[s] = b;
-        artifice[s] = c;
-        if (rec3(s + 1, majorsLeft - a, minorsLeft - b, artLeft - c)) return true;
-      }
-    }
-    major[s] = 0;
-    minor[s] = 0;
-    artifice[s] = 0;
-    return false;
-  };
-
-  if (!rec3(0, maxMajor, maxMinor, maxArtifice)) return null;
+  const out = createModAssignment();
+  if (!assignModsInto(out, deficits, maxMajor, maxMinor, maxArtifice)) return null;
   return {
-    points: major.map((a, i) => a * 10 + minor[i] * 5),
-    usedMajor: major.reduce((x, y) => x + y, 0),
-    usedMinor: minor.reduce((x, y) => x + y, 0),
-    artificePoints: artifice.map((c: number) => c * ARTIFICE_MOD_BONUS),
-    usedArtifice: artifice.reduce((x: number, y: number) => x + y, 0),
+    points: Array.from(out.points),
+    usedMajor: out.usedMajor,
+    usedMinor: out.usedMinor,
+    // Zero-artifice coverings share one array — treated as immutable.
+    artificePoints: maxArtifice === 0 ? ZERO_ARTIFICE_POINTS : Array.from(out.artificePoints),
+    usedArtifice: out.usedArtifice,
   };
 }
 
@@ -354,6 +309,32 @@ export interface TuningOutcome {
   artificeBonus: number[];
   /** Per slot: the stat the piece's artifice +3 went to (null = not artifice / unspent). */
   artifice: (number | null)[];
+}
+
+/**
+ * A maximize-mode answer for a loadout that IS feasible but whose best total can't beat
+ * the caller's `minTotal` (the top-N heap's worst): the caller still counts it as a valid
+ * combo, but there is no outcome to keep, so nothing is built for it.
+ */
+export const DOMINATED = Symbol("dominated");
+export type Dominated = typeof DOMINATED;
+
+/**
+ * One search per loadout: null when no tuning + mod assignment meets `mins`. In maximize
+ * mode with a `minTotal` (the total a result must beat to be worth building), a feasible
+ * loadout that can't beat it comes back as DOMINATED; without one, the best outcome is
+ * always built.
+ */
+export interface TuningSearcher {
+  (chosen: InternalPiece[], sum: number[], mins: number[], mode: "feasible"): TuningOutcome | null;
+  (chosen: InternalPiece[], sum: number[], mins: number[], mode: "maximize"): TuningOutcome | null;
+  (
+    chosen: InternalPiece[],
+    sum: number[],
+    mins: number[],
+    mode: "maximize",
+    minTotal: number,
+  ): TuningOutcome | Dominated | null;
 }
 
 /**
@@ -395,17 +376,15 @@ export function createTuningSearcher(
   frag: number[],
   mods: ModBudget,
   onTick?: () => void,
-): (
-  chosen: InternalPiece[],
-  sum: number[],
-  mins: number[],
-  mode: TuningMode,
-) => TuningOutcome | null {
+): TuningSearcher {
   const maxModPoints = mods.major * 10 + mods.minor * 5;
-  const aug = new Array(NUM_STATS).fill(0);
-  const deficits = new Array(NUM_STATS).fill(0);
+  const aug = new Array<number>(NUM_STATS).fill(0);
+  const deficits = new Array<number>(NUM_STATS).fill(0);
   const curApplied: (AppliedTuning | null)[] = new Array(NUM_SLOTS).fill(null);
-  const artificePoints = new Array(NUM_STATS).fill(0);
+  const artificePoints = new Array<number>(NUM_STATS).fill(0);
+  // The leaf's mod covering, written in place (mod-assign.ts) — no allocation per leaf.
+  const asg = createModAssignment();
+
   // suffixUp[i][s] = max tuning upside to stat s reachable from chosen pieces i..4.
   const suffixUp: number[][] = Array.from({ length: NUM_SLOTS + 1 }, () =>
     new Array(NUM_STATS).fill(0),
@@ -415,6 +394,15 @@ export function createTuningSearcher(
   const suffixDown: number[][] = Array.from({ length: NUM_SLOTS + 1 }, () =>
     new Array(NUM_STATS).fill(0),
   );
+  // suffixMaskUp[i] = max joint signed tuning contribution pieces i..4 can make to the
+  // sum of all positive-minimum stats M (no phantom +5 to every stat from one exotic).
+  const suffixMaskUp = new Int32Array(NUM_SLOTS + 1);
+  // suffixPosUp[i] = max positive tuning sum pieces i..4 can contribute to ANY subset S.
+  const suffixPosUp = new Int32Array(NUM_SLOTS + 1);
+  // Indices of stats with mins[s] > 0 for the current leaf call.
+  const activeMins = new Int32Array(NUM_STATS);
+  let activeMinCount = 0;
+  let activeMinSum = 0;
   let tickNodes = 0;
   // Artifice-dump DP scratch (see dumpArtifice): at most one leftover mod per slot.
   const dumpBest = new Array(NUM_SLOTS + 1).fill(0);
@@ -432,6 +420,49 @@ export function createTuningSearcher(
     tuningBonus: number[];
     artificeBonus: number[];
   }
+
+  /**
+   * The slow-path search's per-call inputs and running answer. One object, reused across
+   * calls (so `rec` is created once per searcher, not once per leaf), and reset in one
+   * place: `beginSlowPath`.
+   */
+  const call = {
+    chosen: [] as InternalPiece[],
+    sum: [] as number[],
+    mins: [] as number[],
+    mode: "maximize" as TuningMode,
+    artCount: 0,
+    /** Any chosen artifice piece: deficits can close at the 3-point grain (deficitPoints). */
+    artReachable: false,
+    /** The mod points a leaf can spend: stat mods plus +3 per chosen artifice piece. */
+    maxLeafPoints: 0,
+    /** Best leaf so far (feasible mode: the first one). */
+    winner: null as Winner | null,
+    /** A feasible leaf was seen, even one that didn't beat `bestThreshold`. */
+    foundAny: false,
+    /** A leaf must beat this total to become the winner: `minTotal`, then the winner's. */
+    bestThreshold: -Infinity,
+  };
+  const beginSlowPath = (
+    chosen: InternalPiece[],
+    sum: number[],
+    mins: number[],
+    mode: TuningMode,
+    artCount: number,
+    maxLeafPoints: number,
+    minTotal: number,
+  ): void => {
+    call.chosen = chosen;
+    call.sum = sum;
+    call.mins = mins;
+    call.mode = mode;
+    call.artCount = artCount;
+    call.artReachable = artCount > 0;
+    call.maxLeafPoints = maxLeafPoints;
+    call.winner = null;
+    call.foundAny = false;
+    call.bestThreshold = minTotal;
+  };
 
   /**
    * Maximize-mode leftover dump: every unspent artifice mod is worth up to +3 to the
@@ -518,16 +549,12 @@ export function createTuningSearcher(
   };
 
   /**
-   * Finish a leaf whose mods were assigned: record the covering artifice points into
-   * the `artificePoints` scratch, dump leftovers in maximize mode, and return the
-   * leaf's clamped total. Shared by the fast path and the slow-path leaf so
-   * the two can't drift (this module exists because two copies of this search once did).
+   * Finish a leaf whose mods were assigned into `asg`: record the covering artifice
+   * points into `artificePoints`, dump leftovers in maximize mode, and return the leaf's
+   * clamped total. Shared by the fast path and the slow-path leaf so the two can't drift
+   * (this module exists because two copies of this search once did).
    */
-  const settleLeaf = (
-    asg: NonNullable<ReturnType<typeof assignMods>>,
-    artCount: number,
-    mode: TuningMode,
-  ): number => {
+  const settleLeaf = (artCount: number, mode: TuningMode): number => {
     let total = 0;
     if (artCount === 0) {
       // The overwhelmingly common leaf (all-Tier-5 loadout): identical math to the
@@ -539,8 +566,8 @@ export function createTuningSearcher(
     }
     for (let s = 0; s < NUM_STATS; s++) artificePoints[s] = asg.artificePoints[s];
     if (mode === "maximize") {
-      // `deficits` is dead once assignMods succeeded — reuse it as the dump's
-      // clamp base (aug + assigned mod points).
+      // `deficits` is dead once the covering succeeded — reuse it as the dump's clamp
+      // base (aug + assigned mod points).
       for (let s = 0; s < NUM_STATS; s++) deficits[s] = aug[s] + asg.points[s];
       dumpArtifice(deficits, artificePoints, artCount - asg.usedArtifice);
     }
@@ -550,7 +577,159 @@ export function createTuningSearcher(
     return total;
   };
 
-  return (chosen, sum, mins, mode) => {
+  /** The leaf's winner record from `aug`, `asg` and `artificePoints` (allocates its arrays). */
+  const winnerAt = (total: number, sum: number[], artCount: number): Winner => {
+    const tuningBonus = new Array<number>(NUM_STATS);
+    const modBonus = new Array<number>(NUM_STATS);
+    for (let s = 0; s < NUM_STATS; s++) {
+      tuningBonus[s] = aug[s] - sum[s] - frag[s];
+      modBonus[s] = asg.points[s];
+    }
+    return {
+      total,
+      modBonus,
+      usedMajor: asg.usedMajor,
+      usedMinor: asg.usedMinor,
+      applied: curApplied.slice(),
+      tuningBonus,
+      // settleLeaf leaves the artifice scratch untouched on the zero path — share.
+      artificeBonus: artCount === 0 ? ZERO_ARTIFICE_POINTS : artificePoints.slice(),
+    };
+  };
+
+  /**
+   * Joint signed-sum prune over ALL positive-minimum stats M (needs |M| ≥ 2; a single
+   * stat is the per-stat check below). Every feasible leaf satisfies
+   * Σ_{s∈M} (aug_leaf[s] + mods[s] + art[s]) ≥ Σ_{s∈M} mins[s], and each piece from slot
+   * i on adds at most its best single option's signed sum over M (`maskTuneUp`, summed in
+   * `suffixMaskUp[i]`) — one option per piece, so a directional's +5 and −5 can't both be
+   * credited. True when even that can't close the gap within the leaf's mod points.
+   */
+  const jointMaskDead = (i: number): boolean => {
+    if (activeMinCount < 2) return false;
+    let maskAug = 0;
+    for (let a = 0; a < activeMinCount; a++) maskAug += aug[activeMins[a]];
+    const gap = activeMinSum - maskAug - suffixMaskUp[i];
+    return gap > 0 && deficitPoints(gap, call.artReachable) > call.maxLeafPoints;
+  };
+
+  const rec = (i: number, anyNonDefault: boolean): void => {
+    if (onTick && (++tickNodes & (TICK_NODES - 1)) === 0) onTick();
+    const { mins } = call;
+    if (i === NUM_SLOTS) {
+      // The all-default combination already failed in the fast path — never re-test it.
+      if (!anyNonDefault) return;
+      for (let s = 0; s < NUM_STATS; s++) {
+        deficits[s] = minShortfall(mins[s], aug[s]);
+      }
+      if (!assignModsInto(asg, deficits, mods.major, mods.minor, call.artCount)) return;
+      const total = settleLeaf(call.artCount, call.mode);
+      call.foundAny = true;
+      // Ties never replace: the earlier leaf (Balanced/default first) keeps the spot.
+      if (call.mode === "maximize" && total <= call.bestThreshold) return;
+      call.bestThreshold = total;
+      call.winner = winnerAt(total, call.sum, call.artCount);
+      return;
+    }
+    // Joint-feasibility prunes (both modes — they are admissible for a pure existence
+    // check too, since the suffix tables upper-bound the tuning upside of every branch):
+    // even with the best remaining tuning upside, if the mod points needed to close the
+    // deficits (rounded up to the mod grain) exceed the SHARED budget, this branch is
+    // dead. The top-N bounds are per-stat, so these joint checks are what cut the
+    // demanding-target cliff, and what keep UNsatisfiable ceiling probes from
+    // degenerating into exhaustive walks.
+    // 1. The signed sum over every positive-minimum stat (see jointMaskDead).
+    if (jointMaskDead(i)) return;
+    // 2. Per stat: each stat's own deficit past its best remaining upside, summed.
+    const sUp = suffixUp[i];
+    let needed = 0;
+    let shortSum = 0;
+    let shortCount = 0;
+    for (let a = 0; a < activeMinCount; a++) {
+      const s = activeMins[a];
+      const m = mins[s];
+      const av = aug[s];
+      if (av < m) {
+        shortSum += m - av;
+        shortCount++;
+        const d = m - (av + sUp[s]);
+        if (d > 0) {
+          needed += deficitPoints(d, call.artReachable);
+          if (needed > call.maxLeafPoints) return;
+        }
+      }
+    }
+    // 3. The stats short right now, together: each remaining piece adds at most one
+    //    option's positive components to them (`maxPosTune`, summed in suffixPosUp).
+    if (shortCount >= 2) {
+      const posGap = shortSum - suffixPosUp[i];
+      if (posGap > 0 && deficitPoints(posGap, call.artReachable) > call.maxLeafPoints) return;
+    }
+    // Branch-and-bound on the best reachable total (maximize only — feasible mode takes
+    // any feasible leaf): clamp(x+m) ≤ clamp(x)+m, so this over-estimates the best total
+    // still reachable from here. Only once a feasible leaf was seen: until then the
+    // search must keep going to tell "feasible but dominated" from "infeasible".
+    if (call.mode === "maximize" && call.foundAny) {
+      let ub = call.maxLeafPoints;
+      for (let s = 0; s < NUM_STATS; s++) ub += clamp(aug[s] + sUp[s]);
+      if (ub <= call.bestThreshold) return;
+    }
+    // The default option (opts[0]) is always enumerated, first. A directional is
+    // branched only if its +5 stat COULD still be short at a leaf below this node with
+    // this piece on its default — otherwise the default dominates it (factory doc).
+    // Evaluated here, per node, against the worst the remaining pieces can do to that
+    // stat: `suffixDown[i + 1]` — the dynamic refinement of `directionalsBranchable`.
+    const opts = call.chosen[i].tuneOpts;
+    const def = opts[0].vec;
+    const sDownNext = suffixDown[i + 1];
+    const sUpNext = suffixUp[i + 1];
+    const artDump = call.artCount * ARTIFICE_MOD_BONUS;
+    // Per +5 stat: whether a "plain" minus has already been branched (bit = plus).
+    let plainSeen = 0;
+    for (let o = 0; o < opts.length; o++) {
+      // Feasible mode early-exits at the first feasible leaf found.
+      if (call.mode === "feasible" && call.winner) return;
+      const opt = opts[o];
+      const ap = opt.applied;
+      if (ap !== null && ap.kind === "directional") {
+        const plus = ap.plus;
+        const m = mins[plus];
+        if (m <= 0 || aug[plus] + def[plus] + sDownNext[plus] >= m) continue;
+        // Plain-minus dominance. A minus stat is "plain" when it has no minimum (so
+        // it is never modded and never a deficit) and its final value stays inside
+        // [5, 200] under every completion — after this −5 it can't go below 0, and
+        // even with every artifice +3 dumped on it it can't pass the cap. Two plain
+        // minuses for the same +5 then give IDENTICAL totals and feasibility for
+        // every completion (each costs exactly 5, all other stats and deficits are
+        // unchanged), and the unfiltered enumeration already keeps the earlier one
+        // (a later tie never replaces a winner) — so only the first plain minus per
+        // +5 stat is branched. An exotic has 30 directionals; this is what keeps a
+        // minimum-driven leaf from exploring 5 interchangeable −5s per +5.
+        const minus = ap.minus;
+        if (
+          mins[minus] <= 0 &&
+          aug[minus] + sDownNext[minus] >= 5 &&
+          aug[minus] + sUpNext[minus] + artDump <= STAT_CAP
+        ) {
+          if (plainSeen & (1 << plus)) continue;
+          plainSeen |= 1 << plus;
+        }
+      }
+      curApplied[i] = ap;
+      const v = opt.vec;
+      for (let s = 0; s < NUM_STATS; s++) aug[s] += v[s];
+      rec(i + 1, anyNonDefault || o > 0);
+      for (let s = 0; s < NUM_STATS; s++) aug[s] -= v[s];
+    }
+  };
+
+  const search = (
+    chosen: InternalPiece[],
+    sum: number[],
+    mins: number[],
+    mode: TuningMode,
+    minTotal = -Infinity,
+  ): TuningOutcome | Dominated | null => {
     let artCount = 0;
     for (let i = 0; i < NUM_SLOTS; i++) if (chosen[i].artifice) artCount++;
     const maxLeafPoints = maxModPoints + artCount * ARTIFICE_MOD_BONUS;
@@ -561,147 +740,73 @@ export function createTuningSearcher(
     for (let i = 0; i < NUM_SLOTS; i++) {
       const def = chosen[i].tuneOpts[0];
       curApplied[i] = def.applied;
-      for (let s = 0; s < NUM_STATS; s++) aug[s] += def.vec[s];
+      const v = def.vec;
+      for (let s = 0; s < NUM_STATS; s++) aug[s] += v[s];
     }
     for (let s = 0; s < NUM_STATS; s++) {
       deficits[s] = minShortfall(mins[s], aug[s]);
     }
-    const balAsg = assignMods(deficits, mods.major, mods.minor, artCount);
-    if (balAsg) {
-      const tuningBonus = new Array<number>(NUM_STATS);
-      for (let s = 0; s < NUM_STATS; s++) {
-        tuningBonus[s] = aug[s] - sum[s] - frag[s];
-      }
-      return makeOutcome(chosen, sum, {
-        total: settleLeaf(balAsg, artCount, mode),
-        modBonus: balAsg.points.slice(),
-        usedMajor: balAsg.usedMajor,
-        usedMinor: balAsg.usedMinor,
-        applied: curApplied.slice(),
-        tuningBonus,
-        // settleLeaf leaves the artifice scratch untouched on the zero path — share.
-        artificeBonus:
-          artCount === 0 ? ZERO_ARTIFICE_POINTS : artificePoints.slice(),
-      });
+    if (assignModsInto(asg, deficits, mods.major, mods.minor, artCount)) {
+      const total = settleLeaf(artCount, mode);
+      if (mode === "maximize" && total <= minTotal) return DOMINATED;
+      return makeOutcome(chosen, sum, winnerAt(total, sum, artCount));
     }
 
     // Slow path: the default option falls short of a minimum — branch the directional
     // tunes (each one only where its +5 stat could still be short: see the factory doc).
+    activeMinCount = 0;
+    activeMinSum = 0;
+    let activeMinMask = 0;
+    for (let s = 0; s < NUM_STATS; s++) {
+      const m = mins[s];
+      if (m > 0) {
+        activeMins[activeMinCount++] = s;
+        activeMinSum += m;
+        activeMinMask |= 1 << s;
+      }
+    }
+    // Every non-default option is a directional (buildTuneOpts), and one is branched only
+    // when its +5 lands on a positive-minimum stat. If no chosen piece can put a +5 on
+    // any of them, no non-default leaf exists — and the all-default leaf just failed.
+    const allDirMask =
+      chosen[0].dirPlusMask |
+      chosen[1].dirPlusMask |
+      chosen[2].dirPlusMask |
+      chosen[3].dirPlusMask |
+      chosen[4].dirPlusMask;
+    if ((allDirMask & activeMinMask) === 0) return null;
+
     // Reset the fast path's accumulation: rec() re-adds every piece's tuning (the
     // default option is tuneOpts[0]), so aug must restart at sum+frag or it would be
     // double-counted (the exact drift bug that once over-reported a ceiling).
-    for (let s = 0; s < NUM_STATS; s++) aug[s] = sum[s] + frag[s];
     for (let s = 0; s < NUM_STATS; s++) {
+      aug[s] = sum[s] + frag[s];
       suffixUp[NUM_SLOTS][s] = 0;
       suffixDown[NUM_SLOTS][s] = 0;
     }
+    suffixMaskUp[NUM_SLOTS] = 0;
+    suffixPosUp[NUM_SLOTS] = 0;
     for (let i = NUM_SLOTS - 1; i >= 0; i--) {
+      const piece = chosen[i];
+      const pUp = piece.tuneStatUpside;
+      const pDown = piece.tuneStatDownside;
+      const nextUp = suffixUp[i + 1];
+      const nextDown = suffixDown[i + 1];
+      const curUp = suffixUp[i];
+      const curDown = suffixDown[i];
       for (let s = 0; s < NUM_STATS; s++) {
-        suffixUp[i][s] = suffixUp[i + 1][s] + chosen[i].tuneStatUpside[s];
-        suffixDown[i][s] = suffixDown[i + 1][s] + chosen[i].tuneStatDownside[s];
+        curUp[s] = nextUp[s] + pUp[s];
+        curDown[s] = nextDown[s] + pDown[s];
       }
+      suffixMaskUp[i] = suffixMaskUp[i + 1] + piece.maskTuneUp[activeMinMask];
+      suffixPosUp[i] = suffixPosUp[i + 1] + piece.maxPosTune;
     }
 
-    const box: { winner: Winner | null } = { winner: null };
-    const rec = (i: number): void => {
-      if (onTick && (++tickNodes & (TICK_NODES - 1)) === 0) onTick();
-      // Joint-feasibility prune (both modes — it's admissible for a pure existence
-      // check too, since suffixUp upper-bounds the tuning upside of every branch):
-      // even with the best remaining tuning upside, if the mod points needed to close
-      // every stat's deficit (each rounded up to the 5-point mod grain) exceed the
-      // SHARED budget, this branch is dead. The top-N bounds are per-stat, so this
-      // joint check is what cuts the demanding-target cliff, and it's what keeps
-      // UNsatisfiable ceiling probes from degenerating into exhaustive walks.
-      let needed = 0;
-      for (let s = 0; s < NUM_STATS; s++) {
-        const d = minShortfall(mins[s], aug[s] + suffixUp[i][s]);
-        if (d > 0) {
-          needed += deficitPoints(d, artCount > 0);
-          if (needed > maxLeafPoints) return;
-        }
-      }
-      // Branch-and-bound on the best reachable total (maximize only — feasible mode
-      // takes any feasible leaf): clamp(x+m) ≤ clamp(x)+m, so this over-estimates the
-      // best total still reachable from here. The default option (Balanced when
-      // allowed) is enumerated first, seeding a strong bound that prunes directionals.
-      const w = box.winner;
-      if (mode === "maximize" && w) {
-        let ub = maxLeafPoints;
-        for (let s = 0; s < NUM_STATS; s++) ub += clamp(aug[s] + suffixUp[i][s]);
-        if (ub <= w.total) return;
-      }
-      if (i === NUM_SLOTS) {
-        for (let s = 0; s < NUM_STATS; s++) {
-          deficits[s] = minShortfall(mins[s], aug[s]);
-        }
-        const asg = assignMods(deficits, mods.major, mods.minor, artCount);
-        if (!asg) return;
-        const total = settleLeaf(asg, artCount, mode);
-        if (!box.winner || total > box.winner.total) {
-          const tuningBonus = new Array<number>(NUM_STATS);
-          for (let s = 0; s < NUM_STATS; s++) {
-            tuningBonus[s] = aug[s] - sum[s] - frag[s];
-          }
-          box.winner = {
-            total,
-            modBonus: asg.points.slice(),
-            usedMajor: asg.usedMajor,
-            usedMinor: asg.usedMinor,
-            applied: curApplied.slice(),
-            tuningBonus,
-            // settleLeaf leaves the artifice scratch untouched on the zero path — share.
-            artificeBonus:
-              artCount === 0 ? ZERO_ARTIFICE_POINTS : artificePoints.slice(),
-          };
-        }
-        return;
-      }
-      // The default option (opts[0]) is always enumerated, first. A directional is
-      // branched only if its +5 stat COULD still be short at a leaf below this node with
-      // this piece on its default — otherwise the default dominates it (factory doc).
-      // Evaluated here, per node, against the worst the remaining pieces can do to that
-      // stat: `suffixDown[i + 1]` — the dynamic refinement of `directionalsBranchable`.
-      const opts = chosen[i].tuneOpts;
-      const def = opts[0].vec;
-      // Per +5 stat: whether a "plain" minus has already been branched (bit = plus).
-      let plainSeen = 0;
-      for (let o = 0; o < opts.length; o++) {
-        // Feasible mode early-exits at the first feasible leaf found.
-        if (mode === "feasible" && box.winner) return;
-        const opt = opts[o];
-        const ap = opt.applied;
-        if (ap !== null && ap.kind === "directional") {
-          const plus = ap.plus;
-          const m = mins[plus];
-          if (m <= 0 || aug[plus] + def[plus] + suffixDown[i + 1][plus] >= m) continue;
-          // Plain-minus dominance. A minus stat is "plain" when it has no minimum (so
-          // it is never modded and never a deficit) and its final value stays inside
-          // [5, 200] under every completion — after this −5 it can't go below 0, and
-          // even with every artifice +3 dumped on it it can't pass the cap. Two plain
-          // minuses for the same +5 then give IDENTICAL totals and feasibility for
-          // every completion (each costs exactly 5, all other stats and deficits are
-          // unchanged), and the unfiltered enumeration already keeps the earlier one
-          // (a later tie never replaces a winner) — so only the first plain minus per
-          // +5 stat is branched. An exotic has 30 directionals; this is what keeps a
-          // minimum-driven leaf from exploring 5 interchangeable −5s per +5.
-          const minus = ap.minus;
-          if (
-            mins[minus] <= 0 &&
-            aug[minus] + suffixDown[i + 1][minus] >= 5 &&
-            aug[minus] + suffixUp[i + 1][minus] + artCount * ARTIFICE_MOD_BONUS <= STAT_CAP
-          ) {
-            if (plainSeen & (1 << plus)) continue;
-            plainSeen |= 1 << plus;
-          }
-        }
-        curApplied[i] = opt.applied;
-        for (let s = 0; s < NUM_STATS; s++) aug[s] += opt.vec[s];
-        rec(i + 1);
-        for (let s = 0; s < NUM_STATS; s++) aug[s] -= opt.vec[s];
-      }
-    };
-    rec(0);
+    beginSlowPath(chosen, sum, mins, mode, artCount, maxLeafPoints, minTotal);
+    rec(0, false);
 
-    return box.winner ? makeOutcome(chosen, sum, box.winner) : null;
+    if (call.winner) return makeOutcome(chosen, sum, call.winner);
+    return call.foundAny ? DOMINATED : null;
   };
+  return search as TuningSearcher;
 }

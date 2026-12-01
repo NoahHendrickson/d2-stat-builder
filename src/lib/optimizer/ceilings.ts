@@ -176,6 +176,8 @@ export function runCeilings(
   // The pool a probe walks: `slots` with pieces that are interchangeable FOR THE PROBE
   // collapsed to their first one (see projectSlots). Rebuilt per set of targeted stats.
   let probeSlots: InternalPiece[][] = slots;
+  // The stat the current probe is raising (set by feasible(), read by canReachMin).
+  const focus = { stat: 0 };
   const projected = new Map<number, InternalPiece[][]>();
   const reqSets = new Set(reqs.map((r) => r.setHash));
   const projectFor = (mins: number[]): InternalPiece[][] => {
@@ -193,7 +195,8 @@ export function runCeilings(
   // Can every probe minimum still be reached from slot k? The SAME bound as the top-N
   // search (makeJointMinCheck), reading probeMins live as the binary search mutates it —
   // the joint budget check is what keeps UNsatisfiable probes from degenerating into
-  // exhaustive walks when two stats are demanding at once.
+  // exhaustive walks when two stats are demanding at once. `focus` adds the subsets
+  // holding the probed stat (see makeJointMinCheck).
   const canReachMin = makeJointMinCheck(
     probeMins,
     sum,
@@ -203,6 +206,7 @@ export function runCeilings(
     subsetSuffix,
     maxModPoints,
     chosenArt,
+    focus,
   );
 
   // Is there any valid loadout meeting `probeMins`? Depth-first, early-exiting at the
@@ -251,6 +255,7 @@ export function runCeilings(
         if (setCounts[r] < reqs[r].count) return;
       }
       if (power && !power.feasible(NUM_SLOTS)) return;
+      if (!canReachMin(NUM_SLOTS)) return;
       // A witness found after the deadline tripped mid-leaf is still a witness (a found
       // build is proof); a null after it is a timeout, not a disproof (`aborted` is set).
       const w = tuner(chosen, sum, probeMins, "feasible");
@@ -297,7 +302,8 @@ export function runCeilings(
   };
   // Returns the build the probe found (a witness to harvest from), or null if none —
   // `found`/`aborted` still record feasibility vs. timeout for the probe loop.
-  const feasible = (deadline: number): TuningOutcome | null => {
+  const feasible = (targetStat: number, deadline: number): TuningOutcome | null => {
+    focus.stat = targetStat;
     probeDeadline = deadline;
     aborted = false;
     found = false;
@@ -366,7 +372,7 @@ export function runCeilings(
         const share = (globalDeadline - now) / (pending.length - i + next.length);
         const mid = ceiling[t] + Math.ceil((optimistic[t] - ceiling[t]) / 2);
         probeMins[t] = mid;
-        const w = feasible(Math.min(globalDeadline, now + share));
+        const w = feasible(t, Math.min(globalDeadline, now + share));
         probeMins[t] = min[t];
         onProbe?.();
         stats.probes++;

@@ -1,12 +1,22 @@
 import type {
   DestinyInventoryItemDefinition,
   DestinyMaterialRequirementSetDefinition,
+  DestinyPlugSetDefinition,
+  DestinySandboxPerkDefinition,
+  DestinySocketTypeDefinition,
 } from "bungie-api-ts/destiny2";
 import { isFestivalMask } from "@/lib/armory/festival-masks";
 import { ARTIFACT_BUCKET } from "@/lib/armory/artifact-items";
 import { setCachedTable } from "./db";
 import { projectItemDef, projectItemDefLean, type ItemDef } from "./item-def";
-import { MANIFEST_TABLES, type ManifestTableName, type ManifestTables } from "./tables";
+import {
+  MANIFEST_TABLES,
+  type ManifestTableName,
+  type ManifestTables,
+  type PlugSetDef,
+  type SandboxPerkDef,
+  type SocketTypeDef,
+} from "./tables";
 
 /**
  * Downloading the manifest tables: fetch, filter + project the (200 MB) item table, and
@@ -139,6 +149,73 @@ export function filterInventoryItems(
   return out;
 }
 
+/** Project DestinyPlugSetDefinition down to the plug hashes the app reads (~10 MB → ~1.8 MB). */
+export function projectPlugSets(
+  all: Record<number, DestinyPlugSetDefinition>,
+): Record<number, PlugSetDef> {
+  const out: Record<number, PlugSetDef> = {};
+  for (const key in all) {
+    const def = all[key];
+    out[Number(key)] = {
+      hash: def.hash,
+      reusablePlugItems: (def.reusablePlugItems ?? []).map((p) => ({
+        plugItemHash: p.plugItemHash,
+      })),
+    };
+  }
+  return out;
+}
+
+/** Project DestinySandboxPerkDefinition down to name/description/icon/isDisplayable (~2.4 MB → ~1.2 MB). */
+export function projectSandboxPerks(
+  all: Record<number, DestinySandboxPerkDefinition>,
+): Record<number, SandboxPerkDef> {
+  const out: Record<number, SandboxPerkDef> = {};
+  for (const key in all) {
+    const def = all[key];
+    const dp = def.displayProperties;
+    out[Number(key)] = {
+      hash: def.hash,
+      displayProperties: {
+        name: dp?.name ?? "",
+        description: dp?.description ?? "",
+        ...(dp?.icon ? { icon: dp.icon } : {}),
+      },
+      isDisplayable: def.isDisplayable,
+    };
+  }
+  return out;
+}
+
+/** Project DestinySocketTypeDefinition down to socketCategoryHash + plugWhitelist categories (~1.3 MB → ~0.4 MB). */
+export function projectSocketTypes(
+  all: Record<number, DestinySocketTypeDefinition>,
+): Record<number, SocketTypeDef> {
+  const out: Record<number, SocketTypeDef> = {};
+  for (const key in all) {
+    const def = all[key];
+    out[Number(key)] = {
+      hash: def.hash,
+      socketCategoryHash: def.socketCategoryHash,
+      plugWhitelist: (def.plugWhitelist ?? []).map((w) => ({
+        categoryIdentifier: w.categoryIdentifier,
+      })),
+    };
+  }
+  return out;
+}
+
+/**
+ * Tables trimmed at download to the fields the app reads (each has a narrow type in
+ * tables.ts). Tables not listed are stored as Bungie sends them; the item table has its
+ * own filter (filterInventoryItems), which needs the material sets.
+ */
+const PROJECTIONS: Partial<Record<ManifestTableName, (all: Record<number, never>) => Record<number, unknown>>> = {
+  DestinyPlugSetDefinition: projectPlugSets,
+  DestinySandboxPerkDefinition: projectSandboxPerks,
+  DestinySocketTypeDefinition: projectSocketTypes,
+};
+
 async function downloadTable(path: string): Promise<Record<number, unknown>> {
   const res = await fetch(`${BUNGIE_ROOT}${path}`);
   if (!res.ok) throw new Error(`Failed to download ${path}: ${res.status}`);
@@ -169,13 +246,16 @@ export async function downloadTables(
         table === "DestinyMaterialRequirementSetDefinition"
           ? await materialSets
           : await downloadTable(paths[table]);
+      const project = PROJECTIONS[table];
       const data =
         table === "DestinyInventoryItemDefinition"
           ? filterInventoryItems(
               raw as Record<number, DestinyInventoryItemDefinition>,
               materialItemHashes(await materialSets),
             )
-          : raw;
+          : project
+            ? project(raw as Record<number, never>)
+            : raw;
       tables[table] = data as never;
       await setCachedTable(stamp, table, data as Record<number, unknown>);
       done++;

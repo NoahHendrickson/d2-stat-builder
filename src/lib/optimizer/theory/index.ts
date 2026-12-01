@@ -31,13 +31,14 @@ import {
   MAX_TUNINGS,
   NUM_SLOTS,
   NUM_STATS,
+  shortAfterMods,
   STAT_CAP,
-  tuningsNeeded,
+  tuningsFromShort,
   UNIT,
 } from "./feasibility";
 import { recipeBuilder, type Candidate } from "./recipe";
 import type { TheorySpace } from "./space";
-import type { TheoryInput, TheoryRecipe, TheoryResult } from "./types";
+import type { TheoryFocus, TheoryInput, TheoryRecipe, TheoryResult } from "./types";
 
 export { buildTheorySpace, type TheorySpace } from "./space";
 export type * from "./types";
@@ -69,9 +70,7 @@ function insertBounded<T>(list: T[], item: T, cap: number, better: (a: T, b: T) 
 }
 
 export function solveTheory(input: TheoryInput, space: TheorySpace): TheoryResult {
-  // The scan below runs ~4M feasibility checks: read the shared constants and check once,
-  // as locals, rather than through the module binding on every one.
-  const needed = tuningsNeeded;
+  // The scan below runs ~600k sums × 6 stats: read shared constants once as locals.
   const N = NUM_STATS;
   const U = UNIT;
   const free = FREE;
@@ -110,82 +109,144 @@ export function solveTheory(input: TheoryInput, space: TheorySpace): TheoryResul
         ? ownedBound[a.index] > ownedBound[b.index]
         : a.spread > b.spread;
 
+  const modCap = 2 * major + minor;
+  const maxT = MAX_TUNINGS;
+  // The candidate under consideration, filled in place for every sum × focus: it's
+  // copied only when a list keeps it, and the real comparators decide that, so the
+  // ranking rules stay in one place (better / closer).
+  const scratch: Candidate = { index: 0, focus: "close", gain: 0, value: 0, tunings: 0, spread: 0 };
+  const setScratch = (
+    index: number,
+    focus: TheoryFocus,
+    gain: number,
+    value: number,
+    tunings: number,
+    spread: number,
+  ) => {
+    scratch.index = index;
+    scratch.focus = focus;
+    scratch.gain = gain;
+    scratch.value = value;
+    scratch.tunings = tunings;
+    scratch.spread = spread;
+  };
+  const keepScratch = (list: Candidate[], cap: number, rank: (a: Candidate, b: Candidate) => boolean) => {
+    if (list.length === cap && !rank(scratch, list[cap - 1])) return;
+    insertBounded(list, { ...scratch }, cap, rank);
+  };
+
   for (let i = 0; i < space.count; i++) {
     const base = i * N;
     let spread = 0;
+    let totNeed = 0;
+    let totPairs = 0;
+    let totOdd = 0;
+    let totSum = 0;
+    let freeCount = 0;
     for (let s = 0; s < N; s++) {
-      g[s] = c[s] <= free ? free : c[s] - units[base + s];
-      spread += clamp(constant[s] + U * units[base + s]);
+      const u = units[base + s];
+      const cs = c[s];
+      const gs = cs <= free ? free : cs - u;
+      g[s] = gs;
+      spread += clamp(constant[s] + U * u);
+      if (gs <= free) {
+        freeCount++;
+      } else {
+        totSum += gs;
+        if (gs > 0) {
+          totNeed += gs;
+          totPairs += gs >> 1;
+          totOdd += gs & 1;
+        }
+      }
     }
-    // ≥ 0: tunings to reach every target; < 0: −(units short).
-    const allTunings = needed(g, major, minor);
+    // ≥ 0: tunings to reach every target; < 0: −(units short). tuningsNeeded(g), from
+    // the totals gathered above.
+    const allTunings = tuningsFromShort(
+      shortAfterMods(totNeed, totPairs, totOdd, major, minor),
+      totSum,
+      freeCount > 0,
+      major,
+      minor,
+    );
     const owned = ownedBound[i];
     if (allTunings < 0 && allTunings >= -CLOSE_UNITS) {
-      insertBounded(
-        close,
-        { index: i, focus: "close", gain: 0, value: allTunings, tunings: 0, spread },
-        CLOSE_KEEP,
-        closer,
-      );
+      setScratch(i, "close", 0, allTunings, 0, spread);
+      keepScratch(close, CLOSE_KEEP, closer);
     }
     if (allTunings >= 0) {
-      insertBounded(
-        kept[N][owned],
-        { index: i, focus: "flexible", gain: 0, value: -allTunings, tunings: allTunings, spread },
-        KEEP_PER_LEVEL,
-        better,
-      );
+      setScratch(i, "flexible", 0, -allTunings, allTunings, spread);
+      keepScratch(kept[N][owned], KEEP_PER_LEVEL, better);
     }
     for (let f = 0; f < N; f++) {
-      // Largest net gain u for f (in units) that keeps the others reachable — monotone in
-      // u, so a binary search from a feasible `lo`. Past `hi` the stat is at the cap.
+      // Closed-form maximum net gain `lo` for stat f (in units) that keeps the other five
+      // stats reachable — what binary-searching tuningsNeeded over g[f] finds (the search
+      // this replaced; 1,600 random inputs matched it exactly when it did).
       const own = g[f];
+      const ownFree = own <= free;
+      const oFree = freeCount > (ownFree ? 1 : 0);
+      const oSum = ownFree ? totSum : totSum - own;
+      const oNeed = own > 0 ? totNeed - own : totNeed;
+      const oPairs = own > 0 ? totPairs - (own >> 1) : totPairs;
+      const oOdd = own > 0 ? totOdd - (own & 1) : totOdd;
+
+      // Shortfall of the other 5 stats alone (when f takes gain ≤ 0).
+      const oShort = shortAfterMods(oNeed, oPairs, oOdd, major, minor);
+      if (oShort > maxT) continue;
+
       const x = constant[f] + U * units[base + f];
-      let lo: number;
-      let tunings: number;
-      if (allTunings >= 0 && own > free) {
-        // Its own target is met, so that gain is feasible.
-        lo = own;
-        tunings = allTunings;
+      const loMin = Math.floor(-x / U) - 1;
+
+      // Largest u ≥ 0 with shortAfterMods(oNeed + u, …) ≤ maxT: shortAfterMods is
+      // piecewise linear in u, bending where f's pairs use up the majors
+      // (u = 2·(major − oPairs)).
+      const uShort5 =
+        oPairs >= major || oOdd - minor <= maxT
+          ? modCap + maxT - oNeed
+          : 2 * (major + minor + maxT - oPairs - oOdd);
+
+      let bestU: number;
+      if (oFree) {
+        bestU = uShort5;
       } else {
-        g[f] = free;
-        if (needed(g, major, minor) < 0) {
-          g[f] = own;
-          continue;
-        }
-        // Below this gain the stat is clamped to 0 anyway.
-        lo = Math.floor(-x / U) - 1;
-        g[f] = lo;
-        tunings = needed(g, major, minor);
-        if (tunings < 0) {
-          // The others only work if f gives away more than it has: f's best is 0.
-          g[f] = own;
-          continue;
-        }
-      }
-      let hi = Math.max(lo, Math.min(Math.ceil((cap - x) / U), maxGain));
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        g[f] = mid;
-        const t = needed(g, major, minor);
-        if (t >= 0) {
-          lo = mid;
-          tunings = t;
+        // When no other stat is free, positive tunings require oSum + u ≤ modCap
+        // (tuningsFromShort's room).
+        const uWithRoom = Math.min(uShort5, modCap - oSum);
+        if (oShort === 0) {
+          // Zero tunings needs no room: the largest u with a shortfall of 0.
+          const uShort0 =
+            oPairs >= major || oOdd <= minor
+              ? modCap - oNeed
+              : 2 * (major + minor - oPairs - oOdd);
+          bestU = uShort0 > uWithRoom ? uShort0 : uWithRoom;
         } else {
-          hi = mid - 1;
+          bestU = uWithRoom;
         }
       }
-      g[f] = own;
+
+      let hi = Math.min(Math.ceil((cap - x) / U), maxGain);
+      let lo: number;
+      if (allTunings >= 0 && !ownFree) {
+        if (hi < own) hi = own;
+        lo = bestU < hi ? bestU : hi;
+        if (lo < own) lo = own;
+      } else {
+        if (bestU < loMin) continue;
+        lo = bestU < hi ? bestU : hi;
+        if (lo < loMin) lo = loMin;
+      }
+
       const value = clamp(x + U * lo);
       if (value > ceilings[f]) ceilings[f] = value;
       // A build kept for this focus must meet every target, f's own included.
       if (allTunings >= 0) {
-        insertBounded(
-          kept[f][owned],
-          { index: i, focus: f, gain: lo, value, tunings, spread },
-          KEEP_PER_LEVEL,
-          better,
-        );
+        // Its tunings: the shortfall with f gaining `lo` (nothing to f's need when lo ≤ 0).
+        const tunings =
+          lo <= 0
+            ? oShort
+            : shortAfterMods(oNeed + lo, oPairs + (lo >> 1), oOdd + (lo & 1), major, minor);
+        setScratch(i, f, lo, value, tunings, spread);
+        keepScratch(kept[f][owned], KEEP_PER_LEVEL, better);
       }
     }
   }
