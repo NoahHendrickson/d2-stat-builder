@@ -18,14 +18,6 @@ import type { ItemDef } from "./item-def";
  */
 export const MANIFEST_CACHE_REVISION = "item-def-projection-v10";
 
-/**
- * Number of IndexedDB shards for `DestinyInventoryItemDefinition`. Splitting the
- * ~17 MB table into smaller records keeps each IDB structured-clone deserialization
- * brief (avoiding an ~85 ms main-thread long task) and pipelines browser IO with
- * main-thread deserialization on warm startup.
- */
-export const ITEM_TABLE_SHARDS = 8;
-
 /** The manifest definition tables this app needs for armor optimization. */
 export const MANIFEST_TABLES = [
   "DestinyInventoryItemDefinition",

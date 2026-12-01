@@ -1,14 +1,11 @@
-import {
-  ITEM_TABLE_SHARDS,
-  MANIFEST_CACHE_REVISION,
-  MANIFEST_TABLES,
-  type ManifestTables,
-} from "@/lib/manifest/tables";
+import { CACHE_DB, TABLE_KEY_SUFFIXES } from "@/lib/manifest/cache-layout";
+import { MANIFEST_CACHE_REVISION, type ManifestTables } from "@/lib/manifest/tables";
 
 /**
  * The startup reads that gate everything else — the session check, the profile fetch,
- * and (on a warm load) the cached manifest from IndexedDB — are started by an inline
- * script in the root layout, before the app bundle has downloaded, parsed, and hydrated.
+ * and (on a warm load, once the session says signed in) the cached manifest from
+ * IndexedDB — are started by an inline script in the root layout, before the app bundle
+ * has downloaded, parsed, and hydrated.
  * The query functions take the in-flight results from `window.__d2Early` (once) instead
  * of starting their own.
  *
@@ -36,59 +33,49 @@ declare global {
   }
 }
 
-const REV_SUFFIX = JSON.stringify(`:${MANIFEST_CACHE_REVISION}`);
-const SMALL_TABLES_JSON = JSON.stringify(
-  MANIFEST_TABLES.filter((t) => t !== "DestinyInventoryItemDefinition"),
-);
+const J = JSON.stringify;
 
-/** Inline bootstrap script (no dependencies). Keep in sync with the query functions. */
+/**
+ * Reads the cached manifest the way db.ts lays it out (cache-layout.ts), resolving
+ * `{ stamp, tables }` or null (no cache, another revision, a missing record, any error).
+ * Never creates the database: a first visit aborts the upgrade.
+ */
+const READ_MANIFEST = [
+  "function(){return new Promise(function(done){",
+  "try{var o=indexedDB.open(" + J(CACHE_DB.name) + "," + CACHE_DB.version + ");",
+  "o.onupgradeneeded=function(){try{o.transaction.abort()}catch(x){}done(null)};",
+  "o.onerror=function(){done(null)};",
+  "o.onsuccess=function(){var db=o.result;",
+  "try{var tx=db.transaction([" + J(CACHE_DB.metaStore) + "," + J(CACHE_DB.tablesStore) + "],\"readonly\");",
+  "var vr=tx.objectStore(" + J(CACHE_DB.metaStore) + ").get(" + J(CACHE_DB.versionKey) + ");",
+  "vr.onerror=function(){db.close();done(null)};",
+  "vr.onsuccess=function(){",
+  // The stamp must be from this filter revision (load.ts versionOf).
+  "var st=vr.result,sfx=" + J(`:${MANIFEST_CACHE_REVISION}`) + ";",
+  "if(typeof st!==\"string\"||st.length<=sfx.length||st.slice(-sfx.length)!==sfx){db.close();done(null);return}",
+  "var tables=" + J(TABLE_KEY_SUFFIXES) + ",store=tx.objectStore(" + J(CACHE_DB.tablesStore) + "),out={},left=0,ok=true;",
+  "var fin=function(){if(--left===0){db.close();done(ok?{stamp:st,tables:out}:null)}};",
+  "tables.forEach(function(t){var merged=out[t[0]]={};t[1].forEach(function(k){left++;",
+  "var r=store.get(st+k);",
+  "r.onerror=function(){ok=false;fin()};",
+  "r.onsuccess=function(){if(!r.result)ok=false;else if(t[1].length===1)out[t[0]]=r.result;else Object.assign(merged,r.result);fin()};",
+  "})});",
+  "};",
+  "}catch(x){db.close();done(null)}};",
+  "}catch(x){done(null)}",
+  "})}",
+].join("");
+
+/** Inline bootstrap script (ES5, no dependencies). Keep in sync with the query functions. */
 export const EARLY_FETCH_SCRIPT = [
   "(function(){",
   "var e=window.__d2Early={};",
   'e.session=fetch("/api/auth/session",{cache:"no-store"});',
   "var a=e.session.then(function(r){return r.ok?r.clone().json():null});",
   'e.profile=a.then(function(s){return s&&s.authenticated?fetch("/api/bungie/profile",{cache:"no-store"}):null});',
-  // Start the local IndexedDB manifest read immediately in parallel with /api/auth/session
-  // (no network, aborts upgrade so a cold/signed-out visit never creates an empty DB).
-  'e.manifest=typeof indexedDB==="undefined"?Promise.resolve(null):new Promise(function(res){',
-  "var done=function(v){res(v)};",
-  'try{var o=indexedDB.open("stat-builder-manifest",1);',
-  "o.onupgradeneeded=function(){try{o.transaction.abort()}catch(x){}done(null)};",
-  "o.onerror=function(){done(null)};",
-  "o.onsuccess=function(){",
-  "var db=o.result;",
-  'try{var tx=db.transaction(["meta","tables"],"readonly");',
-  'var vr=tx.objectStore("meta").get("version");',
-  "vr.onerror=function(){db.close();done(null)};",
-  "vr.onsuccess=function(){",
-  "var st=vr.result,sfx=",
-  REV_SUFFIX,
-  ";",
-  'if(typeof st!=="string"||st.length<=sfx.length||st.slice(-sfx.length)!==sfx){db.close();done(null);return}',
-  "var ts=",
-  SMALL_TABLES_JSON,
-  ",sh=",
-  String(ITEM_TABLE_SHARDS),
-  ',stT=tx.objectStore("tables"),out={},items={},left=ts.length+sh,ok=true;',
-  'out.DestinyInventoryItemDefinition=items;',
-  "var fin=function(){if(--left===0){db.close();done(ok?{stamp:st,tables:out}:null)}};",
-  "for(var i=0;i<ts.length;i++){(function(t){",
-  'var r=stT.get(st+"/"+t);',
-  "r.onerror=function(){ok=false;fin()};",
-  "r.onsuccess=function(){if(!r.result)ok=false;else out[t]=r.result;fin()};",
-  "})(ts[i])}",
-  "for(var k=0;k<sh;k++){(function(idx){",
-  'var r=stT.get(st+"/DestinyInventoryItemDefinition#"+idx);',
-  "r.onerror=function(){ok=false;fin()};",
-  "r.onsuccess=function(){if(!r.result)ok=false;else Object.assign(items,r.result);fin()};",
-  "})(k)}",
-  "};",
-  "}catch(x){db.close();done(null)}",
-  "};",
-  "}catch(x){done(null)}",
-  "});",
-  // Drop the cached manifest reference if the user turns out to be signed out.
-  "a.then(function(s){if(!s||!s.authenticated)delete e.manifest}).catch(function(){});",
+  // The manifest read starts once the session says signed in (alongside the profile
+  // fetch), so a signed-out visitor with an old cache doesn't deserialise it for nothing.
+  'e.manifest=a.then(function(s){return s&&s.authenticated&&typeof indexedDB!=="undefined"?(' + READ_MANIFEST + ")():null});",
   "e.session.catch(function(){});e.profile.catch(function(){});e.manifest.catch(function(){});",
   "})();",
 ].join("");

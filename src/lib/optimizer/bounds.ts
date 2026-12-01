@@ -509,6 +509,13 @@ export function makeModUpside(
  *    joint completion is impossible) share one real piece per remaining slot, so their
  *    combined shortfall is charged against `subsetSuffix[k][mask]` — tighter in the
  *    suffix dimension, admissibly looser in rounding (one ceil5 over the whole mask).
+ *
+ * `focus` (the ceiling probes; null in the top-N walk) names the stat being probed, read
+ * live like `mins`. With three or more stats short, the check also charges every subset
+ * of them that contains the focus stat (pairs, triples, …) against `subsetSuffix[k]`:
+ * the full mask can hide an impossible pair behind the surplus of the other stats, and a
+ * probe pushes exactly one stat past what the rest of the build allows. Each subset is the
+ * same admissible charge as the full mask, so this only prunes more, never wrongly.
  */
 export function makeJointMinCheck(
   mins: number[],
@@ -519,7 +526,14 @@ export function makeJointMinCheck(
   subsetSuffix: number[][],
   maxModPoints: number,
   chosenArt: { n: number },
+  focus: { stat: number } | null,
 ): (k: number) => boolean {
+  // Focus-subset scratch: the short stats other than the focus, and the subsets built
+  // from them (at most 2^5 = 32 with the focus stat in every one).
+  const otherShort = new Int32Array(NUM_STATS);
+  const otherShortVal = new Int32Array(NUM_STATS);
+  const subMask = new Int32Array(1 << (NUM_STATS - 1));
+  const subShort = new Int32Array(1 << (NUM_STATS - 1));
   return (k) => {
     // Only the chosen artifice +3s are still free to land anywhere; the remaining
     // slots' are folded into the suffix bounds above. With none chosen (always, on a
@@ -530,6 +544,9 @@ export function makeJointMinCheck(
     let needed = 0;
     let mask = 0;
     let maskShort = 0;
+    const focusStat = focus ? focus.stat : -1;
+    let focusShort = 0;
+    let nOther = 0;
     for (let s = 0; s < NUM_STATS; s++) {
       // Shortfall before suffix help (minShortfall owns the zero-minimum/clamp
       // rule); suffixStat ≥ 0, so short = 0 implies d ≤ 0.
@@ -537,6 +554,13 @@ export function makeJointMinCheck(
       if (short === 0) continue;
       mask |= 1 << s;
       maskShort += short;
+      if (s === focusStat) {
+        focusShort = short;
+      } else {
+        otherShort[nOther] = s;
+        otherShortVal[nOther] = short;
+        nOther++;
+      }
       const d = short - suffixStat[k][s];
       if (d > 0) {
         needed += deficitPoints(d, artUp > 0);
@@ -547,6 +571,27 @@ export function makeJointMinCheck(
       // ≥2 short stats (a singleton mask duplicates the per-stat check exactly).
       const D = maskShort - subsetSuffix[k][mask];
       if (D > 0 && deficitPoints(D, artUp > 0) > budget) return false;
+    }
+    if (focusShort > 0 && nOther >= 2) {
+      // Every subset of the short stats that holds the focus stat and at least one other
+      // (the singleton is the per-stat check above).
+      const row = subsetSuffix[k];
+      subMask[0] = 1 << focusStat;
+      subShort[0] = focusShort;
+      let count = 1;
+      for (let i = 0; i < nOther; i++) {
+        const bit = 1 << otherShort[i];
+        const v = otherShortVal[i];
+        for (let j = 0; j < count; j++) {
+          const m = subMask[j] | bit;
+          const sh = subShort[j] + v;
+          subMask[count + j] = m;
+          subShort[count + j] = sh;
+          const d = sh - row[m];
+          if (d > 0 && deficitPoints(d, artUp > 0) > budget) return false;
+        }
+        count <<= 1;
+      }
     }
     return true;
   };

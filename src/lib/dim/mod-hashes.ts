@@ -1,5 +1,5 @@
 import type { Manifest } from "@/lib/manifest/load";
-import { getManifestPlugIndex } from "@/lib/manifest/item-scan";
+import { getManifestPlugIndex, type PlugEntry } from "@/lib/manifest/item-scan";
 import { memoByManifest } from "@/lib/manifest/memo";
 import {
   ARTIFICE_MOD_CATEGORY,
@@ -103,6 +103,19 @@ function tuningDirection(
 }
 
 /**
+ * Every plug in a tuning category (any category containing TUNING_PLUG_CATEGORY, the
+ * plugKindForCategory rule), in item-table order: ascending hash, the order a scan of
+ * the whole table met them in, so "first one wins" below picks the same plug it did.
+ */
+const tuningPlugs = memoByManifest((manifest): PlugEntry[] => {
+  const out: PlugEntry[] = [];
+  for (const [cat, entries] of getManifestPlugIndex(manifest).byCategory) {
+    if (cat.includes(TUNING_PLUG_CATEGORY)) out.push(...entries);
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+});
+
+/**
  * Directional Tier-5 tuning plugs keyed `"plus-minus"` (STAT_ORDER indices).
  * A directional tuning mod is a tuning-category plug investing +5 in one armor
  * stat and −5 in another; the plugs are shared items across pieces, so one
@@ -110,10 +123,7 @@ function tuningDirection(
  */
 export const getTuningPlugHashes = memoByManifest((manifest): Map<string, number> => {
   const out = new Map<string, number>();
-  for (const [hash, def] of getManifestPlugIndex(manifest).tuningPlugs) {
-    const cat = def.plug?.plugCategoryIdentifier;
-    if (!cat || !cat.includes(TUNING_PLUG_CATEGORY)) continue;
-
+  for (const [hash, def] of tuningPlugs(manifest)) {
     const dir = tuningDirection(armorStatInvestment(def));
     if (!dir) continue;
 
@@ -178,13 +188,13 @@ const getStatModLabels = memoByManifest((manifest): Map<number, string> => {
   const byPerk = new Map<number, string>();
   const unlabeled: { hash: number; perkHash: number }[] = [];
   const idx = getManifestPlugIndex(manifest);
-  const scan = (entries: readonly (readonly [number, Parameters<typeof statModLabel>[0] & { perks?: { perkHash: number }[] }])[] | undefined) => {
+  const scan = (entries: readonly PlugEntry[] | undefined) => {
     if (!entries) return;
     for (const [hash, def] of entries) {
-      const kind = plugKindForCategory(def?.plug?.plugCategoryIdentifier ?? "");
+      const kind = plugKindForCategory(def.plug?.plugCategoryIdentifier ?? "");
       if (kind !== "general" && kind !== "artifice" && kind !== "tuning") continue;
       const label = statModLabel(def);
-      const perkHash = def?.perks?.[0]?.perkHash;
+      const perkHash = def.perks?.[0]?.perkHash;
       if (label) {
         out.set(hash, label);
         if (kind === "general" && perkHash !== undefined) byPerk.set(perkHash, label);
@@ -195,7 +205,7 @@ const getStatModLabels = memoByManifest((manifest): Map<number, string> => {
   };
   scan(idx.byCategory.get(GENERAL_MOD_CATEGORY));
   scan(idx.byCategory.get(ARTIFICE_MOD_CATEGORY));
-  scan(idx.tuningPlugs);
+  scan(tuningPlugs(manifest));
   for (const { hash, perkHash } of unlabeled) {
     const label = byPerk.get(perkHash);
     if (label) out.set(hash, label);

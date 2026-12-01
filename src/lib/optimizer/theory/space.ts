@@ -33,105 +33,104 @@ const pack = (units: number[]): number => {
   return key;
 };
 
-/** Fast open-addressed hash table for 30-bit non-negative packed stat keys. */
-class IntKeyMap {
+/**
+ * Packed stat sums (non-negative, 30 bits) mapped to a small count, kept in insertion
+ * order: `keys[i]` and `counts[i]` for i < size. An open-addressed table of indices into
+ * them finds a key; it hashes with the HIGH bits of a multiplicative hash, since the low
+ * bits of a product depend only on the low bits of the key and sums differing only in
+ * their last stats would otherwise pile into one probe run.
+ */
+class SumTable {
   keys: Int32Array;
-  vals: Uint8Array;
-  /** Dense list of inserted keys, in insertion order, for fast iteration. */
-  dense: Int32Array;
-  /** Dense values aligned with `dense`. */
-  denseVals: Uint8Array;
+  counts: Uint8Array;
   size = 0;
-  private mask: number;
+  /** Index into keys/counts, or −1 for an empty slot. Kept at most half full. */
+  private slots: Int32Array;
+  private shift: number;
 
-  constructor(initialCap: number) {
-    let cap = 16;
-    while (cap < initialCap) cap <<= 1;
-    this.keys = new Int32Array(cap).fill(-1);
-    this.vals = new Uint8Array(cap);
-    this.dense = new Int32Array(cap >> 1);
-    this.denseVals = new Uint8Array(cap >> 1);
-    this.mask = cap - 1;
+  constructor(expected: number) {
+    let bits = 4;
+    while (1 << bits < expected * 2) bits++;
+    this.slots = new Int32Array(1 << bits).fill(-1);
+    this.shift = 32 - bits;
+    this.keys = new Int32Array(1 << (bits - 1));
+    this.counts = new Uint8Array(1 << (bits - 1));
+  }
+
+  private home(key: number): number {
+    return Math.imul(key, 0x9e3779b1) >>> this.shift;
   }
 
   has(key: number): boolean {
     if (key < 0) return false;
-    const keys = this.keys;
-    const mask = this.mask;
-    let h = Math.imul(key, 0x9e3779b1) & mask;
-    for (;;) {
-      const k = keys[h];
-      if (k === key) return true;
-      if (k === -1) return false;
-      h = (h + 1) & mask;
+    const { slots, keys } = this;
+    const mask = slots.length - 1;
+    for (let h = this.home(key); ; h = (h + 1) & mask) {
+      const at = slots[h];
+      if (at === -1) return false;
+      if (keys[at] === key) return true;
     }
   }
 
-  /** Insert `key` or raise its stored value to `Math.max(prev, val)`. */
-  setMax(key: number, val: number): void {
-    // Keep load factor ≤ 0.5 for short probe chains and so `size < cap / 2` matches `dense.length`.
-    if (this.size * 2 >= this.keys.length) this.grow();
-    const keys = this.keys;
-    const vals = this.vals;
-    const mask = this.mask;
-    let h = Math.imul(key, 0x9e3779b1) & mask;
-    for (;;) {
-      const k = keys[h];
-      if (k === key) {
-        if (val > vals[h]) vals[h] = val;
+  /** Add `key` with `count`, or raise its count to `count` if that's more. */
+  setMax(key: number, count: number): void {
+    if (this.size === this.keys.length) this.grow();
+    const { slots, keys, counts } = this;
+    const mask = slots.length - 1;
+    for (let h = this.home(key); ; h = (h + 1) & mask) {
+      const at = slots[h];
+      if (at === -1) {
+        slots[h] = this.size;
+        keys[this.size] = key;
+        counts[this.size] = count;
+        this.size++;
         return;
       }
-      if (k === -1) {
-        keys[h] = key;
-        vals[h] = val;
-        this.dense[this.size++] = key;
+      if (keys[at] === key) {
+        if (count > counts[at]) counts[at] = count;
         return;
       }
-      h = (h + 1) & mask;
-    }
-  }
-
-  /** Read the current value for an existing key (call after all writes to sync denseVals). */
-  materializeDenseVals(): void {
-    const keys = this.keys;
-    const vals = this.vals;
-    const dense = this.dense;
-    const denseVals = this.denseVals;
-    const mask = this.mask;
-    const n = this.size;
-    for (let i = 0; i < n; i++) {
-      const key = dense[i];
-      let h = Math.imul(key, 0x9e3779b1) & mask;
-      while (keys[h] !== key) h = (h + 1) & mask;
-      denseVals[i] = vals[h];
     }
   }
 
   private grow(): void {
-    const oldKeys = this.keys;
-    const oldVals = this.vals;
-    const newCap = oldKeys.length << 1;
-    const newKeys = new Int32Array(newCap).fill(-1);
-    const newVals = new Uint8Array(newCap);
-    const newMask = newCap - 1;
-    for (let i = 0; i < oldKeys.length; i++) {
-      const k = oldKeys[i];
-      if (k === -1) continue;
-      let h = Math.imul(k, 0x9e3779b1) & newMask;
-      while (newKeys[h] !== -1) h = (h + 1) & newMask;
-      newKeys[h] = k;
-      newVals[h] = oldVals[i];
+    const bits = 33 - this.shift;
+    this.slots = new Int32Array(1 << bits).fill(-1);
+    this.shift = 32 - bits;
+    const keys = new Int32Array(1 << (bits - 1));
+    keys.set(this.keys);
+    this.keys = keys;
+    const counts = new Uint8Array(1 << (bits - 1));
+    counts.set(this.counts);
+    this.counts = counts;
+    const mask = this.slots.length - 1;
+    for (let i = 0; i < this.size; i++) {
+      let h = this.home(keys[i]);
+      while (this.slots[h] !== -1) h = (h + 1) & mask;
+      this.slots[h] = i;
     }
-    this.keys = newKeys;
-    this.vals = newVals;
-    this.mask = newMask;
-    const newDense = new Int32Array(newCap);
-    newDense.set(this.dense);
-    this.dense = newDense;
-    const newDenseVals = new Uint8Array(newCap);
-    newDenseVals.set(this.denseVals);
-    this.denseVals = newDenseVals;
   }
+}
+
+/** The largest table a step pre-sizes for (the full 5-roll space is ~600k sums). */
+const MAX_PRESIZE = 1 << 21;
+
+/**
+ * Every sum of one more roll: each sum in `from` plus each of `addKeys`, keeping per sum
+ * the most owned pieces (`addOwned[c]` is 1 when roll c is owned in this slot; null when
+ * the owned count doesn't matter).
+ */
+function extendSums(from: SumTable, addKeys: ArrayLike<number>, addOwned: Uint8Array | null): SumTable {
+  const next = new SumTable(Math.min(MAX_PRESIZE, Math.max(64, from.size * 8)));
+  const n = addKeys.length;
+  for (let i = 0; i < from.size; i++) {
+    const key = from.keys[i];
+    const count = from.counts[i];
+    for (let c = 0; c < n; c++) {
+      next.setMax(key + addKeys[c], addOwned ? count + addOwned[c] : 0);
+    }
+  }
+  return next;
 }
 
 export interface KeySet {
@@ -210,84 +209,42 @@ export function buildTheorySpace(
     return flags;
   });
 
-  // Sums of k rolls in any order, for rebuilding a sum's rolls.
-  const partialMaps: IntKeyMap[] = [];
-  const p0 = new IntKeyMap(16);
-  p0.setMax(0, 0);
-  partialMaps.push(p0);
-  const numRolls = rollKeys.length;
-  // Build slot-by-slot levels and partial maps; when there is no exotic restriction
-  // (or before the exotic slot), the slot level's key set IS partial[slot+1] directly.
-  const sameAsPartial = !exoticSpace || exoticSpace.rolls.length === numRolls;
-
-  let level = new IntKeyMap(16);
+  // Slot by slot: the sums reachable so far, each with the most owned pieces in it.
+  let level = new SumTable(1);
   level.setMax(0, 0);
+  // Sums of k rolls in any order, for rebuilding a sum's rolls. While every slot takes
+  // every roll (no exotic, or one that rolls anything), the first k slots' sums ARE those.
+  const partial: SumTable[] = [level];
+  const everyRollEverywhere = !exoticSpace || exoticSpace.rolls.length === rolls.length;
   for (let slot = 0; slot < NUM_SLOTS; slot++) {
     const choices = slot === exoticSpace?.slot ? exoticSpace.rolls : allRolls;
-    const flags = ownedFlags[slot];
-    level.materializeDenseVals();
-    const prevDense = level.dense;
-    const prevVals = level.denseVals;
-    const prevSize = level.size;
-    // Pre-size next table to avoid repeated rehashes on large spaces.
-    const next = new IntKeyMap(Math.min(2 << 20, Math.max(64, prevSize * 8)));
-    const numChoices = choices.length;
-    const choiceKeys = new Int32Array(numChoices);
-    const choiceOwned = new Uint8Array(numChoices);
-    for (let c = 0; c < numChoices; c++) {
-      const r = choices[c];
-      choiceKeys[c] = rollKeys[r];
-      choiceOwned[c] = flags[r];
-    }
-    for (let i = 0; i < prevSize; i++) {
-      const key = prevDense[i];
-      const ownedSoFar = prevVals[i];
-      for (let c = 0; c < numChoices; c++) {
-        next.setMax(key + choiceKeys[c], ownedSoFar + choiceOwned[c]);
-      }
-    }
-    level = next;
-    if (sameAsPartial && slot + 1 < NUM_SLOTS) {
-      partialMaps.push(level);
-    }
+    level = extendSums(
+      level,
+      choices.map((r) => rollKeys[r]),
+      Uint8Array.from(choices, (r) => ownedFlags[slot][r]),
+    );
+    if (everyRollEverywhere && slot + 1 < NUM_SLOTS) partial.push(level);
+  }
+  if (!everyRollEverywhere) {
+    for (let k = 1; k < NUM_SLOTS; k++) partial.push(extendSums(partial[k - 1], rollKeys, null));
   }
 
-  if (!sameAsPartial) {
-    for (let k = 1; k < NUM_SLOTS; k++) {
-      const prev = partialMaps[k - 1];
-      const prevDense = prev.dense;
-      const prevSize = prev.size;
-      const next = new IntKeyMap(Math.min(2 << 20, Math.max(64, prevSize * 8)));
-      for (let i = 0; i < prevSize; i++) {
-        const key = prevDense[i];
-        for (let r = 0; r < numRolls; r++) {
-          next.setMax(key + rollKeys[r], 0);
-        }
-      }
-      partialMaps.push(next);
-    }
-  }
-
-  level.materializeDenseVals();
   const count = level.size;
   const units = new Uint8Array(count * NUM_STATS);
-  const ownedBound = new Uint8Array(count);
+  const ownedBound = level.counts.slice(0, count);
   const mask = (1 << PACK_BITS) - 1;
-  const finalDense = level.dense;
-  const finalVals = level.denseVals;
   for (let i = 0; i < count; i++) {
-    let k = finalDense[i];
+    let k = level.keys[i];
     const base = i * NUM_STATS;
     for (let s = 0; s < NUM_STATS; s++) {
       units[base + s] = k & mask;
       k >>>= PACK_BITS;
     }
-    ownedBound[i] = finalVals[i];
   }
   return {
     rolls,
     rollKeys,
-    partial: partialMaps,
+    partial,
     count,
     units,
     ownedBound,

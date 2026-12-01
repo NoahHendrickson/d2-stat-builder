@@ -15,6 +15,7 @@ import {
 } from "./floors";
 import {
   createTuningSearcher,
+  DOMINATED,
   type InternalPiece,
 } from "./tuning";
 import {
@@ -266,6 +267,7 @@ export function solve(
     subsetSuffix,
     maxModPoints,
     chosenArt,
+    null, // the top-N walk has no probed stat
   );
   const canReachSets = makeSetCheck(slots, reqs, setCounts, setSuffix, needExotic);
   // Top-N admission bound from slot k (see makeAdmissionBound). A subtree whose bound
@@ -305,9 +307,12 @@ export function solve(
       if (!canReachMin(NUM_SLOTS)) return;
       if (cannotBeatWorst(NUM_SLOTS)) return;
 
+      // A full heap only admits a total above its worst: below that the tuner just reports
+      // "feasible" (DOMINATED) without building an outcome.
       const best = tuner(chosen, sum, min, "maximize", heap.full() ? heap.worst : -Infinity);
       if (!best) return;
       combosValid++;
+      if (best === DOMINATED) return;
 
       if (heap.couldInsert(best.total)) {
         const pieceIds = chosen.map((p) => p.id);

@@ -205,6 +205,17 @@ export function projectSocketTypes(
   return out;
 }
 
+/**
+ * Tables trimmed at download to the fields the app reads (each has a narrow type in
+ * tables.ts). Tables not listed are stored as Bungie sends them; the item table has its
+ * own filter (filterInventoryItems), which needs the material sets.
+ */
+const PROJECTIONS: Partial<Record<ManifestTableName, (all: Record<number, never>) => Record<number, unknown>>> = {
+  DestinyPlugSetDefinition: projectPlugSets,
+  DestinySandboxPerkDefinition: projectSandboxPerks,
+  DestinySocketTypeDefinition: projectSocketTypes,
+};
+
 async function downloadTable(path: string): Promise<Record<number, unknown>> {
   const res = await fetch(`${BUNGIE_ROOT}${path}`);
   if (!res.ok) throw new Error(`Failed to download ${path}: ${res.status}`);
@@ -235,21 +246,16 @@ export async function downloadTables(
         table === "DestinyMaterialRequirementSetDefinition"
           ? await materialSets
           : await downloadTable(paths[table]);
-      let data: unknown;
-      if (table === "DestinyInventoryItemDefinition") {
-        data = filterInventoryItems(
-          raw as Record<number, DestinyInventoryItemDefinition>,
-          materialItemHashes(await materialSets),
-        );
-      } else if (table === "DestinyPlugSetDefinition") {
-        data = projectPlugSets(raw as Record<number, DestinyPlugSetDefinition>);
-      } else if (table === "DestinySandboxPerkDefinition") {
-        data = projectSandboxPerks(raw as Record<number, DestinySandboxPerkDefinition>);
-      } else if (table === "DestinySocketTypeDefinition") {
-        data = projectSocketTypes(raw as Record<number, DestinySocketTypeDefinition>);
-      } else {
-        data = raw;
-      }
+      const project = PROJECTIONS[table];
+      const data =
+        table === "DestinyInventoryItemDefinition"
+          ? filterInventoryItems(
+              raw as Record<number, DestinyInventoryItemDefinition>,
+              materialItemHashes(await materialSets),
+            )
+          : project
+            ? project(raw as Record<number, never>)
+            : raw;
       tables[table] = data as never;
       await setCachedTable(stamp, table, data as Record<number, unknown>);
       done++;

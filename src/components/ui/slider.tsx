@@ -135,10 +135,7 @@ function Slider({
       min={min}
       max={max}
       step={step}
-      // `center` avoids Base UI's per-slider getBoundingClientRect() + ResizeObserver +
-      // useLayoutEffect setState measurement pass on every mount and <Activity> revisit;
-      // the thumb's fixed 2px edge inset is applied purely in CSS via `sliderValueLeft`.
-      thumbAlignment="center"
+      thumbAlignment="edge"
       {...props}
     >
       <SliderPrimitive.Control
@@ -202,11 +199,6 @@ function Slider({
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"
             key={index}
-            style={
-              horizontal && Number.isFinite(_values[index])
-                ? { insetInlineStart: sliderValueLeft(_values[index], min, max) }
-                : undefined
-            }
             className="relative block h-4 w-0.5 shrink-0 rounded-none bg-foreground normal:h-3.5 normal:w-1 normal:rounded-full transition-[box-shadow] select-none after:absolute after:-inset-x-3 after:-inset-y-2 hover:shadow-[0_0_6px_color-mix(in_srgb,var(--foreground)_60%,transparent)] focus-visible:shadow-[0_0_0_1px_var(--foreground),0_0_8px_color-mix(in_srgb,var(--foreground)_60%,transparent)] focus-visible:outline-hidden active:shadow-[0_0_8px_color-mix(in_srgb,var(--foreground)_80%,transparent)] disabled:pointer-events-none disabled:opacity-50"
           />
         ))}

@@ -1,20 +1,17 @@
 import { openDB, type IDBPDatabase } from "idb";
-import { ITEM_TABLE_SHARDS, type ManifestTableName } from "./tables";
+import { CACHE_DB, keysFor, stampPrefix } from "./cache-layout";
+import type { ManifestTableName } from "./tables";
 
 /**
- * IndexedDB cache for the Destiny manifest. Tables are stored under `<stamp>/<table>`
- * keys in the `tables` store and the live stamp (Bungie version + our filter revision)
- * in the `meta` store. A download writes its tables under the NEW stamp while the old
- * ones stay readable, and `commitVersion` then flips the stamp and drops every table
- * that isn't under it — so a download that dies partway (tab closed, worker killed)
- * leaves the previous cache intact and served.
+ * IndexedDB cache for the Destiny manifest, laid out as cache-layout.ts says. A download
+ * writes its tables under the NEW stamp while the old ones stay readable, and
+ * `commitVersion` then flips the stamp and drops every table that isn't under it — so a
+ * download that dies partway (tab closed, worker killed) leaves the previous cache intact
+ * and served.
  */
 
-const DB_NAME = "stat-builder-manifest";
-const DB_VERSION = 1;
-const TABLES_STORE = "tables";
-const META_STORE = "meta";
-const VERSION_KEY = "version";
+const { name: DB_NAME, version: DB_VERSION, tablesStore: TABLES_STORE, metaStore: META_STORE, versionKey: VERSION_KEY } =
+  CACHE_DB;
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -30,10 +27,6 @@ function getDb() {
   return dbPromise;
 }
 
-const ITEM_TABLE: ManifestTableName = "DestinyInventoryItemDefinition";
-const tableKey = (stamp: string, table: ManifestTableName) => `${stamp}/${table}`;
-const itemShardKey = (stamp: string, index: number) => `${stamp}/${ITEM_TABLE}#${index}`;
-
 export async function getCachedVersion(): Promise<string | undefined> {
   return (await getDb()).get(META_STORE, VERSION_KEY);
 }
@@ -42,19 +35,12 @@ export async function getCachedTable<T>(
   stamp: string,
   table: ManifestTableName,
 ): Promise<Record<number, T> | undefined> {
-  const db = await getDb();
-  if (table !== ITEM_TABLE) {
-    return db.get(TABLES_STORE, tableKey(stamp, table));
-  }
-  const tx = db.transaction(TABLES_STORE, "readonly");
-  const store = tx.objectStore(TABLES_STORE);
-  const shards = await Promise.all(
-    Array.from({ length: ITEM_TABLE_SHARDS }, (_, i) => store.get(itemShardKey(stamp, i))),
-  );
-  if (!shards.every((s) => s)) return undefined;
-  const out = {} as Record<number, T>;
-  for (const shard of shards) Object.assign(out, shard);
-  return out;
+  const keys = keysFor(stamp, table);
+  const tx = (await getDb()).transaction(TABLES_STORE, "readonly");
+  const records = await Promise.all(keys.map((key) => tx.store.get(key)));
+  if (!records.every((r) => r)) return undefined;
+  if (records.length === 1) return records[0];
+  return Object.assign({}, ...records);
 }
 
 export async function setCachedTable<T>(
@@ -62,25 +48,16 @@ export async function setCachedTable<T>(
   table: ManifestTableName,
   data: Record<number, T>,
 ): Promise<void> {
-  const db = await getDb();
-  if (table !== ITEM_TABLE) {
-    await db.put(TABLES_STORE, data, tableKey(stamp, table));
-    return;
+  const keys = keysFor(stamp, table);
+  // One record per key: the whole table, or its definitions dealt round-robin.
+  let records: Record<number, T>[] = [data];
+  if (keys.length > 1) {
+    records = keys.map(() => ({}));
+    let i = 0;
+    for (const hash in data) records[i++ % keys.length][hash] = data[hash];
   }
-  const shards = Array.from(
-    { length: ITEM_TABLE_SHARDS },
-    () => ({}) as Record<string, unknown>,
-  );
-  let i = 0;
-  for (const key in data) {
-    shards[i++ % ITEM_TABLE_SHARDS][key] = (data as Record<string, unknown>)[key];
-  }
-  const tx = db.transaction(TABLES_STORE, "readwrite");
-  const store = tx.objectStore(TABLES_STORE);
-  await Promise.all([
-    ...shards.map((shard, idx) => store.put(shard, itemShardKey(stamp, idx))),
-    tx.done,
-  ]);
+  const tx = (await getDb()).transaction(TABLES_STORE, "readwrite");
+  await Promise.all([...records.map((record, i) => tx.store.put(record, keys[i])), tx.done]);
 }
 
 /**
@@ -91,7 +68,7 @@ export async function commitVersion(stamp: string): Promise<void> {
   const db = await getDb();
   const tx = db.transaction([TABLES_STORE, META_STORE], "readwrite");
   const tables = tx.objectStore(TABLES_STORE);
-  const prefix = `${stamp}/`;
+  const prefix = stampPrefix(stamp);
   for (const key of await tables.getAllKeys()) {
     if (typeof key !== "string" || !key.startsWith(prefix)) await tables.delete(key);
   }
