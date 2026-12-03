@@ -1,3 +1,5 @@
+import { createIdleQueue, whenIdle } from "@/lib/when-idle";
+
 /**
  * Hue + saturation of the glyph, for `hsl(var(--icon-tint) <lightness>)`.
  * Skips the dark plate and blown-out white glow so the wash stays colored.
@@ -56,39 +58,71 @@ export function cachedLightTint(src: string): string | undefined {
   return cache.get(src) ?? undefined;
 }
 
+/** Samples in flight, so two cells with the same icon share one load and draw. */
+const pending = new Map<string, Promise<string | undefined>>();
+
 export function sampleLightTint(src: string): Promise<string | undefined> {
   const hit = cache.get(src);
   if (hit !== undefined) return Promise.resolve(hit ?? undefined);
-  return readPixels(src)
+  const inFlight = pending.get(src);
+  if (inFlight) return inFlight;
+  const sample = readPixels(src)
     .then((data) => lightTintFromPixels(data))
     .catch(() => undefined)
     .then((tint) => {
       cache.set(src, tint ?? null);
+      pending.delete(src);
       return tint;
     });
+  pending.set(src, sample);
+  return sample;
+}
+
+/**
+ * Drawing a freshly loaded image decodes and downscales it synchronously (about 2 ms an
+ * icon), and the loadout editor's subclass column loads dozens at once: drawn as each
+ * loaded, they piled into long frames while the editor slid in. So the draws run in idle
+ * time. (An ImageBitmap or a worker would keep them off the main thread, but its
+ * downscale differs and shifted some tints.)
+ */
+const draws = createIdleQueue();
+
+/**
+ * A page's first canvas draw sets up the 2D canvas machinery: about 25 ms in one go
+ * (about 100 ms on a slow CPU), however small the image. Pay it in idle time once this
+ * module loads, rather than on the first real sample, which lands mid-slide when the
+ * loadout editor opens.
+ */
+const BLANK_PIXEL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+if (typeof window !== "undefined") {
+  whenIdle(() => {
+    loadImage(BLANK_PIXEL)
+      .then((img) => draws.run(() => drawPixels(img)))
+      .catch(() => {});
+  });
 }
 
 function readPixels(src: string): Promise<Uint8ClampedArray> {
+  return loadImage(src).then((img) => draws.run(() => drawPixels(img)));
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 32;
-      canvas.height = 32;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) {
-        reject(new Error("canvas"));
-        return;
-      }
-      ctx.drawImage(img, 0, 0, 32, 32);
-      try {
-        resolve(ctx.getImageData(0, 0, 32, 32).data);
-      } catch (err) {
-        reject(err);
-      }
-    };
+    img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("image"));
     img.src = src;
   });
+}
+
+function drawPixels(img: HTMLImageElement): Uint8ClampedArray {
+  const canvas = document.createElement("canvas");
+  canvas.width = 32;
+  canvas.height = 32;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("canvas");
+  ctx.drawImage(img, 0, 0, 32, 32);
+  return ctx.getImageData(0, 0, 32, 32).data;
 }

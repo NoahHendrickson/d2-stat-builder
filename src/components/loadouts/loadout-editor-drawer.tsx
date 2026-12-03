@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useDeferredValue,
   useId,
   useMemo,
   useRef,
@@ -60,6 +59,7 @@ import {
   type PieceChosenUpdate,
 } from "@/components/loadouts/loadout-piece-editor";
 import { ItemIcon } from "@/components/loadouts/item-icon";
+import { EditorCellsLiveGate } from "@/components/loadouts/editor-option-cell";
 import {
   LoadoutSubclassEditor,
   type SubclassSection,
@@ -135,8 +135,6 @@ interface EditorProps {
     /** Its save is the one in flight: the spinner goes here, not on the main button. */
     busy?: boolean;
   }[];
-  /** Piece/subclass grids; deferred so the header can paint during the slide. */
-  showGrids?: boolean;
   onSubmit: (values: LoadoutDetailsValues) => void;
   onCancel: () => void;
 }
@@ -328,7 +326,6 @@ function EditorForm({
   fashion,
   busy = false,
   secondaryActions,
-  showGrids = true,
   onSubmit,
   onCancel,
 }: EditorProps) {
@@ -606,8 +603,10 @@ function EditorForm({
           </div>
         )}
         {/* Subclass first, then the five pieces; at `lg` every column shares the width.
-            Gated so the header can paint before ~550 tooltip roots and images mount. */}
-        {showGrids && (
+            The grids mount with the header, never after it: the drawer's height comes from
+            its content, so grids arriving mid-slide made it jump from a header strip to full
+            height. Their ~180 cells start as plain tiles (EditorCellsLiveGate) to keep that
+            first render light. */}
           <div
             className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-2 max-md:flex-none max-md:grid-cols-1 lg:grid-cols-[repeat(var(--editor-cols),minmax(0,1fr))]"
             style={{ "--editor-cols": (mods?.pieces.length ?? 0) + (subclass ? 1 : 0) } as CSSProperties}
@@ -652,7 +651,6 @@ function EditorForm({
               />
             ))}
           </div>
-        )}
       </div>
     </form>
   );
@@ -671,7 +669,7 @@ export function LoadoutEditorDrawer({
   onOpenChange,
   formKey,
   ...form
-}: Omit<EditorProps, "onCancel" | "showGrids"> & {
+}: Omit<EditorProps, "onCancel"> & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
@@ -681,9 +679,6 @@ export function LoadoutEditorDrawer({
    */
   formKey?: string | number;
 }) {
-  // Stay on the mounted parent: EditorForm only exists while `open`, so a deferred
-  // value inside it would start true and never delay the grids.
-  const showGrids = useDeferredValue(open);
   return (
     // Non-modal: no backdrop, the sidebar stays usable, and only Cancel / Save /
     // Escape close it (a stray click outside must not throw the edits away).
@@ -703,14 +698,15 @@ export function LoadoutEditorDrawer({
           left: "var(--app-sidebar-width, 0px)",
         }}
       >
-        {open && (
-          <EditorForm
-            key={formKey}
-            {...form}
-            showGrids={showGrids}
-            onCancel={() => onOpenChange(false)}
-          />
-        )}
+        <EditorCellsLiveGate open={open}>
+          {open && (
+            <EditorForm
+              key={formKey}
+              {...form}
+              onCancel={() => onOpenChange(false)}
+            />
+          )}
+        </EditorCellsLiveGate>
       </DrawerContent>
     </Drawer>
   );
