@@ -1,7 +1,7 @@
 "use client";
 
 import { TooltipLabel } from "@/components/ui/tooltip";
-import { useEffect, useId, useMemo, useState, type CSSProperties } from "react";
+import { use, useEffect, useId, useMemo, useState, type CSSProperties } from "react";
 import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowDown01Icon } from "@hugeicons/core-free-icons";
@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { EditorCellsLive } from "@/components/loadouts/editor-cells-live";
 import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import {
   formatFragmentStats,
@@ -100,43 +101,45 @@ function PlugOptionButton({
 }) {
   const tint = useIconLightTint(compact && (!flush || backed) ? option.icon : undefined);
   const recolor = isStrandSharedAbilityIcon(option.plugCategory);
+  // Until the editor's cells go live: the same button without its tooltip and icon.
+  const live = use(EditorCellsLive);
   if (compact) {
     const name = option.name || "Unknown";
     const label = detail ? `${name}\n${detail}` : name;
-    return (
-      <TooltipLabel label={label}>
-        <button
-          type="button"
-          aria-pressed={checked}
-          aria-label={detail ? `${name}, ${detail}` : name}
-          aria-disabled={disabled || undefined}
-          onClick={() => {
-            if (!disabled) onClick();
-          }}
-          style={
-            {
-              ...(tint ? { "--icon-tint": tint } : {}),
-              ...(element ? { "--element-line": SUBCLASS_LINE[element] } : {}),
-            } as CSSProperties
-          }
-          className={cn(
-            "relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-none border transition-[opacity,border-color,background-color,box-shadow,outline-offset] outline-none focus-visible:d2-tile-selected",
-            recolor && "isolate",
-            flush ? "p-0" : "p-1",
-            tint && "bg-[hsl(var(--icon-tint)_72%)] dark:bg-[hsl(var(--icon-tint)_26%)]",
-            checked
-              ? "border-foreground cursor-pointer d2-tile-selected"
-              : disabled
-                ? "cursor-not-allowed border-foreground/20 opacity-40"
-                : element
-                  ? "cursor-pointer d2-element-border"
-                  : "cursor-pointer border-foreground/25 hover:border-foreground/70",
-            checked && !tint && "bg-foreground/10",
-            !checked && !disabled && !tint && "hover:bg-foreground/6 focus-visible:bg-foreground/6",
-            !checked && "d2-hover-ring",
-          )}
-        >
-          {option.icon ? (
+    const button = (
+      <button
+        type="button"
+        aria-pressed={checked}
+        aria-label={detail ? `${name}, ${detail}` : name}
+        aria-disabled={disabled || undefined}
+        onClick={() => {
+          if (!disabled) onClick();
+        }}
+        style={
+          {
+            ...(tint ? { "--icon-tint": tint } : {}),
+            ...(element ? { "--element-line": SUBCLASS_LINE[element] } : {}),
+          } as CSSProperties
+        }
+        className={cn(
+          "relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-none border transition-[opacity,border-color,background-color,box-shadow,outline-offset] outline-none focus-visible:d2-tile-selected",
+          recolor && "isolate",
+          flush ? "p-0" : "p-1",
+          tint && "bg-[hsl(var(--icon-tint)_72%)] dark:bg-[hsl(var(--icon-tint)_26%)]",
+          checked
+            ? "border-foreground cursor-pointer d2-tile-selected"
+            : disabled
+              ? "cursor-not-allowed border-foreground/20 opacity-40"
+              : element
+                ? "cursor-pointer d2-element-border"
+                : "cursor-pointer border-foreground/25 hover:border-foreground/70",
+          checked && !tint && "bg-foreground/10",
+          !checked && !disabled && !tint && "hover:bg-foreground/6 focus-visible:bg-foreground/6",
+          !checked && "d2-hover-ring",
+        )}
+      >
+        {option.icon ? (
+          live && (
             <Image
               src={`${BUNGIE_IMAGE_BASE}${option.icon}`}
               alt=""
@@ -146,16 +149,17 @@ function PlugOptionButton({
               style={recolor ? { filter: STRAND_ABILITY_PLATE_FILTER } : undefined}
               unoptimized
             />
-          ) : (
-            <span
-              className={cn("bg-muted shrink-0 rounded-none", flush ? "size-full" : "size-12")}
-              aria-hidden
-            />
-          )}
-          <StrandAbilityRecolor on={recolor} />
-        </button>
-      </TooltipLabel>
+          )
+        ) : (
+          <span
+            className={cn("bg-muted shrink-0 rounded-none", flush ? "size-full" : "size-12")}
+            aria-hidden
+          />
+        )}
+        {live && <StrandAbilityRecolor on={recolor} />}
+      </button>
     );
+    return live ? <TooltipLabel label={label}>{button}</TooltipLabel> : button;
   }
   return (
     <TooltipLabel label={option.name || "Unknown"} disabled={disabled}>

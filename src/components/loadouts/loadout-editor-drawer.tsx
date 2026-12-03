@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useDeferredValue,
   useId,
   useMemo,
   useRef,
@@ -60,6 +59,7 @@ import {
   type PieceChosenUpdate,
 } from "@/components/loadouts/loadout-piece-editor";
 import { ItemIcon } from "@/components/loadouts/item-icon";
+import { EditorCellsLive, useEditorCellsLive } from "@/components/loadouts/editor-cells-live";
 import {
   LoadoutSubclassEditor,
   type SubclassSection,
@@ -135,8 +135,6 @@ interface EditorProps {
     /** Its save is the one in flight: the spinner goes here, not on the main button. */
     busy?: boolean;
   }[];
-  /** Piece/subclass grids; deferred so the header can paint during the slide. */
-  showGrids?: boolean;
   onSubmit: (values: LoadoutDetailsValues) => void;
   onCancel: () => void;
 }
@@ -328,11 +326,11 @@ function EditorForm({
   fashion,
   busy = false,
   secondaryActions,
-  showGrids = true,
   onSubmit,
   onCancel,
 }: EditorProps) {
   const fashionEditor = useFashionEditor(fashion);
+  const cellsLive = useEditorCellsLive();
   const identityRef = useRef({ name: initialName, notes: initialNotes });
   const [nameValid, setNameValid] = useState(() => nameIsValid(initialName));
   const [modEditor, setModEditor] = useState<ModEditorState>(() => ({
@@ -606,8 +604,11 @@ function EditorForm({
           </div>
         )}
         {/* Subclass first, then the five pieces; at `lg` every column shares the width.
-            Gated so the header can paint before ~550 tooltip roots and images mount. */}
-        {showGrids && (
+            The grids mount with the header, never after it: the drawer's height comes from
+            its content, so grids arriving mid-slide made it jump from a header strip to full
+            height. Their ~180 cells start as plain buttons (EditorCellsLive) to keep that
+            first render light. */}
+        <EditorCellsLive value={cellsLive}>
           <div
             className="grid min-h-0 flex-1 grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-2 max-md:flex-none max-md:grid-cols-1 lg:grid-cols-[repeat(var(--editor-cols),minmax(0,1fr))]"
             style={{ "--editor-cols": (mods?.pieces.length ?? 0) + (subclass ? 1 : 0) } as CSSProperties}
@@ -652,7 +653,7 @@ function EditorForm({
               />
             ))}
           </div>
-        )}
+        </EditorCellsLive>
       </div>
     </form>
   );
@@ -671,7 +672,7 @@ export function LoadoutEditorDrawer({
   onOpenChange,
   formKey,
   ...form
-}: Omit<EditorProps, "onCancel" | "showGrids"> & {
+}: Omit<EditorProps, "onCancel"> & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /**
@@ -681,9 +682,6 @@ export function LoadoutEditorDrawer({
    */
   formKey?: string | number;
 }) {
-  // Stay on the mounted parent: EditorForm only exists while `open`, so a deferred
-  // value inside it would start true and never delay the grids.
-  const showGrids = useDeferredValue(open);
   return (
     // Non-modal: no backdrop, the sidebar stays usable, and only Cancel / Save /
     // Escape close it (a stray click outside must not throw the edits away).
@@ -697,7 +695,15 @@ export function LoadoutEditorDrawer({
       <DrawerContent
         aria-label={form.title}
         // No left edge: the sidebar's own border-r already draws that line.
-        className="d2-sidebar d2-line bg-glass rounded-none border border-transparent border-l-0! shadow-none data-[swipe-axis=y]:[--drawer-content-max-height:min(80dvh,60rem)] [--bleed:0px] [--drawer-bleed-background:var(--glass)]"
+        className={cn(
+          "d2-sidebar d2-line bg-glass rounded-none border border-transparent border-l-0! shadow-none data-[swipe-axis=y]:[--drawer-content-max-height:min(80dvh,60rem)] [--bleed:0px] [--drawer-bleed-background:var(--glass)]",
+          // Slide in from the first frame the drawer is styled. Base UI holds the popup at
+          // its closed position with `data-starting-style` until a later animation frame
+          // and a React render, so the slide started two frames after the click. Where the
+          // browser has `@starting-style` (gated by its sibling feature), that attribute
+          // keeps the open position and `@starting-style` supplies the closed one instead.
+          "supports-[transition-behavior:allow-discrete]:data-starting-style:transform-[translate3d(var(--translate-x,0px),var(--translate-y,0px),0)_scale(var(--stack-scale))] starting:transform-(--closed-transform)!",
+        )}
         // Over the main column only — past the sidebar. `--app-sidebar-width` is 0 below `lg`.
         style={{
           left: "var(--app-sidebar-width, 0px)",
@@ -707,7 +713,6 @@ export function LoadoutEditorDrawer({
           <EditorForm
             key={formKey}
             {...form}
-            showGrids={showGrids}
             onCancel={() => onOpenChange(false)}
           />
         )}

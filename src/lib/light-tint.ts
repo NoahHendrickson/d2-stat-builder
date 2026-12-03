@@ -56,38 +56,85 @@ export function cachedLightTint(src: string): string | undefined {
   return cache.get(src) ?? undefined;
 }
 
+/** Samples in flight, so two cells with the same icon share one load and draw. */
+const pending = new Map<string, Promise<string | undefined>>();
+
 export function sampleLightTint(src: string): Promise<string | undefined> {
   const hit = cache.get(src);
   if (hit !== undefined) return Promise.resolve(hit ?? undefined);
-  return readPixels(src)
+  const inFlight = pending.get(src);
+  if (inFlight) return inFlight;
+  const sample = readPixels(src)
     .then((data) => lightTintFromPixels(data))
     .catch(() => undefined)
     .then((tint) => {
       cache.set(src, tint ?? null);
+      pending.delete(src);
       return tint;
     });
+  pending.set(src, sample);
+  return sample;
+}
+
+/**
+ * Loaded icons waiting to be drawn. Drawing a freshly loaded image decodes and
+ * downscales it synchronously (about 2 ms an icon), and the loadout editor's subclass
+ * column loads dozens at once: drawn as each loaded, they piled into long frames while
+ * the editor slid in. So the draws run in idle time, a few milliseconds per slice.
+ * (An ImageBitmap or a worker would avoid the main thread, but its downscale differs
+ * and shifted some tints.)
+ */
+const drawQueue: (() => void)[] = [];
+let drawsScheduled = false;
+/** Work per slice, even when the browser offers a longer idle period (up to 50 ms). */
+const SLICE_MS = 8;
+
+function queueDraw(draw: () => void) {
+  drawQueue.push(draw);
+  if (drawsScheduled) return;
+  drawsScheduled = true;
+  scheduleDraws();
+}
+
+function scheduleDraws() {
+  const run = (deadline?: IdleDeadline) => {
+    const until = performance.now() + SLICE_MS;
+    // At least one per slice, so a page that never idles still gets its tints.
+    do drawQueue.shift()!();
+    while (
+      drawQueue.length > 0 &&
+      performance.now() < until &&
+      (!deadline || deadline.timeRemaining() > 2)
+    );
+    if (drawQueue.length > 0) scheduleDraws();
+    else drawsScheduled = false;
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 500 });
+  else setTimeout(run, 0);
 }
 
 function readPixels(src: string): Promise<Uint8ClampedArray> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 32;
-      canvas.height = 32;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) {
-        reject(new Error("canvas"));
-        return;
-      }
-      ctx.drawImage(img, 0, 0, 32, 32);
-      try {
-        resolve(ctx.getImageData(0, 0, 32, 32).data);
-      } catch (err) {
-        reject(err);
-      }
-    };
+    img.onload = () =>
+      queueDraw(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 32;
+        canvas.height = 32;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) {
+          reject(new Error("canvas"));
+          return;
+        }
+        // Inside the try: a throw here would otherwise stop the queue for good.
+        try {
+          ctx.drawImage(img, 0, 0, 32, 32);
+          resolve(ctx.getImageData(0, 0, 32, 32).data);
+        } catch (err) {
+          reject(err);
+        }
+      });
     img.onerror = () => reject(new Error("image"));
     img.src = src;
   });

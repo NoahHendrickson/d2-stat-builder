@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, use, useCallback, useMemo } from "react";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import { armorPipTier, type ArmorPiece, type ArmorSocket } from "@/lib/armory/normalize";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
@@ -18,6 +18,7 @@ import { TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
 import { ItemIcon } from "@/components/loadouts/item-icon";
 import { PieceFashion, type PieceFashionProps } from "@/components/loadouts/piece-fashion";
+import { EditorCellsLive } from "@/components/loadouts/editor-cells-live";
 import { cn } from "@/lib/utils";
 
 const KIND_LABEL: Record<ArmorSocket["kind"], string> = {
@@ -77,46 +78,44 @@ const ModCell = memo(function ModCell({
   const label = [option.label, cost, state, problem && `not placed: ${problem}`]
     .filter(Boolean)
     .join(" · ");
-  return (
-    <TooltipTrigger
-      handle={tooltipHandle}
-      payload={option}
-      render={
-        <button
-          type="button"
-          aria-pressed={chosen}
-          aria-label={label}
-          aria-disabled={!chosen && blocked}
-          onClick={() => onPick(option)}
-          className={cn(
-            "relative flex size-14 shrink-0 items-center justify-center rounded-none border p-1 transition-[opacity,border-color,background-color,box-shadow,outline-offset] outline-none focus-visible:d2-tile-selected",
-            !chosen && "d2-hover-ring",
-            chosen
-              ? "border-foreground bg-foreground/10 cursor-pointer d2-tile-selected"
-              : blocked
-                ? // Flagged mods stay at full strength so the badge reads.
-                  cn("cursor-not-allowed border-foreground/20", !problem && "opacity-40")
-                : "hover:border-foreground/70 hover:bg-foreground/6 focus-visible:bg-foreground/6 cursor-pointer border-foreground/25",
-          )}
+  // Until the editor's cells go live: the same button without its tooltip trigger and icon.
+  const live = use(EditorCellsLive);
+  const button = (
+    <button
+      type="button"
+      aria-pressed={chosen}
+      aria-label={label}
+      aria-disabled={!chosen && blocked}
+      onClick={() => onPick(option)}
+      className={cn(
+        "relative flex size-14 shrink-0 items-center justify-center rounded-none border p-1 transition-[opacity,border-color,background-color,box-shadow,outline-offset] outline-none focus-visible:d2-tile-selected",
+        !chosen && "d2-hover-ring",
+        chosen
+          ? "border-foreground bg-foreground/10 cursor-pointer d2-tile-selected"
+          : blocked
+            ? // Flagged mods stay at full strength so the badge reads.
+              cn("cursor-not-allowed border-foreground/20", !problem && "opacity-40")
+            : "hover:border-foreground/70 hover:bg-foreground/6 focus-visible:bg-foreground/6 cursor-pointer border-foreground/25",
+      )}
+    >
+      {live && <ItemIcon icon={option.icon} size={48} className="rounded-none" />}
+      {count > 1 && (
+        <span className="bg-foreground text-background absolute -top-1 -right-1 rounded-none px-1 text-[9px] leading-3 font-medium tabular-nums">
+          ×{count}
+        </span>
+      )}
+      {problem && (
+        <span
+          className="bg-destructive absolute -top-1 -left-1 flex size-3.5 items-center justify-center rounded-none text-[9px] leading-none font-bold text-white dark:text-black"
+          aria-hidden
         >
-          <ItemIcon icon={option.icon} size={48} className="rounded-none" />
-          {count > 1 && (
-            <span className="bg-foreground text-background absolute -top-1 -right-1 rounded-none px-1 text-[9px] leading-3 font-medium tabular-nums">
-              ×{count}
-            </span>
-          )}
-          {problem && (
-            <span
-              className="bg-destructive absolute -top-1 -left-1 flex size-3.5 items-center justify-center rounded-none text-[9px] leading-none font-bold text-white dark:text-black"
-              aria-hidden
-            >
-              !
-            </span>
-          )}
-        </button>
-      }
-    />
+          !
+        </span>
+      )}
+    </button>
   );
+  if (!live) return button;
+  return <TooltipTrigger handle={tooltipHandle} payload={option} render={button} />;
 });
 
 /**
