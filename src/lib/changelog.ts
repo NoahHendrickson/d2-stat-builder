@@ -15,6 +15,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-03",
     changes: [
       "Loadouts: applying an outfit on the Fashion tab dresses the armor you're wearing now, even if you changed it in-game after opening the page.",
+      "Stat optimizer: Dream build opens straight away the first time, without a pause.",
     ],
   },
   {

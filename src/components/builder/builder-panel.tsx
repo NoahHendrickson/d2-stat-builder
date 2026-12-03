@@ -229,11 +229,18 @@ export function BuilderPanel({
   /**
    * The Dream build modal: which pieces of a build to replace with farmable Tier-5 rolls
    * to reach the stats the user sets. The build outlives `dreamOpen` so the modal can
-   * animate closed with its content, and is dropped once it has. `null` until the first
-   * open, so the (lazy) modal chunk isn't fetched before then.
+   * animate closed with its content, and is dropped once it has.
    */
   const [dreamOpen, setDreamOpen] = useState(false);
   const [dreamBuild, setDreamBuild] = useState<OptimizerLoadout | null>(null);
+  /**
+   * The (lazy) modal mounts closed once there are builds to dream on, and stays. A lazy
+   * component suspends on its first render and React holds that reveal for ~300 ms, so
+   * mounting it on the click delayed the first Dream build open by that much. Its chunk
+   * still isn't fetched until builds show.
+   */
+  const [dreamMounted, setDreamMounted] = useState(false);
+  if (!dreamMounted && (result?.loadouts.length ?? 0) > 0) setDreamMounted(true);
   const [useBalancedTuning, setUseBalancedTuning] = useState(
     initialSaved?.balancedTuning ?? true,
   );
@@ -1478,7 +1485,7 @@ export function BuilderPanel({
       </div>
       </div>
 
-      {dreamBuild && (
+      {(dreamMounted || dreamBuild) && (
         <DreamBuildDialog
           open={dreamOpen}
           onOpenChange={setDreamOpen}
