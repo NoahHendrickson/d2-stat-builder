@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, Copy01Icon, Delete02Icon, Loading03Icon, Share08Icon, TShirtIcon } from "@hugeicons/core-free-icons";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
+import type { RefreshResult } from "@/lib/armory/use-armory";
 import { ARMOR_BUCKETS, CLASS_NAMES } from "@/lib/armory/stats";
 import { characterForClass, mostRecentCharacter } from "@/lib/armory/character-for-class";
 import type { Manifest } from "@/lib/manifest/load";
@@ -50,12 +51,15 @@ export function FashionView({
   provisional = false,
   manifest,
   onArmoryChanged,
+  refreshArmory,
   incoming,
 }: {
   armory: Armory;
   provisional?: boolean;
   manifest: Manifest;
   onArmoryChanged: () => void;
+  /** Re-reads the profile: Apply dresses what the character wears now, not the page's copy. */
+  refreshArmory: () => Promise<RefreshResult>;
   /** A shared or DIM outfit to open as a new, unsaved one. */
   incoming?: SavedLoadoutData | null;
 }) {
@@ -209,9 +213,9 @@ export function FashionView({
     try {
       const outcome = await applyOutfit({
         outfit,
-        character,
-        armory: armory.pieces,
-        fashionUnlocks: armory.fashionUnlocks,
+        characterId: character.id,
+        armory,
+        refreshArmory,
         manifest,
         queryClient,
       });

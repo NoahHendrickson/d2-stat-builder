@@ -6,6 +6,7 @@ import { handleSessionExpired } from "@/lib/auth/sign-out";
 import { createStore, useStore } from "@/lib/create-store";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
+import { freshArmory } from "@/lib/armory/fresh-armory";
 import type { Manifest } from "@/lib/manifest/load";
 import { slotLabelsInSet, type InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import type { ActivitySet } from "./activity-sets";
@@ -47,37 +48,6 @@ export function useActivitySetRun(): ActivitySetRunState | null {
 export function stopActivitySet(): void {
   const state = readState();
   if (state) setState({ ...state, stopping: true });
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** Tries at re-reading the profile until Bungie serves one taken after the last slot. */
-const FRESH_PROFILE_TRIES = 3;
-const FRESH_PROFILE_WAIT_MS = 1500;
-/** Bungie's clock and ours needn't agree to the second. */
-const CLOCK_SLACK_MS = 2000;
-
-/**
- * The armory after the slot just saved. Bungie can serve a cached profile for a few
- * seconds after gear moves, and the next loadout's equip plan reads item locations
- * from it — so wait (briefly) for one minted after `since`. Falls back to the newest
- * one read, then to `fallback`.
- */
-async function freshArmory(
-  refresh: () => Promise<RefreshResult>,
-  since: number,
-  fallback: Armory,
-): Promise<Armory> {
-  let latest = fallback;
-  for (let i = 0; i < FRESH_PROFILE_TRIES; i++) {
-    const result = await refresh().catch(() => undefined);
-    if (result?.data) {
-      latest = result.data;
-      if ((result.mintedAt ?? NaN) >= since - CLOCK_SLACK_MS) return latest;
-    }
-    if (i < FRESH_PROFILE_TRIES - 1) await sleep(FRESH_PROFILE_WAIT_MS);
-  }
-  return latest;
 }
 
 interface SlotResult {
