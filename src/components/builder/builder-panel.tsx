@@ -139,7 +139,10 @@ import { useOptimizerWarmup } from "@/lib/optimizer/use-optimizer-warmup";
 import { MAX_SET_BONUSES, type BuilderSnapshot, type QueryOrigin } from "@/lib/loadouts/types";
 import { togglePinnedSet, usePinnedSets } from "@/lib/settings/pinned-sets";
 
-// The Dream build modal is opened by few sessions; keep it out of the initial bundle.
+// The Dream build modal is opened by few sessions, so keep it out of the initial bundle.
+// It's still rendered (closed) from the start: a lazy component suspends on its first
+// render and React holds that reveal for ~300 ms, so mounting it on the click delayed
+// the first open by that much.
 const DreamBuildDialog = dynamic(
   () => import("@/components/builder/dream-build-dialog").then((m) => m.DreamBuildDialog),
   { ssr: false },
@@ -229,8 +232,7 @@ export function BuilderPanel({
   /**
    * The Dream build modal: which pieces of a build to replace with farmable Tier-5 rolls
    * to reach the stats the user sets. The build outlives `dreamOpen` so the modal can
-   * animate closed with its content, and is dropped once it has. `null` until the first
-   * open, so the (lazy) modal chunk isn't fetched before then.
+   * animate closed with its content, and is dropped once it has.
    */
   const [dreamOpen, setDreamOpen] = useState(false);
   const [dreamBuild, setDreamBuild] = useState<OptimizerLoadout | null>(null);
@@ -1478,19 +1480,17 @@ export function BuilderPanel({
       </div>
       </div>
 
-      {dreamBuild && (
-        <DreamBuildDialog
-          open={dreamOpen}
-          onOpenChange={setDreamOpen}
-          onOpenChangeComplete={onDreamOpenChangeComplete}
-          build={dreamBuild}
-          makeInput={makeDreamInput}
-          pieceMap={pieceMap}
-          statIcons={statIcons}
-          setNames={setNames}
-          classType={classType}
-        />
-      )}
+      <DreamBuildDialog
+        open={dreamOpen}
+        onOpenChange={setDreamOpen}
+        onOpenChangeComplete={onDreamOpenChangeComplete}
+        build={dreamBuild}
+        makeInput={makeDreamInput}
+        pieceMap={pieceMap}
+        statIcons={statIcons}
+        setNames={setNames}
+        classType={classType}
+      />
 
       {/* Builds scroller spans the results column + the right leftover. Like the
           settings pane, it reaches 12px above its track (negative margin, matching
