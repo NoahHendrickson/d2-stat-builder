@@ -1,3 +1,5 @@
+import { createIdleQueue, whenIdle } from "@/lib/when-idle";
+
 /**
  * Hue + saturation of the glyph, for `hsl(var(--icon-tint) <lightness>)`.
  * Skips the dark plate and blown-out white glow so the wash stays colored.
@@ -77,65 +79,50 @@ export function sampleLightTint(src: string): Promise<string | undefined> {
 }
 
 /**
- * Loaded icons waiting to be drawn. Drawing a freshly loaded image decodes and
- * downscales it synchronously (about 2 ms an icon), and the loadout editor's subclass
- * column loads dozens at once: drawn as each loaded, they piled into long frames while
- * the editor slid in. So the draws run in idle time, a few milliseconds per slice.
- * (An ImageBitmap or a worker would avoid the main thread, but its downscale differs
- * and shifted some tints.)
+ * Drawing a freshly loaded image decodes and downscales it synchronously (about 2 ms an
+ * icon), and the loadout editor's subclass column loads dozens at once: drawn as each
+ * loaded, they piled into long frames while the editor slid in. So the draws run in idle
+ * time. (An ImageBitmap or a worker would keep them off the main thread, but its
+ * downscale differs and shifted some tints.)
  */
-const drawQueue: (() => void)[] = [];
-let drawsScheduled = false;
-/** Work per slice, even when the browser offers a longer idle period (up to 50 ms). */
-const SLICE_MS = 8;
+const draws = createIdleQueue();
 
-function queueDraw(draw: () => void) {
-  drawQueue.push(draw);
-  if (drawsScheduled) return;
-  drawsScheduled = true;
-  scheduleDraws();
-}
-
-function scheduleDraws() {
-  const run = (deadline?: IdleDeadline) => {
-    const until = performance.now() + SLICE_MS;
-    // At least one per slice, so a page that never idles still gets its tints.
-    do drawQueue.shift()!();
-    while (
-      drawQueue.length > 0 &&
-      performance.now() < until &&
-      (!deadline || deadline.timeRemaining() > 2)
-    );
-    if (drawQueue.length > 0) scheduleDraws();
-    else drawsScheduled = false;
-  };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 500 });
-  else setTimeout(run, 0);
+/**
+ * A page's first canvas draw sets up the 2D canvas machinery: about 25 ms in one go
+ * (about 100 ms on a slow CPU), however small the image. Pay it in idle time once this
+ * module loads, rather than on the first real sample, which lands mid-slide when the
+ * loadout editor opens.
+ */
+const BLANK_PIXEL =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+if (typeof window !== "undefined") {
+  whenIdle(() => {
+    loadImage(BLANK_PIXEL)
+      .then((img) => draws.run(() => drawPixels(img)))
+      .catch(() => {});
+  });
 }
 
 function readPixels(src: string): Promise<Uint8ClampedArray> {
+  return loadImage(src).then((img) => draws.run(() => drawPixels(img)));
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () =>
-      queueDraw(() => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 32;
-        canvas.height = 32;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx) {
-          reject(new Error("canvas"));
-          return;
-        }
-        // Inside the try: a throw here would otherwise stop the queue for good.
-        try {
-          ctx.drawImage(img, 0, 0, 32, 32);
-          resolve(ctx.getImageData(0, 0, 32, 32).data);
-        } catch (err) {
-          reject(err);
-        }
-      });
+    img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("image"));
     img.src = src;
   });
+}
+
+function drawPixels(img: HTMLImageElement): Uint8ClampedArray {
+  const canvas = document.createElement("canvas");
+  canvas.width = 32;
+  canvas.height = 32;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("canvas");
+  ctx.drawImage(img, 0, 0, 32, 32);
+  return ctx.getImageData(0, 0, 32, 32).data;
 }

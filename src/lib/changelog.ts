@@ -15,7 +15,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-03",
     changes: [
       "Loadouts: applying an outfit on the Fashion tab dresses the armor you're wearing now, even if you changed it in-game after opening the page.",
-      "Loadouts: the Edit drawer slides open smoothly at full size instead of stuttering and jumping partway.",
+      "Loadouts: Edit opens faster and no longer stutters or jumps partway on slower computers.",
     ],
   },
   {
