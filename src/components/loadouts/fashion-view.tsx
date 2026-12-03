@@ -214,6 +214,7 @@ export function FashionView({
       const outcome = await applyOutfit({
         outfit,
         characterId: character.id,
+        armory,
         refreshArmory,
         manifest,
         queryClient,

@@ -121,8 +121,11 @@ export type LiveSocket = Partial<Pick<DestinyItemSocketState, "plugHash" | "isVi
 export interface LiveItem {
   sockets: LiveSocket[];
   energy?: { capacity: number; used: number };
-  /** The character wearing it; null when Bungie says it isn't equipped, absent when not known. */
-  wornBy?: string | null;
+  /**
+   * Is it equipped on the character being dressed? Absent when that isn't known (the
+   * client's copy, or Bungie didn't say). Fashion on a piece that isn't is never sent.
+   */
+  worn?: boolean;
 }
 
 /** An insert the server will make, with what the socket holds before it. */
@@ -132,6 +135,8 @@ export interface PlannedPlug extends PlugRequest {
   current?: number;
   /** The insert empties the socket: a leftover mod is removed, or a perk is freed to move. */
   clear?: true;
+  /** Fashion for a piece the character no longer wears: reported as skipped, never sent. */
+  notWorn?: true;
 }
 
 export interface LivePlan {
@@ -219,6 +224,8 @@ function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost): ItemPlan {
 /**
  * Fashion: each socket gets its plug unless it already has it, or holds a plug that
  * couldn't be put back: one Bungie protects (`isProtected`) or the target's `protect`.
+ * On a piece the character no longer wears, every socket is planned `notWorn`: nothing
+ * there counts as in place, since it isn't what the player has on.
  */
 function planCosmetic(
   target: CosmeticTarget,
@@ -229,6 +236,10 @@ function planCosmetic(
   const out: Required<Omit<ItemPlan, "overEnergy">> = { freeing: [], using: [], inPlace: [], kept: [] };
   for (const s of target.sockets) {
     const current = item.sockets[s.index]?.plugHash || undefined;
+    if (item.worn === false) {
+      out.using.push({ ...planned("cosmetic", id, s.index, s.plug, current, false), notWorn: true });
+      continue;
+    }
     if (current === s.plug) {
       out.inPlace.push({ itemInstanceId: id, socketIndex: s.index, plugItemHash: s.plug });
       continue;

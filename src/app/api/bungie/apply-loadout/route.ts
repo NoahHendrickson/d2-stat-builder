@@ -210,18 +210,15 @@ export async function POST(request: Request) {
               })
             : [];
 
-        const failedItems = new Map(
-          equip.filter((r) => !r.ok).map((r) => [r.itemInstanceId, r.message ?? "Equip failed"]),
-        );
-        equipCounts = { ok: equip.filter((r) => r.ok).length, failed: failedItems.size };
+        const equipOk = equip.filter((r) => r.ok).length;
+        equipCounts = { ok: equipOk, failed: equip.length - equipOk };
         const out = await applyPlugTargets({
           http,
           membershipType,
           membershipId,
           characterId,
           targets,
-          skip: failedItems,
-          equipped: new Set(equip.filter((r) => r.ok).map((r) => r.itemInstanceId)),
+          equip,
           shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {

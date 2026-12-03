@@ -3,8 +3,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { signOutForReauth } from "@/lib/auth/sign-out";
-import type { ArmoryCharacter } from "@/lib/armory/fetch";
+import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
+import { freshArmory } from "@/lib/armory/fresh-armory";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
 import { armorPipTier, type ArmorPiece } from "@/lib/armory/normalize";
 import type { LoadoutWeapon } from "@/lib/armory/weapons";
@@ -302,30 +303,29 @@ export async function applySavedLoadout({
  * targets only, so nothing is equipped or moved. Skipped picks are listed on the card;
  * with nothing left to send, a toast says why. Returns null when nothing was applied.
  *
- * What's worn is read from Bungie first. The page's copy can be minutes old, and a player
- * who changed armor in-game since would otherwise have the outfit put on the pieces they
- * took off, with the card saying it worked.
+ * What's worn is read from Bungie first (freshArmory). The page's copy can be minutes old,
+ * and a player who changed armor in-game since would otherwise have the outfit put on the
+ * pieces they took off. If Bungie can't be read, the page's copy is used: the server skips
+ * fashion on any piece the character no longer wears, and says so.
  */
 export async function applyOutfit({
   outfit,
   characterId,
+  armory: pageArmory,
   refreshArmory,
   manifest,
   queryClient,
 }: {
   outfit: SavedLoadoutData;
   characterId: string;
+  /** The page's copy: used only if the re-read fails. */
+  armory: Armory;
   /** Re-reads the profile from Bungie (useArmory's refetch). */
   refreshArmory: () => Promise<RefreshResult>;
   manifest: Manifest;
   queryClient: QueryClient;
 }): Promise<Pick<ApplyOutcome, "plugs" | "inPlace" | "cancelled"> | null> {
-  const read = await refreshArmory().catch(() => undefined);
-  const armory = read?.isSuccess ? read.data : undefined;
-  if (!armory || !armory.characters.some((c) => c.id === characterId)) {
-    toast.error("Couldn't read your gear from Bungie", "Nothing was changed. Try again in a moment");
-    return null;
-  }
+  const armory = await freshArmory(refreshArmory, 0, pageArmory);
   const fashion = planFashionApply({
     modsByBucket: outfit.loadout.parameters.modsByBucket,
     loadoutPieces: [],

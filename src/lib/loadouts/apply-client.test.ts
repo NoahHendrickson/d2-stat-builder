@@ -9,10 +9,7 @@ import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics"
 import { SLOT_BUCKETS } from "../armory/stats";
 import type { SavedLoadoutData } from "./types";
 
-const toastError = vi.fn();
-vi.mock("@/lib/toast", () => ({
-  toast: { success: vi.fn(), warning: vi.fn(), error: (...args: unknown[]) => toastError(...args), info: vi.fn() },
-}));
+vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/auth/sign-out", () => ({ signOutForReauth: vi.fn(), handleSessionExpired: vi.fn() }));
 
 const { applyOutfit } = await import("./apply-client");
@@ -48,13 +45,16 @@ const helmet = (instanceId: string, location: string) => ({
     ornament: { index: 10, plugHash: DEFAULT_ORNAMENT_HASH, plugSetHash: ORNAMENT_SET, emptyPlugHash: DEFAULT_ORNAMENT_HASH },
   },
 });
-/** Bungie's answer at click time: the player swapped helmets in-game after the page loaded. */
-const live = {
-  characters: [{ id: CHAR, classType: 1 }],
-  pieces: [helmet("1001", "inventory"), helmet("1002", "equipped")],
-  weapons: [],
-  fashionUnlocks: new Set([SHADER]),
-} as unknown as Armory;
+const armory = (worn: string, off: string) =>
+  ({
+    characters: [{ id: CHAR, classType: 1 }],
+    pieces: [helmet(off, "inventory"), helmet(worn, "equipped")],
+    weapons: [],
+    fashionUnlocks: new Set([SHADER]),
+  }) as unknown as Armory;
+/** The page loaded with helmet 1001 on; the player then swapped to 1002 in-game. */
+const page = armory("1001", "1002");
+const live = armory("1002", "1001");
 
 const outfit = {
   loadout: { name: "Look", parameters: { modsByBucket: { [SLOT_BUCKETS.helmet]: [SHADER] } } },
@@ -63,7 +63,7 @@ const outfit = {
 const sentBodies: { targets: { items: { itemInstanceId: string }[] } }[] = [];
 
 beforeEach(() => {
-  toastError.mockReset();
+  vi.useFakeTimers();
   sentBodies.length = 0;
   vi.stubGlobal(
     "fetch",
@@ -76,20 +76,23 @@ beforeEach(() => {
 });
 
 describe("applyOutfit", () => {
-  test("dresses the piece Bungie says is worn now", async () => {
-    const refreshArmory = vi.fn(async (): Promise<RefreshResult> => ({ data: live, isSuccess: true, error: null }));
-    await applyOutfit({ outfit, characterId: CHAR, refreshArmory, manifest, queryClient: {} as QueryClient });
+  const run = async (refreshArmory: () => Promise<RefreshResult>) => {
+    const done = applyOutfit({ outfit, characterId: CHAR, armory: page, refreshArmory, manifest, queryClient: {} as QueryClient });
+    await vi.runAllTimersAsync();
+    await done;
+    return sentBodies.map((b) => b.targets.items.map((t) => t.itemInstanceId));
+  };
+
+  test("dresses the piece Bungie says is worn now, not the page's copy", async () => {
+    const refreshArmory = vi.fn(async (): Promise<RefreshResult> => ({ data: live, mintedAt: Date.now(), isSuccess: true, error: null }));
+    expect(await run(refreshArmory)).toEqual([["1002"]]);
     expect(refreshArmory).toHaveBeenCalledTimes(1);
-    expect(sentBodies.map((b) => b.targets.items.map((t) => t.itemInstanceId))).toEqual([["1002"]]);
   });
 
-  test("sends nothing when Bungie can't be read", async () => {
-    const refreshArmory = vi.fn(
-      async (): Promise<RefreshResult> => ({ data: live, isSuccess: false, error: new Error("503") }),
-    );
-    const out = await applyOutfit({ outfit, characterId: CHAR, refreshArmory, manifest, queryClient: {} as QueryClient });
-    expect(out).toBeNull();
-    expect(sentBodies).toEqual([]);
-    expect(toastError).toHaveBeenCalledWith("Couldn't read your gear from Bungie", expect.any(String));
+  test("falls back to the page's copy when Bungie can't be read (the server checks what's worn)", async () => {
+    const refreshArmory = vi.fn(async (): Promise<RefreshResult> => {
+      throw new Error("503");
+    });
+    expect(await run(refreshArmory)).toEqual([["1001"]]);
   });
 });
