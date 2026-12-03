@@ -37,6 +37,8 @@ export const NOT_STUCK_MESSAGE =
   "Bungie accepted it, but it didn't stay in the socket — apply again";
 export const UNCHECKED_MESSAGE =
   "Bungie accepted it, but couldn't show whether it went in — refresh your gear to check";
+export const NOT_WORN_MESSAGE =
+  "Skipped — that piece isn't equipped any more. Apply again to dress what you wear now";
 
 /**
  * Each item's live sockets and energy, one GetItem per item, all at once: reads aren't
@@ -76,14 +78,21 @@ export async function readLiveItems({
   return out;
 }
 
-/** A DestinyItemResponse (GetItem, or an insert's `item`) → its sockets + energy; undefined without sockets. */
+/**
+ * A DestinyItemResponse (GetItem, or an insert's `item`) → its sockets, energy and who
+ * wears it; undefined without sockets.
+ */
 function liveItemFrom(response: DestinyItemResponse | undefined): LiveItem | undefined {
   const sockets = response?.sockets?.data?.sockets;
   if (!Array.isArray(sockets)) return undefined;
-  const energy = response?.instance?.data?.energy;
+  const instance = response?.instance?.data;
+  const energy = instance?.energy;
+  // Equipped with no character named can't be placed: left unknown, like no instance.
+  const wornBy = !instance ? undefined : !instance.isEquipped ? null : response?.characterId;
   return {
     sockets,
     ...(energy ? { energy: { capacity: energy.energyCapacity, used: energy.energyUsed } } : {}),
+    ...(wornBy !== undefined ? { wornBy } : {}),
   };
 }
 
@@ -111,7 +120,7 @@ export interface PlugOutcome {
   retried: boolean;
   /** Absent when the insert failed before anything could be checked, or was skipped. */
   checkedBy?: CheckedBy;
-  /** Not attempted: the item's equip failed. */
+  /** Not attempted: the item's equip failed, or (fashion) the character no longer wears it. */
   skipped?: true;
 }
 
@@ -127,7 +136,7 @@ export interface PlugSummary {
   inserted: number;
   retried: number;
   failed: number;
-  /** Not attempted because the item's equip failed. */
+  /** Not attempted: the item's equip failed, or (fashion) the character no longer wears it. */
   skipped: number;
   /** Fashion left as it is: the socket's plug couldn't be put back. */
   kept: number;
@@ -178,15 +187,39 @@ const SKIPPED_ITEM: Record<ItemTarget["kind"], string> = {
 };
 
 /**
+ * Fashion targets whose piece Bungie says isn't on `characterId` now. Fashion dresses
+ * what the character wears, chosen from the page's copy of the profile; a piece taken off
+ * in-game since then would take the look while the card reported it applied. Pieces this
+ * request just equipped (`equipped`) count as worn, in case the read lags the equip; an
+ * item Bungie didn't return, or returned without saying whether it's equipped, isn't held back.
+ */
+export function notWornCosmetics(
+  targets: ApplyTargets,
+  live: ReadonlyMap<string, LiveItem>,
+  characterId: string,
+  equipped: ReadonlySet<string>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const t of targets.items) {
+    if (t.kind !== "cosmetic" || equipped.has(t.itemInstanceId)) continue;
+    const item = live.get(t.itemInstanceId);
+    if (item?.wornBy !== undefined && item.wornBy !== characterId) out.add(t.itemInstanceId);
+  }
+  return out;
+}
+
+/**
  * Plan and run the socket targets after equipping. `skip` maps an item whose equip failed
- * to that failure: its inserts are reported as skipped, not attempted. Every item is read,
- * so plugs already in place are reported in place even on a skipped one. Outcomes come
- * back (and through `onOutcome`, as each settles) in plan order: one per planned insert.
+ * to that failure: its inserts are reported as skipped, not attempted. Fashion on a piece
+ * the character no longer wears (see notWornCosmetics) is skipped the same way. Every item
+ * is read, so plugs already in place are reported in place even on a skipped one. Outcomes
+ * come back (and through `onOutcome`, as each settles) in plan order: one per planned insert.
  */
 export async function applyPlugTargets({
   targets,
   membershipId,
   skip,
+  equipped,
   onPlanned,
   onOutcome,
   onProgress,
@@ -195,6 +228,8 @@ export async function applyPlugTargets({
   targets: ApplyTargets;
   membershipId: string;
   skip: ReadonlyMap<string, string>;
+  /** Items this request equipped: worn, whatever a lagging read says. */
+  equipped: ReadonlySet<string>;
   onPlanned?: (plan: LivePlan) => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
@@ -208,6 +243,7 @@ export async function applyPlugTargets({
   ]);
   const plan = planFromLive(targets, (id) => live.get(id), protectedPlugs);
   onPlanned?.(plan);
+  const notWorn = notWornCosmetics(targets, live, inserter.characterId, equipped);
 
   const insert = plugInserter(inserter);
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
@@ -248,12 +284,17 @@ export async function applyPlugTargets({
   for (const { kind, itemInstanceId, socketIndex, plugItemHash } of plan.plugs) {
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const reason = skip.get(itemInstanceId);
+    const message =
+      reason !== undefined
+        ? `Skipped — ${SKIPPED_ITEM[kind]} wasn't equipped (${reason})`
+        : kind === "cosmetic" && notWorn.has(itemInstanceId)
+          ? NOT_WORN_MESSAGE
+          : undefined;
     let outcome: PlugOutcome;
-    if (reason === undefined) outcome = await attemptPlug(plug);
+    if (message === undefined) outcome = await attemptPlug(plug);
     else {
       onProgress?.({ phase: "start", plug });
-      const what = SKIPPED_ITEM[kind];
-      outcome = { result: failed(plug, `Skipped — ${what} wasn't equipped (${reason})`), retried: false, skipped: true };
+      outcome = { result: failed(plug, message), retried: false, skipped: true };
     }
     outcomes.push(outcome);
     onOutcome?.(outcome);

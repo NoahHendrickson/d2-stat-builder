@@ -17,7 +17,9 @@ vi.mock("bungie-api-ts/destiny2", () => ({
   getCharacter: vi.fn(),
   pullFromPostmaster: vi.fn(),
 }));
-const { applyPlugTargets, summarize, NOT_STUCK_MESSAGE, UNCHECKED_MESSAGE } = await import("./apply-plugs-server");
+const { applyPlugTargets, summarize, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } = await import(
+  "./apply-plugs-server"
+);
 const { ApplyCancelledError } = await import("./equip-server");
 const { planLoadoutPlugs } = await import("../loadouts/apply-plan");
 const { armorTargets, plugCosts } = await import("../loadouts/apply-targets");
@@ -37,6 +39,7 @@ const cost = (h: number | undefined) => (h === undefined ? 0 : (INFO[h]?.cost ??
 
 const HELMET = "101";
 const CLOAK = "105";
+const CHARACTER = "2305843009200000000";
 /** Per piece: [general socket, three slot sockets] — the Armor 3.0 layout. */
 type Gear = Record<string, { capacity: number; sockets: number[] }>;
 const SLOT: Record<string, { empty: number; accepts: number[] }> = {
@@ -59,21 +62,27 @@ function planPieces(snapshot: Gear): PlanPiece[] {
   });
 }
 
-const itemResponse = (p: Gear[string]) => ({
+/** Worn by CHARACTER unless `worn` is false (taken off in-game, still on the character). */
+const itemResponse = (p: Gear[string], worn = true) => ({
+  characterId: CHARACTER,
   sockets: { data: { sockets: p.sockets.map((plugHash) => ({ plugHash, isEnabled: true, isVisible: true })) } },
-  instance: { data: { energy: { energyCapacity: p.capacity, energyUsed: used(p.sockets) } } },
+  instance: { data: { isEquipped: worn, energy: { energyCapacity: p.capacity, energyUsed: used(p.sockets) } } },
 });
 
 /**
  * Bungie, holding the real sockets. `drop` makes an insert answer success without the
  * plug going in (as many times as its count says); `bareResponses` leaves the item out
- * of insert answers, so only a re-read can tell what stuck.
+ * of insert answers, so only a re-read can tell what stuck. Pieces in `takenOff` are
+ * on the character but not equipped.
  */
-function fakeBungie(real: Gear, { drop = new Map<string, number>(), bareResponses = false } = {}) {
+function fakeBungie(
+  real: Gear,
+  { drop = new Map<string, number>(), bareResponses = false, takenOff = new Set<string>() } = {},
+) {
   getItem.mockImplementation(async (_http: HttpClient, req: { itemInstanceId: string }) => {
     const p = real[req.itemInstanceId];
     if (!p) throw new BungieHttpError(200, "DestinyItemNotFound", 1623);
-    return { Response: itemResponse(p), ErrorCode: 1 };
+    return { Response: itemResponse(p, !takenOff.has(req.itemInstanceId)), ErrorCode: 1 };
   });
   insertSocketPlugFree.mockImplementation(
     async (_http: HttpClient, req: { itemId: string; plug: { socketIndex: number; plugItemHash: number } }) => {
@@ -110,9 +119,10 @@ async function apply(
     http,
     membershipType: 3,
     membershipId: "4611686018400000000",
-    characterId: "2305843009200000000",
+    characterId: CHARACTER,
     targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
     skip: opts.skip ?? new Map(),
+    equipped: new Set(),
     onProgress: (e) =>
       events.push(e.phase === "start" ? `start ${e.plug.plugItemHash}` : `${e.result.ok ? "ok" : "fail"} ${e.result.plugItemHash}`),
   });
@@ -240,9 +250,10 @@ describe("planning from live sockets (NoahHendrickson/d2-conflux-feedback#9)", (
       http,
       membershipType: 3,
       membershipId: "4611686018400000000",
-      characterId: "2305843009200000000",
+      characterId: CHARACTER,
       targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
       skip: new Map(),
+      equipped: new Set(),
       shouldStop: async () => ++checks > 1,
       onOutcome: (o) => outcomes.push(o),
     });
@@ -312,12 +323,13 @@ describe("checking each insert stayed in", () => {
       http,
       membershipType: 3,
       membershipId: "4611686018400000000",
-      characterId: "2305843009200000000",
+      characterId: CHARACTER,
       targets: {
         items: [{ kind: "artifact", itemInstanceId: ARTIFACT, sockets: [{ index: 0, empty: 5, plug: 40 }, { index: 1, empty: 5, plug: 41 }] }],
         costs: {},
       },
       skip: new Map(),
+      equipped: new Set(),
     });
     await vi.runAllTimersAsync();
     const { outcomes } = await run;
@@ -408,12 +420,13 @@ describe("fashion", () => {
       http,
       membershipType: 3,
       membershipId: "4611686018400000000",
-      characterId: "2305843009200000000",
+      characterId: CHARACTER,
       targets: {
         items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }, { index: 3, plug: 901 }] }],
         costs: {},
       },
       skip: new Map(),
+      equipped: new Set(),
     });
     await vi.runAllTimersAsync();
     // Bungie's settings can't be read here, so the known list (Cobalt Clash among them) is used.
@@ -432,13 +445,79 @@ describe("fashion", () => {
       http,
       membershipType: 3,
       membershipId: "4611686018400000000",
-      characterId: "2305843009200000000",
+      characterId: CHARACTER,
       targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }] }], costs: {} },
       skip: new Map([[HELMET, "Vault full"]]),
+      equipped: new Set(),
     });
     await vi.runAllTimersAsync();
     const { outcomes } = await run;
     expect(outcomes[0].result.message).toBe("Skipped — its armor piece wasn't equipped (Vault full)");
     expect(insertSocketPlugFree).not.toHaveBeenCalled();
+  });
+
+  // An outfit is planned on the page's copy of what's worn. A helmet taken off in-game
+  // since then still takes inserts (it's on the character), and the card said "done".
+  test("fashion on a piece the character took off isn't sent, and says why", async () => {
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 0, 0] } };
+    fakeBungie(real, { takenOff: new Set([HELMET]) });
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }] }], costs: {} },
+      skip: new Map(),
+      equipped: new Set(),
+    });
+    await vi.runAllTimersAsync();
+    const { plan, outcomes } = await run;
+    expect(outcomes.map((o) => o.result)).toEqual([
+      { itemInstanceId: HELMET, socketIndex: 2, plugItemHash: 900, ok: false, message: NOT_WORN_MESSAGE },
+    ]);
+    expect(summarize(1, plan, outcomes)).toMatchObject({ skipped: 1, inserted: 0 });
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+    expect(real[HELMET].sockets).toEqual([E_GEN, E_HEAD, 0, 0]);
+  });
+
+  test("a piece this apply just equipped is dressed even if the read lags the equip", async () => {
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 0, 0] } };
+    fakeBungie(real, { takenOff: new Set([HELMET]) });
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }] }], costs: {} },
+      skip: new Map(),
+      equipped: new Set([HELMET]),
+    });
+    await vi.runAllTimersAsync();
+    const { outcomes } = await run;
+    expect(outcomes.map((o) => o.result.ok)).toEqual([true]);
+    expect(real[HELMET].sockets[2]).toBe(900);
+  });
+
+  test("mods still go on a piece that isn't equipped: only fashion dresses what's worn", async () => {
+    const real = clone({ [HELMET]: APPLIED[HELMET] });
+    real[HELMET].sockets[1] = E_HEAD;
+    fakeBungie(real, { takenOff: new Set([HELMET]) });
+    const pieces = planPieces(real);
+    const placements = { [HELMET]: { 1: SUPER_FONT } };
+    const armor = armorTargets(pieces, planLoadoutPlugs({ pieces, modHashes: [SUPER_FONT], plugInfo, placements }));
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
+      skip: new Map(),
+      equipped: new Set(),
+    });
+    await vi.runAllTimersAsync();
+    const { outcomes } = await run;
+    expect(outcomes.length).toBeGreaterThan(0);
+    expect(outcomes.filter((o) => !o.result.ok || o.skipped)).toEqual([]);
+    expect(real[HELMET].sockets[1]).toBe(SUPER_FONT);
   });
 });

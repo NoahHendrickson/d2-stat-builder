@@ -221,6 +221,7 @@ export async function POST(request: Request) {
           characterId,
           targets,
           skip: failedItems,
+          equipped: new Set(equip.filter((r) => r.ok).map((r) => r.itemInstanceId)),
           shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {

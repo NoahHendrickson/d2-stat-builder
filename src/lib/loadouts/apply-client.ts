@@ -4,6 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { signOutForReauth } from "@/lib/auth/sign-out";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
+import type { RefreshResult } from "@/lib/armory/use-armory";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
 import { armorPipTier, type ArmorPiece } from "@/lib/armory/normalize";
 import type { LoadoutWeapon } from "@/lib/armory/weapons";
@@ -297,39 +298,47 @@ export async function applySavedLoadout({
 }
 
 /**
- * Put an outfit (a loadout with only fashion) on what `character` wears now: cosmetic
+ * Put an outfit (a loadout with only fashion) on what the character wears now: cosmetic
  * targets only, so nothing is equipped or moved. Skipped picks are listed on the card;
  * with nothing left to send, a toast says why. Returns null when nothing was applied.
+ *
+ * What's worn is read from Bungie first. The page's copy can be minutes old, and a player
+ * who changed armor in-game since would otherwise have the outfit put on the pieces they
+ * took off, with the card saying it worked.
  */
 export async function applyOutfit({
   outfit,
-  character,
-  armory,
-  fashionUnlocks,
+  characterId,
+  refreshArmory,
   manifest,
   queryClient,
 }: {
   outfit: SavedLoadoutData;
-  character: ArmoryCharacter;
-  /** Every owned piece: the character's equipped ones are what the outfit dresses. */
-  armory: readonly ArmorPiece[];
-  fashionUnlocks?: ReadonlySet<number>;
+  characterId: string;
+  /** Re-reads the profile from Bungie (useArmory's refetch). */
+  refreshArmory: () => Promise<RefreshResult>;
   manifest: Manifest;
   queryClient: QueryClient;
 }): Promise<Pick<ApplyOutcome, "plugs" | "inPlace" | "cancelled"> | null> {
+  const read = await refreshArmory().catch(() => undefined);
+  const armory = read?.isSuccess ? read.data : undefined;
+  if (!armory || !armory.characters.some((c) => c.id === characterId)) {
+    toast.error("Couldn't read your gear from Bungie", "Nothing was changed. Try again in a moment");
+    return null;
+  }
   const fashion = planFashionApply({
     modsByBucket: outfit.loadout.parameters.modsByBucket,
     loadoutPieces: [],
-    owned: armory,
-    characterId: character.id,
+    owned: armory.pieces,
+    characterId,
     manifest,
-    unlocks: fashionUnlocks,
+    unlocks: armory.fashionUnlocks,
   });
   if (fashion.targets.length === 0) {
     toast.warning("Nothing to apply", fashion.skipped.join(". ") || undefined);
     return null;
   }
-  const names = new Map(armory.map((p) => [p.instanceId, p.name]));
+  const names = new Map(armory.pieces.map((p) => [p.instanceId, p.name]));
   const pieceName = (id: string) => names.get(id) ?? "a piece";
   const plugName = (hash: number | undefined) =>
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? `plug #${hash}`;
@@ -337,7 +346,7 @@ export async function applyOutfit({
     name: outfit.loadout.name,
     steps: [],
     skipped: fashion.skipped,
-    characterId: character.id,
+    characterId,
     items: [],
     targets: { items: fashion.targets, costs: {} },
     spares: {},

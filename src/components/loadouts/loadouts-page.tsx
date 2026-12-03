@@ -96,6 +96,7 @@ export function LoadoutsPage({
           provisional={provisional}
           manifest={manifest}
           onArmoryChanged={onArmoryChanged}
+          refreshArmory={refreshArmory}
           incoming={incomingOutfit}
         />
       </TabsContent>

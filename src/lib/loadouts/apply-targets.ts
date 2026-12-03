@@ -121,6 +121,8 @@ export type LiveSocket = Partial<Pick<DestinyItemSocketState, "plugHash" | "isVi
 export interface LiveItem {
   sockets: LiveSocket[];
   energy?: { capacity: number; used: number };
+  /** The character wearing it; null when Bungie says it isn't equipped, absent when not known. */
+  wornBy?: string | null;
 }
 
 /** An insert the server will make, with what the socket holds before it. */
