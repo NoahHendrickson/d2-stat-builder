@@ -139,7 +139,10 @@ import { useOptimizerWarmup } from "@/lib/optimizer/use-optimizer-warmup";
 import { MAX_SET_BONUSES, type BuilderSnapshot, type QueryOrigin } from "@/lib/loadouts/types";
 import { togglePinnedSet, usePinnedSets } from "@/lib/settings/pinned-sets";
 
-// The Dream build modal is opened by few sessions; keep it out of the initial bundle.
+// The Dream build modal is opened by few sessions, so keep it out of the initial bundle.
+// It's still rendered (closed) from the start: a lazy component suspends on its first
+// render and React holds that reveal for ~300 ms, so mounting it on the click delayed
+// the first open by that much.
 const DreamBuildDialog = dynamic(
   () => import("@/components/builder/dream-build-dialog").then((m) => m.DreamBuildDialog),
   { ssr: false },
@@ -233,14 +236,6 @@ export function BuilderPanel({
    */
   const [dreamOpen, setDreamOpen] = useState(false);
   const [dreamBuild, setDreamBuild] = useState<OptimizerLoadout | null>(null);
-  /**
-   * The (lazy) modal mounts closed once there are builds to dream on, and stays. A lazy
-   * component suspends on its first render and React holds that reveal for ~300 ms, so
-   * mounting it on the click delayed the first Dream build open by that much. Its chunk
-   * still isn't fetched until builds show.
-   */
-  const [dreamMounted, setDreamMounted] = useState(false);
-  if (!dreamMounted && (result?.loadouts.length ?? 0) > 0) setDreamMounted(true);
   const [useBalancedTuning, setUseBalancedTuning] = useState(
     initialSaved?.balancedTuning ?? true,
   );
@@ -1485,19 +1480,17 @@ export function BuilderPanel({
       </div>
       </div>
 
-      {(dreamMounted || dreamBuild) && (
-        <DreamBuildDialog
-          open={dreamOpen}
-          onOpenChange={setDreamOpen}
-          onOpenChangeComplete={onDreamOpenChangeComplete}
-          build={dreamBuild}
-          makeInput={makeDreamInput}
-          pieceMap={pieceMap}
-          statIcons={statIcons}
-          setNames={setNames}
-          classType={classType}
-        />
-      )}
+      <DreamBuildDialog
+        open={dreamOpen}
+        onOpenChange={setDreamOpen}
+        onOpenChangeComplete={onDreamOpenChangeComplete}
+        build={dreamBuild}
+        makeInput={makeDreamInput}
+        pieceMap={pieceMap}
+        statIcons={statIcons}
+        setNames={setNames}
+        classType={classType}
+      />
 
       {/* Builds scroller spans the results column + the right leftover. Like the
           settings pane, it reaches 12px above its track (negative margin, matching
