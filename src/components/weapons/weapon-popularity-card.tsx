@@ -1,10 +1,9 @@
 "use client";
 
-import Image from "next/image";
-import type { CSSProperties, ReactNode } from "react";
+import { memo, type CSSProperties, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { InformationCircleIcon } from "@hugeicons/core-free-icons";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { DetailCard, DetailSection } from "@/components/detail-card";
 import type { Roll } from "@/lib/weapons/pick-slots";
 import type { PerkRef, WeaponSummary } from "@/lib/weapons/types";
@@ -12,6 +11,7 @@ import type { MasterworkPopularity, WeaponPopularityView } from "@/lib/weapons/p
 import { traitColumns } from "@/lib/weapons/perk-popularity";
 import { percent, sampledAt } from "@/lib/popularity-format";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 /** Combos shown. */
 const COMBOS_SHOWN = 5;
@@ -60,7 +60,7 @@ function columnLabel(weapon: WeaponSummary, column: number) {
  * masterworks the same way. Each picks its perks in the grid (a combo picks
  * both), so the stats show that roll; names are in the tooltips.
  */
-export function WeaponPopularityCard({
+export const WeaponPopularityCard = memo(function WeaponPopularityCard({
   weapon,
   view,
   perks,
@@ -169,7 +169,7 @@ export function WeaponPopularityCard({
       )}
     </DetailCard>
   );
-}
+});
 
 /**
  * The Masterworks section: each masterwork the weapon takes, with its share of
@@ -240,43 +240,43 @@ function MasterworkShares({
 function HowPopularityWorks({ view }: { view: WeaponPopularityView }) {
   const sampled = view.generatedAt ? sampledAt(view.generatedAt) : undefined;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={0}
-        render={
-          <button
-            type="button"
-            aria-label="How popularity is worked out"
-            className="flex size-7 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:d2-tile-selected"
-          />
-        }
+    <TooltipLabel
+      delay={0}
+      contentProps={{ side: "bottom", align: "end", className: "grid max-w-72 gap-1.5 text-xs" }}
+      label={() => (
+        <>
+          <p>
+            We find players through PvE matches and read the perks on the legendary weapons they
+            have equipped, plus the ones in their vault when it&apos;s public. Players signed in here
+            count with their whole vault. Each copy counts once, while its owner keeps playing and still
+            has it.
+          </p>
+          <p>
+            Each percentage is the share of those copies with that perk, or with that left and right
+            perk together. Masterworks are shares of the copies whose masterwork we know, at any tier.
+          </p>
+          <p className="text-muted-foreground">
+            {view.copies === 1 ? "One copy" : `${view.copies.toLocaleString("en-US")} copies`}
+            {sampled ? `, as of ${sampled}` : ""}.
+            {view.copies < SMALL_SAMPLE && " A small sample, so treat these as rough."}
+          </p>
+        </>
+      )}
+    >
+      <button
+        type="button"
+        aria-label="How popularity is worked out"
+        className="flex size-7 items-center justify-center text-muted-foreground outline-none hover:text-foreground focus-visible:d2-tile-selected"
       >
         <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} className="size-4" aria-hidden />
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="end" className="grid max-w-72 gap-1.5 text-xs">
-        <p>
-          We find players through PvE matches and read the perks on the legendary weapons they
-          have equipped, plus the ones in their vault when it&apos;s public. Players signed in here
-          count with their whole vault. Each copy counts once, while its owner keeps playing and still
-          has it.
-        </p>
-        <p>
-          Each percentage is the share of those copies with that perk, or with that left and right
-          perk together. Masterworks are shares of the copies whose masterwork we know, at any tier.
-        </p>
-        <p className="text-muted-foreground">
-          {view.copies === 1 ? "One copy" : `${view.copies.toLocaleString("en-US")} copies`}
-          {sampled ? `, as of ${sampled}` : ""}.
-          {view.copies < SMALL_SAMPLE && " A small sample, so treat these as rough."}
-        </p>
-      </TooltipContent>
-    </Tooltip>
+      </button>
+    </TooltipLabel>
   );
 }
 
 function PerkIcon({ perk }: { perk: PerkRef | undefined }) {
   return perk?.icon ? (
-    <Image src={`https://www.bungie.net${perk.icon}`} alt="" width={32} height={32} className="size-8" unoptimized />
+    <BungieImg path={perk.icon} size={32} className="size-8" />
   ) : (
     <span className="size-8 bg-foreground/10" />
   );
@@ -313,22 +313,17 @@ function ShareCell({
 }) {
   const markerGlow = glow && !selected && MARKER_GLOW[marker];
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={0}
-        render={
-          <button
-            type="button"
-            aria-pressed={selected}
-            aria-label={`${label}, ${percent(share)}`}
-            onClick={onClick}
-            className={cn(
-              "d2-hover-ring flex w-full min-w-13 flex-col items-center gap-1 border border-foreground/15 px-1.5 pt-1.5 pb-1 outline-none focus-visible:d2-tile-selected",
-              selected ? "bg-[#305f8e] text-white" : "bg-foreground/4 hover:bg-foreground/8",
-            )}
-            style={{ "--grade": grade } as CSSProperties}
-          />
-        }
+    <TooltipLabel label={label} delay={0}>
+      <button
+        type="button"
+        aria-pressed={selected}
+        aria-label={`${label}, ${percent(share)}`}
+        onClick={onClick}
+        className={cn(
+          "d2-hover-ring flex w-full min-w-13 flex-col items-center gap-1 border border-foreground/15 px-1.5 pt-1.5 pb-1 outline-none focus-visible:d2-tile-selected",
+          selected ? "bg-[#305f8e] text-white" : "bg-foreground/4 hover:bg-foreground/8",
+        )}
+        style={{ "--grade": grade } as CSSProperties}
       >
         {children}
         {/* The dot hangs off the left of the number, so the number stays centred under the icons. */}
@@ -349,8 +344,7 @@ function ShareCell({
             />
           </span>
         )}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+      </button>
+    </TooltipLabel>
   );
 }

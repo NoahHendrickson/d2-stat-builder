@@ -1,12 +1,7 @@
 "use client";
 
 import { memo, type CSSProperties } from "react";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipLabel,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Loading03Icon } from "@hugeicons/core-free-icons";
@@ -172,16 +167,18 @@ export const FragmentPicker = memo(function FragmentPicker({
                       className="group-hover:not-data-checked:[--line-alpha:1.6]"
                     />
                     {tooltip ? (
-                      <Tooltip>
-                        <TooltipTrigger delay={0} render={identity} />
-                        <TooltipContent
-                          side="top"
-                          align="start"
-                          className="pointer-events-none max-w-sm px-4 py-3 text-sm leading-relaxed data-open:animate-none data-closed:animate-none"
-                        >
-                          {tooltip}
-                        </TooltipContent>
-                      </Tooltip>
+                      <TooltipLabel
+                        label={tooltip}
+                        delay={0}
+                        contentProps={{
+                          side: "top",
+                          align: "start",
+                          className:
+                            "pointer-events-none max-w-sm px-4 py-3 text-sm leading-relaxed data-open:animate-none data-closed:animate-none",
+                        }}
+                      >
+                        {identity}
+                      </TooltipLabel>
                     ) : (
                       identity
                     )}

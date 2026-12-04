@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type ReactElement, type ReactNode } from "react";
-import dynamic from "next/dynamic";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Copy01Icon,
@@ -13,7 +12,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { toast, type PendingToast } from "@/lib/toast";
+import { toast } from "@/lib/toast";
 import { FavoriteHeart } from "@/components/favorite-heart";
 import type { BuildFavorites } from "@/components/builder/build-favorites";
 import { cn } from "@/lib/utils";
@@ -26,15 +25,12 @@ import type { StatModHashes } from "@/lib/dim/mod-hashes";
 import {
   buildDimLoadout,
   buildDimLoadoutUrl,
-  buildTuningPlacement,
   defaultLoadoutName,
   type DimLoadout,
 } from "@/lib/dim/loadout-link";
-import type { LoadoutDetailsValues } from "@/components/loadouts/loadout-editor-drawer";
-import { useLoadoutMutations, type LoadoutsApiError } from "@/lib/loadouts/use-loadouts";
-import { commitLoadout } from "@/lib/loadouts/commit";
 import { mergeBuildIntoLoadout, updateLookups } from "@/lib/loadouts/update-from-build";
 import type { SaveTarget } from "@/components/builder/save-loadout-drawer";
+import type { BuildSaveRequest } from "@/components/builder/build-save-drawer";
 import {
   LOADOUT_SCHEMA_VERSION,
   type DimSubclassInput,
@@ -77,14 +73,6 @@ export interface BuildActionProps {
   updateTarget?: SavedLoadout;
 }
 
-const SaveLoadoutDrawer = dynamic(
-  () =>
-    import("@/components/builder/save-loadout-drawer").then(
-      (m) => m.SaveLoadoutDrawer,
-    ),
-  { ssr: false },
-);
-
 /**
  * Footer of a build card, collapsed or expanded: favorite its pieces, copy the piece
  * IDs as a DIM search, hand the build to DIM's loadout editor, or pull the pieces to a
@@ -102,10 +90,10 @@ export function BuildActions({
   artificeModHashes,
   getBuilderState,
   manifest,
-  insertablePlugs,
   onEquipped,
   pieceMap,
   onDream,
+  onRequestSave,
   updateTarget,
   favorites,
 }: {
@@ -114,23 +102,10 @@ export function BuildActions({
   exoticName?: string;
   setBadges: { name: string; count: number }[];
   favorites: BuildFavorites;
+  onRequestSave: (request: BuildSaveRequest) => void;
 } & BuildActionProps) {
   const queryClient = useQueryClient();
   const [equipping, setEquipping] = useState(false);
-  // The Save drawer: 0 until the first click (its chunk isn't fetched before then); each
-  // click bumps the session so the drawer rebuilds its mod picker from the inputs as
-  // they are then. It stays mounted after the first click so it can animate closed.
-  const [saveSession, setSaveSession] = useState(0);
-  const [saveOpen, setSaveOpen] = useState(false);
-  // What the drawer was opened against — read from the bound builder state at click
-  // time (see getBuilderState), so the drawer can't drift from the build's own query.
-  const [saveContext, setSaveContext] = useState<{
-    defaultName: string;
-    subclassItemHash?: number;
-    /** A new loadout, or the linked one this build updates. */
-    target: SaveTarget;
-  } | null>(null);
-  const { create: createLoadout, update: updateLoadout } = useLoadoutMutations();
 
   const resolved = pieces.filter((p): p is ArmorPiece => p !== undefined);
   const complete = resolved.length === loadout.pieceIds.length;
@@ -199,18 +174,6 @@ export function BuildActions({
   // instance id). Dreamer's Bond is omitted entirely (empty class-item slot).
   const canSave = complete && hasModHashes;
 
-  const openSave = () => {
-    if (!canSave || !manifest) return;
-    const { subclass } = getBuilderState();
-    setSaveContext({
-      defaultName: updateTarget?.loadout.name ?? defaultName(subclass),
-      subclassItemHash: subclass?.itemHash,
-      target: updateTarget ? { kind: "update", loadout: updateTarget } : { kind: "new" },
-    });
-    setSaveSession((s) => s + 1);
-    setSaveOpen(true);
-  };
-
   /**
    * The DIM loadout to save as `target`: this build, or — updating — this build's armor,
    * stat mods and fragments merged into the saved loadout (see mergeBuildIntoLoadout).
@@ -245,38 +208,20 @@ export function BuildActions({
     };
   };
 
-  const saveError = (pending: PendingToast) => (err: LoadoutsApiError) =>
-    pending.error(
-      err.notConfigured
-        ? "Saving needs loadout storage — set DATABASE_URL (see .env.example)"
-        : err.message,
-    );
-
-  /** Store `dim` + the form as `target`: a new loadout, or over the linked one. */
-  const persist = (dim: DimLoadout, values: LoadoutDetailsValues, target: SaveTarget) => {
+  const openSave = () => {
     if (!canSave || !manifest) return;
-    const data = commitLoadout(savedData(dim), manifest, values);
-    if (target.kind === "update") {
-      const pending = toast.loading("Updating loadout");
-      updateLoadout.mutate(
-        { id: target.loadout.id, data },
-        {
-          onSuccess: (saved) => {
-            setSaveOpen(false);
-            pending.success("Loadout updated", `${saved.loadout.name} has this build's armor now`);
-          },
-          onError: saveError(pending),
-        },
-      );
-      return;
-    }
-    const pending = toast.loading("Saving loadout");
-    createLoadout.mutate(data, {
-      onSuccess: () => {
-        setSaveOpen(false);
-        pending.success("Loadout saved", "Find it under the Loadouts tab");
-      },
-      onError: saveError(pending),
+    const { subclass } = getBuilderState();
+    onRequestSave({
+      loadout,
+      pieces,
+      livePieces,
+      buildClass,
+      defaultName: updateTarget?.loadout.name ?? defaultName(subclass),
+      subclassItemHash: subclass?.itemHash,
+      artifacts: targetCharacter?.artifacts,
+      target: updateTarget ? { kind: "update", loadout: updateTarget } : { kind: "new" },
+      makeDimLoadout: dimLoadoutFor,
+      savedData,
     });
   };
 
@@ -446,29 +391,6 @@ export function BuildActions({
           )}
         </Button>
       </TooltipLabel>
-      {saveSession > 0 && manifest && saveContext && (
-        <SaveLoadoutDrawer
-          open={saveOpen}
-          onOpenChange={(open) => {
-            if (!open) setSaveOpen(false);
-          }}
-          session={saveSession}
-          pieces={livePieces}
-          manifest={manifest}
-          insertablePlugs={insertablePlugs}
-          tuningPlacement={
-            tuningPlugHashes ? buildTuningPlacement(loadout, pieces, tuningPlugHashes) : undefined
-          }
-          buildClass={buildClass}
-          defaultName={saveContext.defaultName}
-          subclassItemHash={saveContext.subclassItemHash}
-          artifacts={targetCharacter?.artifacts}
-          target={saveContext.target}
-          makeDimLoadout={dimLoadoutFor}
-          pending={updateLoadout.isPending ? "update" : createLoadout.isPending ? "new" : null}
-          onSubmit={persist}
-        />
-      )}
     </div>
   );
 }

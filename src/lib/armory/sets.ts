@@ -173,6 +173,9 @@ export interface SetSlotIcon {
 /** A set's look per slot; slots the manifest has no iconned piece for are absent. */
 export type SetSlotIcons = Partial<Record<ArmorSlot, SetSlotIcon>>;
 
+/** setSlotIcons's answers, per manifest, by "<set>:<class>". */
+const setSlotIconsCache = memoByManifest(() => new Map<string, SetSlotIcons>());
+
 /**
  * The set's own item icon per slot for one class, from the set definition's item list
  * (every class's pieces are listed; the first match per slot wins). Slots the manifest
@@ -183,6 +186,10 @@ export function setSlotIcons(
   setHash: number,
   classType: number,
 ): SetSlotIcons {
+  const cache = setSlotIconsCache(manifest);
+  const key = `${setHash}:${classType}`;
+  const cached = cache.get(key);
+  if (cached) return cached;
   const out: SetSlotIcons = {};
   const set = manifest.def("DestinyEquipableItemSetDefinition", setHash);
   for (const itemHash of set?.setItems ?? []) {
@@ -194,6 +201,7 @@ export function setSlotIcons(
     if (!slot || !icon || out[slot]) continue;
     out[slot] = { icon, watermark: itemWatermark(def) };
   }
+  cache.set(key, out);
   return out;
 }
 

@@ -7,7 +7,7 @@ import {
   type ManifestTableName,
   type ManifestTables,
 } from "./tables";
-import { commitVersion, getCachedTable, getCachedVersion } from "./db";
+import { commitVersion, getCachedTables, getCachedVersion } from "./db";
 import {
   downloadTables,
   type DownloadProgress,
@@ -91,15 +91,8 @@ async function readCache(): Promise<
   if (early && versionOf(early.stamp) !== undefined) return early;
   const stamp = await getCachedVersion();
   if (!stamp || versionOf(stamp) === undefined) return undefined;
-  const cached = await Promise.all(
-    MANIFEST_TABLES.map((table) => getCachedTable(stamp, table)),
-  );
-  if (!cached.every((data) => data)) return undefined;
-  const tables = {} as ManifestTables;
-  MANIFEST_TABLES.forEach((table, i) => {
-    tables[table] = cached[i] as never;
-  });
-  return { stamp, tables };
+  const tables = await getCachedTables(stamp);
+  return tables && { stamp, tables };
 }
 
 /**

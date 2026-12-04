@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { readUser } from "@/lib/bungie/session";
 import { isSettingKey, MAX_SETTING_BODY_LENGTH, parseSettingValue } from "@/lib/settings/keys";
 import { getServerSettingsStore } from "@/lib/settings/neon-store";
@@ -42,11 +42,17 @@ export async function PUT(request: Request, { params }: Ctx) {
   try {
     const stored = await store.put(user.membershipId, key, value);
     if (key === "activitySets") {
-      // The account's list has changed, so its private copies follow it. A failure here
-      // doesn't fail the save; the next sync tries again.
-      await getServerLoadoutStore()
-        ?.reconcileSetCopies(user.membershipId, referencedLoadoutIds(value as ActivitySet[]))
-        .catch((err: unknown) => console.error("Reconciling activity set copies failed", err));
+      // The account's list has changed, so its private copies follow it after the response
+      // lands. A failure here doesn't fail the save; the next sync tries again.
+      const loadoutStore = getServerLoadoutStore();
+      if (loadoutStore) {
+        const referenced = referencedLoadoutIds(value as ActivitySet[]);
+        after(() =>
+          loadoutStore
+            .reconcileSetCopies(user.membershipId, referenced)
+            .catch((err: unknown) => console.error("Reconciling activity set copies failed", err)),
+        );
+      }
     }
     return NextResponse.json(stored);
   } catch (err) {

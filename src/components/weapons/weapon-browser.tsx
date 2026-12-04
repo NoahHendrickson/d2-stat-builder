@@ -4,7 +4,9 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -25,11 +27,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { WeaponDetails } from "@/components/weapons/weapon-details";
 import {
   AMMO_TYPE,
@@ -55,7 +53,7 @@ import {
   readSearchState,
   withLegacyCraftableInQuery,
 } from "@/lib/weapons/search-state";
-import type { WeaponSearchResult } from "@/lib/weapons/catalog";
+import type { WeaponCatalog, WeaponSearchResult } from "@/lib/weapons/catalog";
 import { sessionMembershipId } from "@/lib/armory/use-profile";
 import { useSession } from "@/lib/auth/use-session";
 import { usePatterns } from "@/lib/bungie/use-patterns";
@@ -63,6 +61,7 @@ import type { WeaponSummary } from "@/lib/weapons/types";
 import { weaponTypeIcon } from "@/lib/weapons/weapon-type-icon-paths";
 import { matchesMinWidth, useMinWidth } from "@/lib/use-min-width";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 const SORT_ITEMS: Record<string, string> = Object.fromEntries(SORTS);
 /** Tailwind `lg`: from here the details sit beside the list instead of in a dialog. */
@@ -83,36 +82,219 @@ const ELEMENT_PLATE: Record<string, string> = {
   Kinetic: "180 180 180",
 };
 
+const NAMEPLATE_STYLES: Record<string, { rest: CSSProperties; active: CSSProperties }> =
+  Object.fromEntries(
+    Object.entries(ELEMENT_PLATE).map(([element, tint]) => [
+      element,
+      {
+        rest: { background: `linear-gradient(90deg, rgb(${tint} / 0.28), rgb(${tint} / 0.12))` },
+        active: { background: `linear-gradient(90deg, rgb(${tint} / 0.3), rgb(${tint} / 0.42))` },
+      },
+    ]),
+  );
+
 /**
  * A row's look, a pane of tinted glass over the page: its element's colour,
  * easing off to the right. The open weapon's row doesn't ease off but
  * brightens toward its end instead.
  */
 function nameplate(element: string, current: boolean): CSSProperties {
-  const tint = ELEMENT_PLATE[element] ?? ELEMENT_PLATE.Kinetic;
-  const [from, to] = current ? [0.3, 0.42] : [0.28, 0.12];
-  return {
-    background: `linear-gradient(90deg, rgb(${tint} / ${from}), rgb(${tint} / ${to}))`,
-  };
+  const pair = NAMEPLATE_STYLES[element] ?? NAMEPLATE_STYLES.Kinetic;
+  return current ? pair.active : pair.rest;
 }
 
 /**
- * A list row icon's name in the site's tooltip, quick to open. The trigger is
+ * A list row icon's name in the site's shared tooltip, quick to open. The trigger is
  * a span, as the icon already sits inside the row's button.
  */
 function IconTip({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={100}
-        render={<span className="flex shrink-0 items-center" />}
-      >
-        {children}
-      </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <TooltipLabel label={label} delay={100}>
+      <span className="flex shrink-0 items-center">{children}</span>
+    </TooltipLabel>
   );
 }
+
+const WeaponRow = memo(function WeaponRow({
+  weapon,
+  data,
+  current,
+  index,
+  total,
+  size,
+  start,
+  onPick,
+}: {
+  weapon: WeaponSummary;
+  data: WeaponCatalog | undefined;
+  current: boolean;
+  index: number;
+  total: number;
+  size: number;
+  start: number;
+  onPick: (weapon: WeaponSummary) => void;
+}) {
+  const poolLabel = data?.poolLabel(weapon.hash);
+  const frame = data && resolveFrame(weapon, data.perks).perk?.icon;
+  return (
+    <div
+      role="listitem"
+      aria-posinset={index + 1}
+      aria-setsize={total}
+      className="absolute top-0 left-0 w-full"
+      style={{
+        height: size,
+        paddingBottom: ROW_GAP_PX,
+        transform: `translateY(${start}px)`,
+      }}
+    >
+      {/* A nameplate, like the game's roster: the icon square at the
+          left edge, then the name, the type's silhouette, and element,
+          frame, ammo, and champion icons, on a faint wash of the
+          element's colour. */}
+      <button
+        type="button"
+        // The open weapon keeps the hover frame.
+        className={cn(
+          "flex h-full w-full items-center gap-3 overflow-hidden border border-transparent pr-3 text-left outline-none dark:[text-shadow:0_1px_2px_rgb(0_0_0/0.5)] hover:border-foreground/50 focus-visible:border-foreground/50 normal:rounded-[10px]",
+          current && "border-foreground/50",
+        )}
+        style={nameplate(weapon.element, current)}
+        onClick={() => onPick(weapon)}
+        aria-current={current || undefined}
+        aria-label={`View ${weapon.name} perks`}
+      >
+        <WeaponIcon weapon={weapon} size={ROW_PX - 2} />
+        <p
+          // A set width (shrinking alike on every row) so the icons after it line up.
+          className="min-w-0 shrink basis-60 truncate text-[15px]"
+        >
+          {weapon.name}
+          {poolLabel && (
+            <span className="ml-1.5 text-muted-foreground">{poolLabel}</span>
+          )}
+        </p>
+        {weaponTypeIcon(weapon.type, AMMO_TYPE[weapon.ammo]) ? (
+          <IconTip label={weapon.type}>
+            <TypeSilhouette weapon={weapon} />
+          </IconTip>
+        ) : (
+          <TypeSilhouette weapon={weapon} />
+        )}
+        <span className="flex shrink-0 items-center gap-4">
+          <IconTip label={weapon.element}>
+            <ElementIcon
+              element={weapon.element}
+              damageTypes={data?.damageTypes}
+              size={18}
+            />
+          </IconTip>
+          {/* Kept as an empty slot when missing, so the columns hold. */}
+          <span className="flex size-5 shrink-0">
+            {frame && (
+              <IconTip label={weapon.frame ?? "Frame"}>
+                <BungieImg
+                  path={frame}
+                  size={20}
+                  alt={weapon.frame ?? ""}
+                />
+              </IconTip>
+            )}
+          </span>
+          <IconTip label={`${weapon.ammo} ammo`}>
+            <AmmoIcon ammo={weapon.ammo} ammoTypes={data?.ammoTypes} />
+          </IconTip>
+          <span className="flex items-center gap-1.5">
+            {weapon.champions?.map((champion) => (
+              <IconTip key={champion} label={`Anti-${champion}`}>
+                <ChampionIcon
+                  champion={champion}
+                  championTypes={data?.championTypes}
+                />
+              </IconTip>
+            ))}
+          </span>
+        </span>
+      </button>
+    </div>
+  );
+});
+
+/**
+ * Isolated virtualized list so scroll ticks only re-render the list container (never
+ * WeaponBrowser, WeaponSearchBox, the Sort menu, or WeaponDetails).
+ */
+const WeaponResultList = memo(function WeaponResultList({
+  results,
+  data,
+  shownHash,
+  stale,
+  pending,
+  resetKey,
+  emptyContent,
+  onPick,
+}: {
+  results: readonly WeaponSummary[];
+  data: WeaponCatalog | undefined;
+  shownHash: number | undefined;
+  stale: boolean;
+  pending: boolean;
+  resetKey: unknown;
+  emptyContent: ReactNode;
+  onPick: (weapon: WeaponSummary) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // The virtualizer owns mutable measurements; don't memoize its returned methods.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: results.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_PX + ROW_GAP_PX,
+    overscan: 8,
+    getItemKey: (index) => results[index].hash,
+  });
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [resetKey]);
+
+  return (
+    <div
+      ref={scrollRef}
+      className={cn(
+        // Out into the page padding by the row's border, so the
+        // thumbnails line up with the heading and the search bar's icon.
+        "d2-scroll -mx-px min-h-40 flex-1 overflow-y-auto",
+        stale && "opacity-60",
+      )}
+      aria-busy={pending || stale}
+    >
+      {emptyContent}
+      <div
+        className="relative w-full"
+        style={{ height: virtualizer.getTotalSize() }}
+        role="list"
+        aria-label="Weapons"
+      >
+        {virtualizer.getVirtualItems().map((row) => {
+          const weapon = results[row.index];
+          return (
+            <WeaponRow
+              key={row.key}
+              weapon={weapon}
+              data={data}
+              current={weapon.hash === shownHash}
+              index={row.index}
+              total={results.length}
+              size={row.size}
+              start={row.start}
+              onPick={onPick}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+});
 
 export function WeaponBrowser() {
   const query = useWeaponCatalog();
@@ -131,7 +313,6 @@ export function WeaponBrowser() {
   const [picked, setPicked] = useState<WeaponSummary | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const split = useMinWidth(SPLIT_MIN_PX);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
   const data = query.data;
   // The player's pattern progress, loaded and searched with only for a `pattern:`
@@ -152,26 +333,31 @@ export function WeaponBrowser() {
   const shown = picked ?? results[0] ?? null;
   // Half a perk combo narrows its list to perks that roll opposite that half.
   const comboFirst = pendingPairValue(currentParams, "perkCombo");
+  const baseFilterIndex = useMemo(
+    () => (data ? buildFilterIndex(data.facets) : []),
+    [data],
+  );
   const filterIndex = useMemo(() => {
-    if (!data) return [];
-    return buildFilterIndex(
-      comboFirst
-        ? { ...data.facets, perkCombo: data.comboPartners(comboFirst) }
-        : data.facets,
+    if (!data || !comboFirst) return baseFilterIndex;
+    const partners = data.comboPartners(comboFirst).map(({ value, count }) => ({
+      param: "perkCombo",
+      value,
+      label: value,
+      count: count || undefined,
+    }));
+    return baseFilterIndex.map((entry) =>
+      entry.category.param === "perkCombo"
+        ? { category: entry.category, values: partners }
+        : entry,
     );
-  }, [data, comboFirst]);
-  // The virtualizer owns mutable measurements; don't memoize its returned methods.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: results.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => ROW_PX + ROW_GAP_PX,
-    overscan: 8,
-    getItemKey: (index) => results[index].hash,
-  });
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 });
-  }, [deferred]);
+  }, [data, comboFirst, baseFilterIndex]);
+  const onPickWeapon = useCallback(
+    (weapon: WeaponSummary) => {
+      setPicked(weapon);
+      setDialogOpen(!split);
+    },
+    [split],
+  );
   useEffect(() => {
     detailsRef.current?.scrollTo({ top: 0 });
   }, [shown?.hash]);
@@ -294,165 +480,59 @@ export function WeaponBrowser() {
             </Button>
           </div>
         ) : (
-          <div
-            ref={scrollRef}
-            className={cn(
-              // Out into the page padding by the row's border, so the
-              // thumbnails line up with the heading and the search bar's icon.
-              "d2-scroll -mx-px min-h-40 flex-1 overflow-y-auto",
-              state !== deferred && "opacity-60",
-            )}
-            aria-busy={query.isPending || state !== deferred}
-          >
-            {!query.isPending && results.length === 0 && (
-              <div className="py-12 text-center">
-                {awaitingPatterns ? (
-                  !signedIn ? (
-                    <p className="text-sm text-muted-foreground">Sign in to search by your pattern progress.</p>
-                  ) : patternsQuery.isError ? (
+          <WeaponResultList
+            results={results}
+            data={data}
+            shownHash={shown?.hash}
+            stale={state !== deferred}
+            pending={query.isPending}
+            resetKey={deferred}
+            onPick={onPickWeapon}
+            emptyContent={
+              !query.isPending && results.length === 0 ? (
+                <div className="py-12 text-center">
+                  {awaitingPatterns ? (
+                    !signedIn ? (
+                      <p className="text-sm text-muted-foreground">Sign in to search by your pattern progress.</p>
+                    ) : patternsQuery.isError ? (
+                      <>
+                        <p>Couldn&apos;t load your pattern progress.</p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mt-3"
+                          disabled={patternsQuery.isFetching}
+                          onClick={() => void patternsQuery.refetch()}
+                        >
+                          Try again
+                        </Button>
+                      </>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">Loading your pattern progress…</p>
+                    )
+                  ) : unknownFilters.length > 0 ? (
                     <>
-                      <p>Couldn&apos;t load your pattern progress.</p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="mt-3"
-                        disabled={patternsQuery.isFetching}
-                        onClick={() => void patternsQuery.refetch()}
-                      >
-                        Try again
-                      </Button>
+                      <p>
+                        <code>{unknownFilters[0]!.token}</code>{" "}
+                        {unknownFilters[0]!.reason}.
+                      </p>
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        Try is:arc, is:heavy, is:handcannon, not:exotic, or
+                        perk:&quot;kill clip&quot;.
+                      </p>
                     </>
                   ) : (
-                    <p className="text-sm text-muted-foreground">Loading your pattern progress…</p>
-                  )
-                ) : unknownFilters.length > 0 ? (
-                  <>
-                    <p>
-                      <code>{unknownFilters[0]!.token}</code>{" "}
-                      {unknownFilters[0]!.reason}.
-                    </p>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      Try is:arc, is:heavy, is:handcannon, not:exotic, or
-                      perk:&quot;kill clip&quot;.
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p>No weapons match this search.</p>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      Try removing a filter or searching for a different perk.
-                    </p>
-                  </>
-                )}
-              </div>
-            )}
-            <div
-              className="relative w-full"
-              style={{ height: virtualizer.getTotalSize() }}
-              role="list"
-              aria-label="Weapons"
-            >
-              {virtualizer.getVirtualItems().map((row) => {
-                const weapon = results[row.index];
-                const poolLabel = data?.poolLabel(weapon.hash);
-                const current = weapon.hash === shown?.hash;
-                const frame = data && resolveFrame(weapon, data.perks).perk?.icon;
-                return (
-                  <div
-                    key={row.key}
-                    role="listitem"
-                    aria-posinset={row.index + 1}
-                    aria-setsize={results.length}
-                    className="absolute top-0 left-0 w-full"
-                    style={{
-                      height: row.size,
-                      paddingBottom: ROW_GAP_PX,
-                      transform: `translateY(${row.start}px)`,
-                    }}
-                  >
-                    {/* A nameplate, like the game's roster: the icon square at the
-                        left edge, then the name, the type's silhouette, and element,
-                        frame, ammo, and champion icons, on a faint wash of the
-                        element's colour. */}
-                    <button
-                      type="button"
-                      // The open weapon keeps the hover frame.
-                      className={cn(
-                        "flex h-full w-full items-center gap-3 overflow-hidden border border-transparent pr-3 text-left outline-none dark:[text-shadow:0_1px_2px_rgb(0_0_0/0.5)] hover:border-foreground/50 focus-visible:border-foreground/50 normal:rounded-[10px]",
-                        current && "border-foreground/50",
-                      )}
-                      style={nameplate(weapon.element, current)}
-                      onClick={() => {
-                        setPicked(weapon);
-                        setDialogOpen(!split);
-                      }}
-                      aria-current={current || undefined}
-                      aria-label={`View ${weapon.name} perks`}
-                    >
-                      <WeaponIcon weapon={weapon} size={ROW_PX - 2} />
-                      <p
-                        // A set width (shrinking alike on every row) so the icons after it line up.
-                        className="min-w-0 shrink basis-60 truncate text-[15px]"
-                      >
-                        {weapon.name}
-                        {poolLabel && (
-                          <span className="ml-1.5 text-muted-foreground">
-                            {poolLabel}
-                          </span>
-                        )}
+                    <>
+                      <p>No weapons match this search.</p>
+                      <p className="mt-2 text-sm text-muted-foreground">
+                        Try removing a filter or searching for a different perk.
                       </p>
-                      {weaponTypeIcon(weapon.type, AMMO_TYPE[weapon.ammo]) ? (
-                        <IconTip label={weapon.type}>
-                          <TypeSilhouette weapon={weapon} />
-                        </IconTip>
-                      ) : (
-                        <TypeSilhouette weapon={weapon} />
-                      )}
-                      <span className="flex shrink-0 items-center gap-4">
-                        <IconTip label={weapon.element}>
-                          <ElementIcon
-                            element={weapon.element}
-                            damageTypes={data?.damageTypes}
-                            size={18}
-                          />
-                        </IconTip>
-                        {/* Kept as an empty slot when missing, so the columns hold. */}
-                        <span className="flex size-5 shrink-0">
-                          {frame && (
-                            <IconTip label={weapon.frame ?? "Frame"}>
-                              <Image
-                                src={`https://www.bungie.net${frame}`}
-                                alt={weapon.frame ?? ""}
-                                width={20}
-                                height={20}
-                                unoptimized
-                              />
-                            </IconTip>
-                          )}
-                        </span>
-                        <IconTip label={`${weapon.ammo} ammo`}>
-                          <AmmoIcon
-                            ammo={weapon.ammo}
-                            ammoTypes={data?.ammoTypes}
-                          />
-                        </IconTip>
-                        <span className="flex items-center gap-1.5">
-                          {weapon.champions?.map((champion) => (
-                            <IconTip key={champion} label={`Anti-${champion}`}>
-                              <ChampionIcon
-                                champion={champion}
-                                championTypes={data?.championTypes}
-                              />
-                            </IconTip>
-                          ))}
-                        </span>
-                      </span>
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+                    </>
+                  )}
+                </div>
+              ) : null
+            }
+          />
         )}
       </div>
 

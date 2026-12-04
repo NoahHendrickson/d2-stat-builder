@@ -24,7 +24,8 @@ import {
   type WeaponFilters,
   type WeaponSort,
 } from "./search";
-import type { WeaponIndex, WeaponSummary } from "./types";
+import type { PerkRef, WeaponIndex, WeaponSummary } from "./types";
+import { weaponDpsKey } from "./weapon-dps";
 import { isPatternComplete, patternFor, type PatternProgress } from "@/lib/bungie/patterns";
 
 const collator = new Intl.Collator();
@@ -164,12 +165,33 @@ export function createWeaponCatalog(raw: WeaponIndex) {
     return poolLabels.get(hash);
   }
 
+  const byHash = new Map<number, WeaponSummary>();
+  const byExactName = new Map<string, WeaponSummary>();
+  const byDpsKey = new Map<string, WeaponSummary[]>();
+  for (const weapon of weapons) {
+    byHash.set(weapon.hash, weapon);
+    if (!byExactName.has(weapon.name)) byExactName.set(weapon.name, weapon);
+    const key = weaponDpsKey(weapon.name);
+    let group = byDpsKey.get(key);
+    if (!group) {
+      group = [];
+      byDpsKey.set(key, group);
+    }
+    group.push(weapon);
+  }
+  const emptyDpsVersions: readonly WeaponSummary[] = [];
+
   /**
    * The result row a weapon hash shows as (its perk pool's representative, as `search`
    * lists it), or undefined when browse doesn't list that hash.
    */
   function rowFor(hash: number): WeaponSummary | undefined {
-    return representative.get(hash) ?? weapons.find((w) => w.hash === hash);
+    return representative.get(hash) ?? byHash.get(hash);
+  }
+
+  /** Every catalog version sharing a weapon's normalized DPS key (O(1) lookup). */
+  function dpsVersions(key: string): readonly WeaponSummary[] {
+    return byDpsKey.get(key) ?? emptyDpsVersions;
   }
 
   /** Perk combo values once `first` is picked: only perks that roll opposite it. */
@@ -180,9 +202,36 @@ export function createWeaponCatalog(raw: WeaponIndex) {
     }));
   }
 
+  /** Perks by hash, enhanced and other alternate hashes included; built on first lookup. */
+  let perksByHash: Map<number, PerkRef> | undefined;
+  function perkRef(hash: number): PerkRef | undefined {
+    if (!perksByHash) {
+      perksByHash = new Map();
+      for (const perk of index.perks) {
+        perksByHash.set(perk.hash, perk);
+        for (const alt of perk.alternateHashes ?? []) perksByHash.set(alt, perk);
+      }
+    }
+    return perksByHash.get(hash);
+  }
+
   // `allWeapons` keeps the superseded versions browse hides: old copies still drop
   // (and sit in vaults) under those hashes.
-  return { ...index, weapons, allWeapons: index.weapons, facets, search, usesPatterns, poolLabel, rowFor, comboPartners };
+  return {
+    ...index,
+    weapons,
+    allWeapons: index.weapons,
+    byHash,
+    byExactName,
+    facets,
+    search,
+    usesPatterns,
+    poolLabel,
+    rowFor,
+    dpsVersions,
+    comboPartners,
+    perkRef,
+  };
 }
 
 export type WeaponCatalog = ReturnType<typeof createWeaponCatalog>;
@@ -196,8 +245,6 @@ export function catalogWeaponFor(
   catalog: WeaponCatalog | undefined,
   item: { itemHash: number; name: string },
 ): WeaponSummary | undefined {
-  return (
-    catalog?.weapons.find((w) => w.hash === item.itemHash) ??
-    catalog?.weapons.find((w) => w.name === item.name)
-  );
+  if (!catalog) return undefined;
+  return catalog.byHash.get(item.itemHash) ?? catalog.byExactName.get(item.name);
 }

@@ -6,6 +6,15 @@ const store = { version: undefined as string | undefined, tables: new Map<string
 vi.mock("./db", () => ({
   getCachedVersion: vi.fn(async () => store.version),
   getCachedTable: vi.fn(async (stamp: string, t: string) => store.tables.get(`${stamp}/${t}`)),
+  getCachedTables: vi.fn(async (stamp: string) => {
+    const out: Record<string, unknown> = {};
+    for (const t of MANIFEST_TABLES) {
+      const value = store.tables.get(`${stamp}/${t}`);
+      if (!value) return undefined;
+      out[t] = value;
+    }
+    return out;
+  }),
   setCachedTable: vi.fn(async (stamp: string, t: string, d: unknown) => {
     store.tables.set(`${stamp}/${t}`, d);
   }),
@@ -187,13 +196,13 @@ describe("loadManifest", () => {
   });
 
   it("treats a cache from an older filter revision or a missing table as a miss, without reading tables", async () => {
-    const { getCachedTable } = await import("./db");
+    const { getCachedTables } = await import("./db");
     seedCache("v1:older-revision", "stale");
     getDestinyManifest.mockResolvedValue(info("v1"));
     expect((await loadManifest()).all("DestinyStatDefinition")).not.toEqual({ 1: { tag: "stale", t: "DestinyStatDefinition" } });
     expect(downloads).toHaveLength(MANIFEST_TABLES.length);
     // The revision check comes first: no stale table was deserialized.
-    expect(vi.mocked(getCachedTable)).not.toHaveBeenCalledWith("v1:older-revision", expect.anything());
+    expect(vi.mocked(getCachedTables)).not.toHaveBeenCalledWith("v1:older-revision", expect.anything());
 
     downloads = [];
     store.tables.delete(`v1:${REV}/DestinyStatDefinition`);

@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { buildFragmentStats, formatFragmentStats, SUBCLASS_LINE, subclassFromPlug, type Subclass } from "@/lib/armory/fragments";
 import { describePlug } from "@/lib/armory/plug-text";
@@ -13,8 +12,8 @@ import {
 import type { Manifest } from "@/lib/manifest/load";
 import type { ResolvedSubclass } from "@/lib/loadouts/resolve";
 import { superSocketIndex } from "@/lib/loadouts/subclass";
-import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 /**
  * Light white hairline frame for subclass plugs and the artifact, drawn on an overlay so
@@ -99,11 +98,10 @@ export function PlugIcon({
         )}
         tabIndex={0}
       >
-        <Image
-          src={`${BUNGIE_IMAGE_BASE}${icon}`}
+        <BungieImg
+          path={icon}
+          size={size}
           alt={label}
-          width={size}
-          height={size}
           className={cn(
             sizeClass,
             "rounded-none",
@@ -112,7 +110,6 @@ export function PlugIcon({
             className,
           )}
           style={recolor ? { filter: STRAND_ABILITY_PLATE_FILTER } : undefined}
-          unoptimized
         />
         <StrandAbilityRecolor on={recolor} />
       </span>
@@ -170,18 +167,30 @@ export function ManifestIcon({
                 : size === 64
                   ? "size-16"
                   : "size-4";
+  if (!icon) {
+    return (
+      <TooltipLabel label={showTooltip ? label : undefined}>
+        <span
+          className={cn(
+            "bg-muted relative shrink-0 rounded-none",
+            sizeClass,
+            className,
+          )}
+          tabIndex={showTooltip ? 0 : undefined}
+        />
+      </TooltipLabel>
+    );
+  }
   const image = (
-    <Image
-      src={`${BUNGIE_IMAGE_BASE}${icon}`}
+    <BungieImg
+      path={icon}
+      size={size}
       alt={label}
       tabIndex={showTooltip && !diamond ? 0 : undefined}
-      width={size}
-      height={size}
       className={cn(sizeClass, "shrink-0", className)}
-      unoptimized
     />
   );
-  return icon ? (
+  return (
     <TooltipLabel label={showTooltip ? label : undefined}>
       {diamond ? (
         <span
@@ -211,17 +220,6 @@ export function ManifestIcon({
       ) : (
         image
       )}
-    </TooltipLabel>
-  ) : (
-    <TooltipLabel label={showTooltip ? label : undefined}>
-      <span
-        className={cn(
-          "bg-muted relative shrink-0 rounded-none",
-          sizeClass,
-          className,
-        )}
-        tabIndex={showTooltip ? 0 : undefined}
-      />
     </TooltipLabel>
   );
 }

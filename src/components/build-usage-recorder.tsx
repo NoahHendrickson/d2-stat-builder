@@ -11,7 +11,6 @@ import {
   subscribeBuildUsageRecording,
 } from "@/lib/build-usage/recording-pref";
 import { buildUsageKey, recordDisplayedBuilds } from "@/lib/build-usage/use-build-usage";
-import { BUILD_USAGE_PAUSED } from "@/lib/build-usage/paused";
 
 /**
  * How long a result has to stay on screen, with no newer search started, before its
@@ -25,14 +24,14 @@ const SETTLE_MS = 4000;
  * the builds the builder displayed for it, once the search (background refinement
  * included) is done. Watches the app-wide optimizer store, so a search finished on the
  * builder still counts after navigating away. Off when the device opted out in
- * Settings. Renders nothing.
+ * Settings; the app shell doesn't mount it while recording is paused. Renders nothing.
  */
 export function BuildUsageRecorder() {
   const membershipId = sessionMembershipId(useSession().data);
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!membershipId || BUILD_USAGE_PAUSED) return;
+    if (!membershipId) return;
     const store = getOptimizerStore();
     // What was last recorded: the query plus the displayed builds, so a re-sort that
     // changes what's on screen records again (replacing the query's rows) and anything

@@ -71,8 +71,8 @@ export function SetGridDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The set it opens on (the row whose grid button was pressed). */
-  initialSetHash: number;
+  /** The set it opens on (the row whose grid button was pressed); null before the first open. */
+  initialSetHash: number | null;
   /** Every set in the pool, pinned first then the list's sort — the set pickers' order. */
   sets: readonly ArmorSetInfo[];
   /** The optimizer pool's pieces (any set — filtered inside). */
@@ -86,14 +86,16 @@ export function SetGridDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[88vh] gap-4 overflow-y-auto p-5 sm:max-w-3xl">
         {/* Mounted only while open, so each open starts on the pressed row's set. */}
-        <SetGridBody
-          initialSetHash={initialSetHash}
-          sets={sets}
-          pieces={pieces}
-          archetypes={archetypes}
-          statIcons={statIcons}
-          getSlotIcons={getSlotIcons}
-        />
+        {initialSetHash !== null && (
+          <SetGridBody
+            initialSetHash={initialSetHash}
+            sets={sets}
+            pieces={pieces}
+            archetypes={archetypes}
+            statIcons={statIcons}
+            getSlotIcons={getSlotIcons}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

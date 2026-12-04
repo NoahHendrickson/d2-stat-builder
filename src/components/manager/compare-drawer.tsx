@@ -1,15 +1,14 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore } from "react";
-import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowDown01Icon, ArrowUp01Icon, Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { EnhancedArrow } from "@/components/enhanced-arrow";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
+import { useStoreValue, type ValueStore } from "@/lib/value-store";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { useProfile } from "@/lib/armory/use-profile";
-import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import { annotationsStore, setTag, type Annotations } from "@/lib/inventory/annotations";
 import type { InventoryItem, ManagerInventory } from "@/lib/inventory/build";
 import type { Place } from "@/lib/inventory/moves";
@@ -31,11 +30,12 @@ import {
 import { weaponCopies } from "@/lib/inventory/search";
 import { usePerkFinder } from "@/lib/inventory/use-perk-finder";
 import { weaponRoll, weaponStats, type ItemStat, type WeaponRoll } from "@/lib/inventory/weapon-details";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { cn } from "@/lib/utils";
 import { ItemTile } from "./item-tile";
 import { PerkFinder } from "./perk-finder";
 import { TagButtons } from "./tag-buttons";
+import { BungieImg } from "@/components/bungie-img";
 
 /** Stats where less is better (DIM highlights the lowest). */
 const LOWER_IS_BETTER = new Set(["Charge Time", "Draw Time"]);
@@ -49,14 +49,18 @@ const NO_RESULT = findPerkFinderResult([], [], "strict");
  */
 export function CompareDrawer({
   inventory,
-  name,
+  store,
   onClose,
 }: {
   inventory: ManagerInventory;
-  /** The weapon being compared; null closes the drawer. */
-  name: string | null;
+  /**
+   * The weapon being compared; null closes the drawer. Read here so opening Compare
+   * re-renders only the drawer, not the page.
+   */
+  store: ValueStore<string | null>;
   onClose: () => void;
 }) {
+  const name = useStoreValue(store);
   return (
     // Non-modal like the loadout editor: tiles behind it stay usable, and clicking a
     // copy opens its details popup over the drawer.
@@ -91,8 +95,7 @@ function CompareBody({
   onClose: () => void;
 }) {
   const { query: profile } = useProfile();
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestQuery().data;
   const copies = useMemo<Copy[]>(() => {
     if (!profile.data || !manifest) return [];
     return weaponCopies(inventory, name).map(({ item, place }) => ({
@@ -157,8 +160,18 @@ export function CompareView({
       })
     : [];
 
-  const statNames = [...new Set(copies.flatMap((c) => c.stats.map((s) => s.name)))];
-  const statOf = (copy: Copy, stat: string) => copy.stats.find((s) => s.name === stat)?.value;
+  const statNames = useMemo(
+    () => [...new Set(copies.flatMap((c) => c.stats.map((s) => s.name)))],
+    [copies],
+  );
+  const statMaps = useMemo(
+    () =>
+      new Map(
+        copies.map((c) => [c.item.key, new Map(c.stats.map((s) => [s.name, s.value]))]),
+      ),
+    [copies],
+  );
+  const statOf = (copy: Copy, stat: string) => statMaps.get(copy.item.key)?.get(stat);
 
   // With perks picked, the copies to keep come first; else the stat sort, else Power.
   const ordered = copies.toSorted((a, b) => {
@@ -173,14 +186,23 @@ export function CompareView({
   const sortBy = (stat: string) =>
     setStatSort((s) => (s?.name === stat ? (s.descending ? { name: stat, descending: false } : null) : { name: stat, descending: true }));
 
-  /** The best value of a stat, or undefined when every copy has the same. */
-  const best = (stat: string) => {
-    const values = copies.map((c) => statOf(c, stat)).filter((v) => v !== undefined);
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    if (min === max) return undefined;
-    return LOWER_IS_BETTER.has(stat) ? min : max;
-  };
+  /** The best value of each stat, or undefined when every copy has the same. */
+  const bestByStat = useMemo(() => {
+    const out = new Map<string, number | undefined>();
+    for (const stat of statNames) {
+      let min = Infinity;
+      let max = -Infinity;
+      for (const copy of copies) {
+        const v = statMaps.get(copy.item.key)?.get(stat);
+        if (v === undefined) continue;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      if (min === Infinity || min === max) out.set(stat, undefined);
+      else out.set(stat, LOWER_IS_BETTER.has(stat) ? min : max);
+    }
+    return out;
+  }, [copies, statNames, statMaps]);
 
   const grid = { gridTemplateColumns: `8.5rem repeat(${ordered.length}, minmax(9rem, max-content))` };
 
@@ -290,12 +312,13 @@ export function CompareView({
                 </button>
                 {ordered.map((copy) => {
                   const value = statOf(copy, stat);
+                  const bestVal = bestByStat.get(stat);
                   return (
                     <Cell key={copy.item.key} dim={isDim(finderActive, result, copy)}>
                       <span
                         className={cn(
                           "tabular-nums",
-                          value !== undefined && value === best(stat)
+                          value !== undefined && value === bestVal
                             ? "text-positive font-medium"
                             : undefined,
                         )}
@@ -427,13 +450,11 @@ function CopyPerks({
                   )}
                 >
                   {plug.icon ? (
-                    <Image
-                      src={`${BUNGIE_IMAGE_BASE}${plug.icon}`}
+                    <BungieImg
+                      path={plug.icon}
+                      size={28}
                       alt={plug.name}
-                      width={28}
-                      height={28}
                       className="size-[28px]"
-                      unoptimized
                     />
                   ) : (
                     <span className="bg-muted size-[28px]" />

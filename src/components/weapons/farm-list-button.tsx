@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -29,7 +29,7 @@ const PROFILE_FRESH_MS = 30_000;
  * case the header says so instead. Once the roll is on the list, the button takes it off
  * again. Craftable weapons can't go on the list: they show their pattern progress there.
  */
-export function FarmPerksSection({
+export const FarmPerksSection = memo(function FarmPerksSection({
   weapon,
   catalog,
   slots,
@@ -131,4 +131,4 @@ export function FarmPerksSection({
       {children}
     </DetailSection>
   );
-}
+});

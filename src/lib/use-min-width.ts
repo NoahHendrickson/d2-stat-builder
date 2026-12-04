@@ -2,6 +2,32 @@
 
 import { useSyncExternalStore } from "react";
 
+interface MediaQueryStore {
+  subscribe: (onChange: () => void) => () => void;
+  getSnapshot: () => boolean;
+}
+
+const mediaQueryStores = new Map<string, MediaQueryStore>();
+const serverSnapshot = () => false;
+
+function getMediaQueryStore(query: string): MediaQueryStore {
+  let store = mediaQueryStores.get(query);
+  if (!store) {
+    let mq: MediaQueryList | null = null;
+    const list = () => (mq ??= window.matchMedia(query));
+    store = {
+      subscribe: (onChange) => {
+        const current = list();
+        current.addEventListener("change", onChange);
+        return () => current.removeEventListener("change", onChange);
+      },
+      getSnapshot: () => list().matches,
+    };
+    mediaQueryStores.set(query, store);
+  }
+  return store;
+}
+
 /**
  * Whether `query` matches. The server (and the hydrating first client render) see
  * `false`; any later mount reads the media query synchronously, so a view mounted by
@@ -9,15 +35,8 @@ import { useSyncExternalStore } from "react";
  * flashing the narrow layout.
  */
 export function useMediaQuery(query: string): boolean {
-  return useSyncExternalStore(
-    (onChange) => {
-      const mq = window.matchMedia(query);
-      mq.addEventListener("change", onChange);
-      return () => mq.removeEventListener("change", onChange);
-    },
-    () => window.matchMedia(query).matches,
-    () => false,
-  );
+  const store = getMediaQueryStore(query);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, serverSnapshot);
 }
 
 const minWidthQuery = (minWidth: number) => `(min-width: ${minWidth}px)`;

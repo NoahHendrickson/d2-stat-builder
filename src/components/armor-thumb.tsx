@@ -9,6 +9,7 @@ import {
   CRAFT_GLOW,
   CRAFT_GLYPHS,
 } from "@/components/craft-glyph-paths";
+import { BungieImg } from "@/components/bungie-img";
 
 const SIZE_CLASS = {
   20: "size-5",
@@ -209,14 +210,10 @@ export function ArmorThumb({
     >
       {icon ? (
         // Native <img> skips next/image wrapper hooks across hundreds of repeated tiles/rows.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={`${BUNGIE_IMAGE_BASE}${icon}`}
+        <BungieImg
+          path={icon}
+          size={size}
           alt={alt}
-          width={size}
-          height={size}
-          loading="lazy"
-          decoding="async"
           className="size-full max-w-none"
         />
       ) : (

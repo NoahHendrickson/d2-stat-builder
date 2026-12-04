@@ -3,7 +3,7 @@ import { test, expect, describe, vi, afterEach } from "vitest";
 afterEach(() => {
   vi.useRealTimers();
 });
-import { createOptimizerStore, type WorkerLike } from "./optimizer-store";
+import { createOptimizerStore, queryKey, type WorkerLike } from "./optimizer-store";
 import type {
   BuildList,
   OptimizerInput,
@@ -510,7 +510,7 @@ describe("a crashed search", () => {
     expect(store.getSnapshot().failed).toBe(false);
     seq = worker().posted[0].seq;
     worker().emit({ seq, kind: "result", output: output(), refining: false, verified: true });
-    expect(store.getSnapshot().shown?.key).toBe(JSON.stringify(input(3)));
+    expect(store.getSnapshot().shown?.key).toBe(queryKey(input(3)));
   });
 
   test("a crash after the query's own list is up keeps that list", () => {
@@ -522,7 +522,7 @@ describe("a crashed search", () => {
     const snap = store.getSnapshot();
     expect(snap.failed).toBe(true);
     expect(snap.refinement.phase).toBe("idle");
-    expect(snap.shown?.key).toBe(JSON.stringify(input(1)));
+    expect(snap.shown?.key).toBe(queryKey(input(1)));
   });
 
   test("a worker that fails while idle is dropped without a failure", () => {

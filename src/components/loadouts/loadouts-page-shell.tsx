@@ -6,7 +6,7 @@ import type { LoadoutsPage } from "@/components/loadouts/loadouts-page";
 import { loadLoadoutsPage, loadedLoadoutsPage } from "@/components/loadouts/loadouts-page-chunk";
 import { useSession } from "@/lib/auth/use-session";
 import { useArmory } from "@/lib/armory/use-armory";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 
 /** Stand-in for the page while its chunk loads: the same pending copy it shows. */
 function LoadoutsPagePlaceholder() {
@@ -41,7 +41,7 @@ function ReadyLoadoutsPage(props: ComponentProps<typeof LoadoutsPage>) {
 export function LoadoutsPageShell() {
   const session = useSession();
   const armory = useArmory();
-  const manifestStatus = useManifest();
+  const manifest = useManifestQuery().data;
   const authed = session.data?.authenticated ?? false;
 
   // Start fetching the page's chunk while the armory and manifest are still loading
@@ -64,7 +64,7 @@ export function LoadoutsPageShell() {
   // tabs share the cap, so the tabs themselves stay put when switching.
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-[120rem] flex-col px-4 py-6 lg:px-6">
-      {!armory.data || manifestStatus.state !== "ready" ? (
+      {!armory.data || !manifest ? (
         // Rows resolve items against the live armory and read icons from the manifest.
         <LoadoutsPagePlaceholder />
       ) : (
@@ -73,7 +73,7 @@ export function LoadoutsPageShell() {
           <ReadyLoadoutsPage
             armory={armory.data}
             provisional={armory.isProvisional}
-            manifest={manifestStatus.manifest}
+            manifest={manifest}
             onArmoryChanged={onArmoryChanged}
             refreshArmory={refetchArmory}
           />

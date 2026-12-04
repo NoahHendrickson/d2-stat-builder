@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MoreVerticalIcon } from "@hugeicons/core-free-icons";
 import type { Armory } from "@/lib/armory/fetch";
@@ -32,7 +32,7 @@ export interface ShaderToAll {
  * once, a new one on Save). `actions` is the row along the bottom, `menu` the items of its
  * ⋮ menu.
  */
-export function OutfitCard({
+export const OutfitCard = memo(function OutfitCard({
   draft,
   onChange,
   exotic,
@@ -176,4 +176,4 @@ export function OutfitCard({
       </div>
     </div>
   );
-}
+});

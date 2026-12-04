@@ -179,6 +179,13 @@ export function parseViewSettings(raw: string | null, newBrowser: boolean): View
 
 export const viewSettings = createValueStore<ViewSettings>(DEFAULT_VIEW);
 
+/**
+ * What the store was last loaded from: the saved string, or what stood in for it. An
+ * `<Activity>` revisit re-runs the load; when nothing changed it must not hand every
+ * vault and character subscriber a fresh, equal object.
+ */
+let loadedFrom: string | undefined;
+
 /** Read the saved settings (call once the page is in the browser). */
 export function loadViewSettings() {
   let raw: string | null;
@@ -186,18 +193,27 @@ export function loadViewSettings() {
     raw = localStorage.getItem(STORAGE_KEY);
   } catch {
     // Blocked storage: no telling whether this browser is new, so it keeps what it had.
+    if (loadedFrom === "blocked") return;
+    loadedFrom = "blocked";
     viewSettings.set(SAVED_VIEW_FALLBACK);
     return;
   }
-  viewSettings.set(parseViewSettings(raw, !browserPredates(LEGACY_DEFAULT_SINCE)));
+  const newBrowser = !browserPredates(LEGACY_DEFAULT_SINCE);
+  const source = raw ?? `unsaved:${newBrowser}`;
+  if (source === loadedFrom) return;
+  loadedFrom = source;
+  viewSettings.set(parseViewSettings(raw, newBrowser));
 }
 
 export function setViewSettings(next: ViewSettings) {
   viewSettings.set(next);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const raw = JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY, raw);
+    loadedFrom = raw;
   } catch {
     // Blocked storage: the setting holds for this session.
+    loadedFrom = undefined;
   }
 }
 

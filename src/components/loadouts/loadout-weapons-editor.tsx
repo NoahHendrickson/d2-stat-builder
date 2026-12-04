@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, ArrowDown01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
@@ -375,7 +375,7 @@ function SlotPicker({
  * The loadout's weapons: one optional pick per slot. A slot left at "None" isn't touched
  * when the loadout is equipped, so clearing all three keeps the loadout armor-only.
  */
-export function LoadoutWeaponsEditor({
+export const LoadoutWeaponsEditor = memo(function LoadoutWeaponsEditor({
   section,
   value,
   onChange,
@@ -408,4 +408,4 @@ export function LoadoutWeaponsEditor({
       ))}
     </section>
   );
-}
+});

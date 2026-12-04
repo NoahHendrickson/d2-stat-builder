@@ -5,9 +5,11 @@ import {
   DEFAULT_VIEW,
   groupItems,
   itemComparator,
+  loadViewSettings,
   parseViewSettings,
   resetSortAndGrouping,
   SAVED_VIEW_FALLBACK,
+  viewSettings,
 } from "./view-settings";
 
 const item = (name: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
@@ -120,4 +122,18 @@ test("groupItems splits a row in a fixed order and skips labels for one group", 
     ["Warlock", ["w"]],
   ]);
   expect(groupItems(items.slice(1), "class")).toEqual([{ key: "0", items: items.slice(1) }]);
+});
+
+test("loadViewSettings skips redundant store notifications when settings are unchanged", () => {
+  loadViewSettings();
+  let notifications = 0;
+  const unsub = viewSettings.subscribe(() => {
+    notifications++;
+  });
+  try {
+    loadViewSettings();
+    expect(notifications).toBe(0);
+  } finally {
+    unsub();
+  }
 });

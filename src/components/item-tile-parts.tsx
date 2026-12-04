@@ -1,5 +1,5 @@
-import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import { TILE_FOOTER_PX } from "@/lib/inventory/vault-layout";
+import { BungieImg } from "@/components/bungie-img";
 
 // Pieces of the Manager's item tile (manager/item-tile.tsx) that other item art reuses
 // (loadout cards), kept apart so those pages don't pull in the Manager's modules.
@@ -28,14 +28,9 @@ export function MasterworkGlow() {
 export function ArchetypeGlyph({ icon }: { icon: string }) {
   return (
     <span className="relative size-3.5 shrink-0 overflow-hidden">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={`${BUNGIE_IMAGE_BASE}${icon}`}
-        alt=""
-        width={51}
-        height={51}
-        loading="lazy"
-        decoding="async"
+      <BungieImg
+        path={icon}
+        size={51}
         className="absolute -top-[9.302%] -left-[9.302%] h-auto w-[118.605%] max-w-none brightness-0"
       />
     </span>

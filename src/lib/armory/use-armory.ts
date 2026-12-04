@@ -5,7 +5,7 @@ import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from 
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { SessionState } from "@/lib/auth/use-session";
 import type { Manifest } from "@/lib/manifest/load";
-import { MANIFEST_KEY, useManifest } from "@/lib/manifest/use-manifest";
+import { MANIFEST_KEY, useManifestQuery } from "@/lib/manifest/use-manifest";
 import { persistArmoryWhenIdle, readArmoryCache, type ArmoryCacheEntry } from "./armory-cache";
 import { deriveArmory, type Armory } from "./fetch";
 import { ARMORY_KEY, armoryCacheKey, armoryKey } from "./keys";
@@ -58,8 +58,7 @@ const persisted = new WeakSet<Armory>();
 export function useArmory(): ArmoryQuery {
   const { query: profile, membershipId } = useProfile();
   const queryClient = useQueryClient();
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestQuery().data;
   const version = manifest?.version;
 
   const cached = useQuery<ArmoryCacheEntry | null>({
@@ -69,6 +68,7 @@ export function useArmory(): ArmoryQuery {
     staleTime: Infinity,
     gcTime: SUPERSEDED_ARMORY_GC_MS,
     retry: false,
+    structuralSharing: false,
   });
   const fromDisk =
     cached.data && cached.data.manifestVersion === version ? cached.data.armory : undefined;
@@ -98,6 +98,7 @@ export function useArmory(): ArmoryQuery {
     staleTime: Infinity,
     gcTime: SUPERSEDED_ARMORY_GC_MS,
     retry: false,
+    structuralSharing: false,
   });
 
   // Provisional = placeholder AND no live derivation for this account in the cache.

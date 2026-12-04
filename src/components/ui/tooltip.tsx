@@ -13,15 +13,31 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 
 import { cn } from "@/lib/utils";
 
+type TooltipContentOptions = Pick<
+  TooltipPrimitive.Positioner.Props,
+  "align" | "alignOffset" | "side" | "sideOffset"
+> & {
+  className?: string;
+};
+
+/** What a `TooltipLabel` hands the shared Root: its content (built on open when lazy) and placement. */
+interface SharedTooltipPayload {
+  content: ReactNode | (() => ReactNode);
+  options?: TooltipContentOptions;
+}
+
 /** Shared detached-trigger handle for all `TooltipLabel`s under `TooltipProvider`. */
-const SharedTooltipHandleContext = createContext<TooltipPrimitive.Handle<ReactNode> | null>(null);
+const SharedTooltipHandleContext =
+  createContext<TooltipPrimitive.Handle<SharedTooltipPayload> | null>(null);
 
 function TooltipProvider({
   delay = 150,
   children,
   ...props
 }: TooltipPrimitive.Provider.Props) {
-  const [sharedHandle] = useState(() => TooltipPrimitive.createHandle<ReactNode>());
+  const [sharedHandle] = useState(() =>
+    TooltipPrimitive.createHandle<SharedTooltipPayload>(),
+  );
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
@@ -35,7 +51,11 @@ function TooltipProvider({
           handle={sharedHandle}
           disableHoverablePopup
         >
-          {({ payload }) => (payload ? <TooltipContent>{payload}</TooltipContent> : null)}
+          {({ payload }) => {
+            const content =
+              typeof payload?.content === "function" ? payload.content() : payload?.content;
+            return content ? <TooltipContent {...payload?.options}>{content}</TooltipContent> : null;
+          }}
         </TooltipPrimitive.Root>
       </SharedTooltipHandleContext>
     </TooltipPrimitive.Provider>
@@ -203,18 +223,26 @@ function TooltipContent({
 }
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };
+export type { TooltipContentOptions };
 
-/** Shares hover/focus descriptions; disabled controls get a focusable wrapper. */
+/**
+ * Shares hover/focus descriptions through `TooltipProvider`'s single detached Root;
+ * disabled controls get a focusable wrapper. Accepts a lazy `() => ReactNode` so
+ * rich tooltips (e.g. perk cards) aren't built until the trigger is actually hovered.
+ */
 function TooltipLabel({
   children,
   label,
   delay,
   disabled = false,
+  contentProps,
 }: {
   children: ReactElement;
-  label: ReactNode;
+  label: ReactNode | (() => ReactNode);
   delay?: number;
   disabled?: boolean;
+  /** Placement and class for the tooltip popup. */
+  contentProps?: TooltipContentOptions;
 }) {
   const sharedHandle = use(SharedTooltipHandleContext);
   if (!label) return children;
@@ -236,7 +264,7 @@ function TooltipLabel({
     return (
       <TooltipTrigger
         handle={sharedHandle}
-        payload={label}
+        payload={{ content: label, options: contentProps }}
         render={triggerRender}
         delay={delay}
       />
@@ -246,7 +274,9 @@ function TooltipLabel({
   return (
     <Tooltip>
       <TooltipTrigger render={triggerRender} delay={delay} />
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent {...contentProps}>
+        {typeof label === "function" ? label() : label}
+      </TooltipContent>
     </Tooltip>
   );
 }

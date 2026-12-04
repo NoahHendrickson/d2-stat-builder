@@ -3,6 +3,7 @@
 import { TooltipLabel } from "@/components/ui/tooltip";
 import {
   useCallback,
+  type ComponentProps,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -278,21 +279,8 @@ export function LoadoutsList({
   );
   const allShownPicked = shown.length > 0 && pickedShown.length === shown.length;
 
-  // Rows are virtualized against the section's own scroller: only the visible slice
-  // (plus overscan) resolves items and renders, however long the list gets.
-  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const virtualizer = useVirtualizer({
-    count: shown.length,
-    getScrollElement: () => scrollEl,
-    estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
-    overscan: 6,
-    gap: ROW_GAP_PX,
-    getItemKey: (index) => shown[index].id,
-  });
-
   // The name column (wide screens only) beside the cards.
   const showIndex = useMinWidth(1024);
-  const { currentId, jumpTo } = useCurrentRow(virtualizer, shown, showIndex);
 
   // Row callbacks take the loadout as an argument and are memoized so the rows
   // (React.memo) only re-render when their own data changes.
@@ -496,12 +484,22 @@ export function LoadoutsList({
 
   const sortLabel =
     LOADOUT_LIST_SORT_OPTIONS.find((o) => o.key === sortKey)?.label ?? "Sort";
-  const classOptions = ownedClasses.map((c) => ({ value: c, label: CLASS_NAMES[c] }));
-  const setOptions = setBonusOptions.map((o) => ({ value: o.hash, label: o.name, count: o.count }));
-  const tagOptions = [...new Set([...hashtags, ...tagFilter])].map((t) => ({
-    value: t,
-    label: `#${t}`,
-  }));
+  const classOptions = useMemo(
+    () => ownedClasses.map((c) => ({ value: c, label: CLASS_NAMES[c] })),
+    [ownedClasses],
+  );
+  const setOptions = useMemo(
+    () => setBonusOptions.map((o) => ({ value: o.hash, label: o.name, count: o.count })),
+    [setBonusOptions],
+  );
+  const tagOptions = useMemo(
+    () =>
+      [...new Set([...hashtags, ...tagFilter])].map((t) => ({
+        value: t,
+        label: `#${t}`,
+      })),
+    [hashtags, tagFilter],
+  );
   const countLabel = loadouts.isPending
     ? "Loading…"
     : shown.length === all.length
@@ -522,6 +520,58 @@ export function LoadoutsList({
         : shown.length === 0
           ? "No loadouts match."
           : null;
+
+  // What every row shares, built once so each memoized LoadoutRow skips renders the
+  // list makes for other reasons.
+  const setRunning = setRun !== null;
+  const rowProps = useMemo<LoadoutRowShared>(
+    () => ({
+      onToggle: toggleExpanded,
+      pieceMap,
+      weaponMap,
+      weapons: armory.weapons,
+      fashionUnlocks: armory.fashionUnlocks,
+      provisional,
+      setRunning,
+      manifest,
+      characters: armory.characters,
+      statIcons,
+      balancedTuningIcon,
+      now,
+      onEdit: openEdit,
+      onDuplicate: duplicateLoadout,
+      onDelete: openDelete,
+      onShare: shareLoadout,
+      onOptimize: optimizeLoadout,
+      onArmoryChanged,
+      allTags: hashtags,
+      onSetTag: setLoadoutTag,
+      onSelect: togglePicked,
+    }),
+    [
+      toggleExpanded,
+      pieceMap,
+      weaponMap,
+      armory.weapons,
+      armory.fashionUnlocks,
+      provisional,
+      setRunning,
+      manifest,
+      armory.characters,
+      statIcons,
+      balancedTuningIcon,
+      now,
+      openEdit,
+      duplicateLoadout,
+      openDelete,
+      shareLoadout,
+      optimizeLoadout,
+      onArmoryChanged,
+      hashtags,
+      setLoadoutTag,
+      togglePicked,
+    ],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -698,92 +748,18 @@ export function LoadoutsList({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 gap-4">
-        {showIndex && (
-          <LoadoutsNameColumn
-            characters={armory.characters}
-            blockedLabel={gearBlockedLabel}
-            equippedOpenId={equipped.openId}
-            onToggleEquipped={equipped.toggle}
-            onCloseEquipped={equipped.close}
-            loadouts={shown}
-            activeId={currentId}
-            onJump={jumpTo}
-          />
-        )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          {equipped.data && equipped.label && (
-            <>
-              <EquippedGearCard
-                data={equipped.data}
-                label={equipped.label}
-                pieceMap={pieceMap}
-                weaponMap={weaponMap}
-                manifest={manifest}
-                blockedLabel={gearBlockedLabel}
-                saving={equipped.saving}
-                onSave={() => void equipped.save()}
-                onClose={equipped.close}
-              />
-              {/* Tells the saved loadouts apart from the card above them. */}
-              <h2 className="d2-label mt-7 shrink-0">Loadouts</h2>
-            </>
-          )}
-          {listMessage ? (
-            <p className="text-muted-foreground text-sm">{listMessage}</p>
-          ) : (
-            <div
-              ref={setScrollEl}
-              className="d2-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
-            >
-              <div
-                className="relative w-full"
-                style={{ height: virtualizer.getTotalSize() }}
-              >
-                {virtualizer.getVirtualItems().map((item) => {
-                  const saved = shown[item.index];
-                  return (
-                    <div
-                      key={item.key}
-                      ref={virtualizer.measureElement}
-                      data-index={item.index}
-                      className="absolute top-0 left-0 w-full"
-                      style={{ transform: `translateY(${item.start}px)` }}
-                    >
-                      <LoadoutRow
-                        saved={saved}
-                        open={expanded.has(saved.id)}
-                        onToggle={toggleExpanded}
-                        pieceMap={pieceMap}
-                        weaponMap={weaponMap}
-                        weapons={armory.weapons}
-                        fashionUnlocks={armory.fashionUnlocks}
-                        provisional={provisional}
-                        setRunning={setRun !== null}
-                        manifest={manifest}
-                        characters={armory.characters}
-                        statIcons={statIcons}
-                        balancedTuningIcon={balancedTuningIcon}
-                        now={now}
-                        onEdit={openEdit}
-                        onDuplicate={duplicateLoadout}
-                        onDelete={openDelete}
-                        onShare={shareLoadout}
-                        onOptimize={optimizeLoadout}
-                        onArmoryChanged={onArmoryChanged}
-                        allTags={hashtags}
-                        onSetTag={setLoadoutTag}
-                        selected={selecting ? picked.has(saved.id) : undefined}
-                        onSelect={togglePicked}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+      <LoadoutsScrollBody
+        showIndex={showIndex}
+        characters={armory.characters}
+        gearBlockedLabel={gearBlockedLabel}
+        equipped={equipped}
+        listMessage={listMessage}
+        shown={shown}
+        expanded={expanded}
+        selecting={selecting}
+        picked={picked}
+        row={rowProps}
+      />
 
       <LoadoutEditorDrawer
         open={dialog.kind === "edit"}
@@ -883,6 +859,118 @@ export function LoadoutsList({
         busy={create.isPending}
         onSubmit={importLoadout}
       />
+    </div>
+  );
+}
+
+/**
+ * Owns the row virtualizer and active-row tracking so scrolling only re-renders the
+ * virtualized viewport and name column, never the filter toolbar or modal dialogs above.
+ */
+/** The props every LoadoutRow in the list shares. */
+type LoadoutRowShared = Omit<ComponentProps<typeof LoadoutRow>, "saved" | "open" | "selected">;
+
+function LoadoutsScrollBody({
+  showIndex,
+  characters,
+  gearBlockedLabel,
+  equipped,
+  listMessage,
+  shown,
+  expanded,
+  selecting,
+  picked,
+  row,
+}: {
+  showIndex: boolean;
+  characters: Armory["characters"];
+  gearBlockedLabel: string | undefined;
+  equipped: ReturnType<typeof useEquippedGear>;
+  listMessage: string | null;
+  shown: readonly SavedLoadout[];
+  expanded: ReadonlySet<string>;
+  selecting: boolean;
+  picked: ReadonlySet<string>;
+  row: LoadoutRowShared;
+}) {
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: shown.length,
+    getScrollElement: () => scrollEl,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
+    overscan: 6,
+    gap: ROW_GAP_PX,
+    getItemKey: (index) => shown[index].id,
+  });
+  const { currentId, jumpTo } = useCurrentRow(virtualizer, shown, showIndex);
+
+  return (
+    <div className="flex min-h-0 flex-1 gap-4">
+      {showIndex && (
+        <LoadoutsNameColumn
+          characters={characters}
+          blockedLabel={gearBlockedLabel}
+          equippedOpenId={equipped.openId}
+          onToggleEquipped={equipped.toggle}
+          onCloseEquipped={equipped.close}
+          loadouts={shown}
+          activeId={currentId}
+          onJump={jumpTo}
+        />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        {equipped.data && equipped.label && (
+          <>
+            <EquippedGearCard
+              data={equipped.data}
+              label={equipped.label}
+              pieceMap={row.pieceMap}
+              weaponMap={row.weaponMap}
+              manifest={row.manifest}
+              blockedLabel={gearBlockedLabel}
+              saving={equipped.saving}
+              onSave={() => void equipped.save()}
+              onClose={equipped.close}
+            />
+            {/* Tells the saved loadouts apart from the card above them. */}
+            <h2 className="d2-label mt-7 shrink-0">Loadouts</h2>
+          </>
+        )}
+        {listMessage ? (
+          <p className="text-muted-foreground text-sm">{listMessage}</p>
+        ) : (
+          <div
+            ref={setScrollEl}
+            className="d2-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+          >
+            <div
+              className="relative w-full"
+              style={{ height: virtualizer.getTotalSize() }}
+            >
+              {virtualizer.getVirtualItems().map((item) => {
+                const saved = shown[item.index];
+                return (
+                  <div
+                    key={item.key}
+                    ref={virtualizer.measureElement}
+                    data-index={item.index}
+                    className="absolute top-0 left-0 w-full"
+                    style={{ transform: `translateY(${item.start}px)` }}
+                  >
+                    <LoadoutRow
+                      {...row}
+                      saved={saved}
+                      open={expanded.has(saved.id)}
+                      selected={selecting ? picked.has(saved.id) : undefined}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

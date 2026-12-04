@@ -84,7 +84,7 @@ export function overMaxState({
   if (running || failed || !input || !shown || !shown.final) return null;
   const { result } = shown;
   if (!isSettledEmpty(result, refinement)) return null;
-  if (shown.key !== queryKey(input)) return null;
+  if (shown.input !== input && shown.key !== queryKey(input)) return null;
   const culprits = overMaxCulprits(result, input.minimums);
   const rows = result.ceilings.map((max, s): EmptyStatState | undefined => {
     const culprit = culprits.find((c) => c.stat === s);

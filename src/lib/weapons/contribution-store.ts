@@ -58,13 +58,14 @@ export class NeonContributionStore {
     if (!read) return undefined;
     if (this.savedAt.size >= REMEMBERED) this.savedAt.clear();
     this.savedAt.set(destinyMembershipId, Date.now());
-    const weapons = gzipSync(encodeContribution(read.contribution)).toString("base64");
-    return () =>
-      this.write(destinyMembershipId, membershipType, read.lastPlayed, weapons).catch((err: unknown) => {
+    return () => {
+      const weapons = gzipSync(encodeContribution(read.contribution)).toString("base64");
+      return this.write(destinyMembershipId, membershipType, read.lastPlayed, weapons).catch((err: unknown) => {
         // Let the next load try again.
         this.savedAt.delete(destinyMembershipId);
         throw err;
       });
+    };
   }
 
   private async write(destinyMembershipId: string, membershipType: number, lastPlayed: string | undefined, weapons: string) {

@@ -6,7 +6,7 @@
 import type { DestinyItemComponent, DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK } from "../bungie/item-state";
 import type { Manifest } from "../manifest/load";
-import { weaponRoll } from "../inventory/weapon-details";
+import { weaponPerkColumns } from "../inventory/weapon-details";
 import { itemWatermark, type ArmorLocation } from "./normalize";
 import { TIER_EXOTIC, WEAPON_BUCKETS, type WeaponSlot } from "./stats";
 
@@ -86,16 +86,9 @@ export function normalizeWeapons(
       const power = instance?.primaryStat?.value;
       const gearTier = instance?.gearTier;
       const watermark = itemWatermark(def, item.versionNumber);
-      const roll = weaponRoll(profile, manifest, item.itemInstanceId);
+      const columns = weaponPerkColumns(profile, manifest, item.itemInstanceId);
       const perks: WeaponPerks | undefined =
-        roll.columns.length > 0
-          ? {
-              columns: roll.columns.map((c) => ({
-                current: c.current.hash,
-                options: c.options.map((o) => o.hash),
-              })),
-            }
-          : undefined;
+        columns.length > 0 ? { columns } : undefined;
       weapons.push({
         instanceId: item.itemInstanceId,
         itemHash: item.itemHash,

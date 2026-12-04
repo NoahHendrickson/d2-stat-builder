@@ -8,7 +8,6 @@ import {
   ITEM_TILE_FOOTER_PX,
   MasterworkGlow,
 } from "@/components/item-tile-parts";
-import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import { BREAKER_NAMES, type InventoryItem } from "@/lib/inventory/build";
 import { TAG_LABELS, useAnnotation } from "@/lib/inventory/annotations";
 import { useMovePending } from "@/lib/inventory/move-queue";
@@ -18,6 +17,7 @@ import { useManagerActions, usePhoneLayout, useTileMetrics } from "./manager-con
 import { useSearchTileRef } from "./search-store";
 import { TAG_ICONS } from "./tag-icons";
 import { FavoriteHeart } from "@/components/favorite-heart";
+import { BungieImg } from "@/components/bungie-img";
 
 const FOOTER_PX = ITEM_TILE_FOOTER_PX;
 /**
@@ -149,26 +149,16 @@ export const ItemTile = memo(function ItemTile({ item }: { item: InventoryItem }
         {item.archetype?.icon && <ArchetypeGlyph icon={item.archetype.icon} />}
         {/* The champion it stuns, beside the element; Bungie's icon is white, so blacken it. */}
         {item.breakerIcon && championInFooter && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={`${BUNGIE_IMAGE_BASE}${item.breakerIcon}`}
-            alt=""
-            width={12}
-            height={12}
-            loading="lazy"
-            decoding="async"
+          <BungieImg
+            path={item.breakerIcon}
+            size={12}
             className="size-3 brightness-0"
           />
         )}
         {item.damageIcon && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={`${BUNGIE_IMAGE_BASE}${item.damageIcon}`}
-            alt=""
-            width={12}
-            height={12}
-            loading="lazy"
-            decoding="async"
+          <BungieImg
+            path={item.damageIcon}
+            size={12}
             // Kinetic's glyph is uncoloured; grey it so it reads as "no element".
             className={cn("size-3", item.element === "kinetic" && "opacity-50 brightness-0")}
           />

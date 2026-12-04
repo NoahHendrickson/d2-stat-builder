@@ -43,6 +43,15 @@ export function LoadoutsPage({
   const param = searchParams.get("view") ?? "";
   const view = VIEWS.includes(param) ? param : "conflux";
 
+  // Mount each tab lazily on its first visit, then keepMounted preserves its search,
+  // filters, and scroll across subsequent tab flips without mounting ~240 hidden pickers upfront.
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([view]));
+  if (!visited.has(view)) {
+    const next = new Set(visited);
+    next.add(view);
+    setVisited(next);
+  }
+
   const showView = (next: unknown) => {
     const url = new URL(window.location.href);
     if (typeof next === "string" && VIEWS.includes(next)) url.searchParams.set("view", next);
@@ -70,35 +79,41 @@ export function LoadoutsPage({
         <TabsTrigger value={IN_GAME_VIEW}>In-game</TabsTrigger>
         <TabsTrigger value={FASHION_VIEW}>Fashion</TabsTrigger>
       </TabsList>
-      {/* Kept mounted, so flipping tabs keeps each one's search, filters and scroll. */}
+      {/* Mounted on first visit and kept mounted, so flipping tabs keeps each one's search, filters and scroll. */}
       <TabsContent value="conflux" keepMounted className={PANEL_CLASS}>
-        <LoadoutsList
-          armory={armory}
-          provisional={provisional}
-          manifest={manifest}
-          onArmoryChanged={onArmoryChanged}
-          onFashionImport={openOutfit}
-        />
+        {visited.has("conflux") && (
+          <LoadoutsList
+            armory={armory}
+            provisional={provisional}
+            manifest={manifest}
+            onArmoryChanged={onArmoryChanged}
+            onFashionImport={openOutfit}
+          />
+        )}
       </TabsContent>
       <TabsContent value={IN_GAME_VIEW} keepMounted className={PANEL_CLASS}>
-        <InGameLoadoutsView
-          active={view === IN_GAME_VIEW}
-          armory={armory}
-          provisional={provisional}
-          manifest={manifest}
-          onArmoryChanged={onArmoryChanged}
-          refreshArmory={refreshArmory}
-        />
+        {visited.has(IN_GAME_VIEW) && (
+          <InGameLoadoutsView
+            active={view === IN_GAME_VIEW}
+            armory={armory}
+            provisional={provisional}
+            manifest={manifest}
+            onArmoryChanged={onArmoryChanged}
+            refreshArmory={refreshArmory}
+          />
+        )}
       </TabsContent>
       <TabsContent value={FASHION_VIEW} keepMounted className={PANEL_CLASS}>
-        <FashionView
-          armory={armory}
-          provisional={provisional}
-          manifest={manifest}
-          onArmoryChanged={onArmoryChanged}
-          refreshArmory={refreshArmory}
-          incoming={incomingOutfit}
-        />
+        {visited.has(FASHION_VIEW) && (
+          <FashionView
+            armory={armory}
+            provisional={provisional}
+            manifest={manifest}
+            onArmoryChanged={onArmoryChanged}
+            refreshArmory={refreshArmory}
+            incoming={incomingOutfit}
+          />
+        )}
       </TabsContent>
     </Tabs>
   );

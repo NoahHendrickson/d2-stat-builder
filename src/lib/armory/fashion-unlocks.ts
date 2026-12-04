@@ -1,6 +1,6 @@
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { Manifest } from "@/lib/manifest/load";
-import { cosmeticKind, isDefaultCosmetic, type CosmeticKind } from "./cosmetics";
+import { cosmeticKind, isDefaultCosmetic } from "./cosmetics";
 import type { ArmorPiece } from "./normalize";
 import { profilePlugSetLists } from "./plug-sets";
 
@@ -28,14 +28,22 @@ export function fashionUnlocksFromProfile(
   if (!sets) return undefined;
 
   const out = new Set<number>();
-  const add = (hash: number, unlocked: (kind: CosmeticKind) => boolean) => {
-    if (isDefaultCosmetic(hash)) return;
-    const kind = cosmeticKind(manifest, hash);
-    if (kind && unlocked(kind)) out.add(hash);
-  };
+  // Plug sets repeat heavily across 3 characters; skip hashes already collected or
+  // already known to be non-cosmetic instead of re-reading the manifest for each copy.
+  const nonCosmetic = new Set<number>();
   for (const set of sets) {
     for (const plugs of Object.values(set)) {
-      for (const p of plugs) add(p.plugItemHash, (kind) => (kind === "ornament" ? p.canInsert : p.enabled));
+      for (const p of plugs) {
+        const hash = p.plugItemHash;
+        if (out.has(hash) || nonCosmetic.has(hash) || isDefaultCosmetic(hash)) continue;
+        if (!p.canInsert && !p.enabled) continue;
+        const kind = cosmeticKind(manifest, hash);
+        if (!kind) {
+          nonCosmetic.add(hash);
+          continue;
+        }
+        if (kind === "ornament" ? p.canInsert : p.enabled) out.add(hash);
+      }
     }
   }
 
@@ -44,7 +52,11 @@ export function fashionUnlocksFromProfile(
     const socket = piece.cosmeticSockets?.ornament;
     if (!piece.isExotic || !socket) continue;
     for (const p of reusable?.[piece.instanceId]?.plugs?.[socket.index] ?? []) {
-      add(p.plugItemHash, (kind) => kind === "ornament" && p.canInsert);
+      const hash = p.plugItemHash;
+      if (!p.canInsert || out.has(hash) || nonCosmetic.has(hash) || isDefaultCosmetic(hash)) continue;
+      const kind = cosmeticKind(manifest, hash);
+      if (!kind) nonCosmetic.add(hash);
+      else if (kind === "ornament") out.add(hash);
     }
   }
   return out;

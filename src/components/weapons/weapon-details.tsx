@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import {
   createContext,
   memo,
   type ReactNode,
+  useCallback,
   useContext,
   useMemo,
   useRef,
@@ -12,8 +12,9 @@ import {
 } from "react";
 import { EnhancedArrow } from "@/components/enhanced-arrow";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { PerkTooltip } from "@/components/weapons/perk-tooltip";
+import { createValueStore, useStoreValue, type ValueStore } from "@/lib/value-store";
 import {
   CollapsibleDetailSection,
   DetailCard,
@@ -33,10 +34,10 @@ import { WeaponPopularityCard } from "@/components/weapons/weapon-popularity-car
 import { FarmPerksSection } from "@/components/weapons/farm-list-button";
 import { WeaponStats } from "@/components/weapons/weapon-stats";
 import type { WeaponCatalog } from "@/lib/weapons/catalog";
-import { clarityLines } from "@/lib/weapons/clarity";
+import { clarityLines, type ClarityMap } from "@/lib/weapons/clarity";
 import { weaponDisplayStats } from "@/lib/weapons/display-stats";
 import { pickSlots, resolveFrame, type PickSlot, type Roll } from "@/lib/weapons/pick-slots";
-import type { WeaponSummary } from "@/lib/weapons/types";
+import type { PerkRef, WeaponSummary } from "@/lib/weapons/types";
 import { useClarity } from "@/lib/weapons/use-clarity";
 import { useWeaponPopularity } from "@/lib/weapons/use-perk-popularity";
 import { useWeaponDps } from "@/lib/weapons/use-weapon-dps";
@@ -49,6 +50,7 @@ import {
 } from "@/lib/weapons/weapon-dps";
 import { weaponTypeIcon } from "@/lib/weapons/weapon-type-icon-paths";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 type RevealRow = {
   /** The chip whose name is open, by label, and that name's full width. */
@@ -178,6 +180,119 @@ function withoutSlot(picks: Roll, slot: number): Roll {
 }
 
 /**
+ * Subscribed to `hoverStore` so hovering any perk/mod/masterwork tile only re-renders
+ * the 10 stat bars, leaving the perk grid, popularity card, farm section, and DPS untouched.
+ */
+function WeaponStatsPreview({
+  weapon,
+  catalog,
+  picked,
+  baseStats,
+  hoverStore,
+}: {
+  weapon: WeaponSummary;
+  catalog: WeaponCatalog;
+  picked: Roll;
+  baseStats: Record<string, number>;
+  hoverStore: ValueStore<PerkHover | null>;
+}) {
+  const hovered = useStoreValue(hoverStore);
+  const preview = useMemo(() => {
+    if (!hovered) return baseStats;
+    const next =
+      hovered.perk === null
+        ? withoutSlot(picked, hovered.slot)
+        : { ...picked, [hovered.slot]: hovered.perk };
+    return weaponDisplayStats(
+      weapon,
+      catalog.statCurves,
+      Object.values(next).flatMap((i) => catalog.perks[i] ?? []),
+    );
+  }, [hovered, baseStats, picked, weapon, catalog]);
+  return <WeaponStats base={baseStats} stats={preview} />;
+}
+
+/**
+ * Isolated header reveal row so hovering chips never re-renders WeaponDetails.
+ */
+function WeaponHeaderChips({
+  weapon,
+  catalog,
+  framePerk,
+  frameName,
+  clarity,
+  origin,
+  inDialog,
+}: {
+  weapon: WeaponSummary;
+  catalog: WeaponCatalog;
+  framePerk: PerkRef | undefined;
+  frameName: string;
+  clarity: ClarityMap | undefined;
+  origin: [string, string][];
+  inDialog: boolean;
+}) {
+  const reveal = useRevealRow();
+  const Description = inDialog ? DialogDescription : "div";
+  return (
+    <Description
+      className="-ml-[7px] flex items-center gap-1.5 text-muted-foreground max-md:flex-wrap"
+      onPointerLeave={reveal.leave}
+    >
+      <RevealRowContext value={reveal}>
+        {weaponTypeIcon(weapon.type, AMMO_TYPE[weapon.ammo]) && (
+          <RevealChip label={weapon.type}>
+            <TypeSilhouette weapon={weapon} tight />
+          </RevealChip>
+        )}
+        <RevealChip label={weapon.element}>
+          <ElementIcon element={weapon.element} damageTypes={catalog.damageTypes} size={18} />
+        </RevealChip>
+        {framePerk?.icon && (
+          <TooltipLabel
+            contentProps={{ side: "bottom", align: "start", className: "max-w-sm" }}
+            label={() => <PerkTooltip perk={framePerk} insight={clarityLines(clarity, framePerk)} />}
+          >
+            <span className="inline-flex shrink-0">
+              <RevealChip label={frameName}>
+                <BungieImg
+                  path={framePerk.icon}
+                  size={20}
+                  className="shrink-0"
+                  alt={frameName}
+                />
+              </RevealChip>
+            </span>
+          </TooltipLabel>
+        )}
+        <RevealChip label={`${weapon.ammo} ammo`}>
+          <AmmoIcon ammo={weapon.ammo} ammoTypes={catalog.ammoTypes} tight />
+        </RevealChip>
+        {weapon.champions?.map((champion) => (
+          <RevealChip key={champion} label={`Anti-${champion}`}>
+            <ChampionIcon champion={champion} championTypes={catalog.championTypes} />
+          </RevealChip>
+        ))}
+        {/* Last on the line and the one part that gives way, so the
+            header stays two lines in a narrow pane. */}
+        {origin.length > 0 && (
+          <span
+            className="ml-2 min-w-0 truncate max-md:ml-[7px] max-md:basis-full max-md:whitespace-normal"
+            title={origin.map(([name, value]) => `${name}: ${value}`).join(", ")}
+          >
+            {origin.map(([name, value]) => (
+              <span key={name} className="mr-4 last:mr-0">
+                {name}: {value}
+              </span>
+            ))}
+          </span>
+        )}
+      </RevealRowContext>
+    </Description>
+  );
+}
+
+/**
  * One weapon's page: the header (the list row, opened up), then the Stats card
  * (stats, then the boss DPS the sheet has for it) and the Perks card (the
  * perk grid, then the masterworks and mods). Picking perks moves the stats, and
@@ -200,8 +315,8 @@ export const WeaponDetails = memo(function WeaponDetails({
   // How often players run each perk, from the popularity crawl.
   const popularity = useWeaponPopularity(weapon, catalog);
   const slots = useMemo(() => pickSlots(weapon), [weapon]);
-  const perkSlots = slots.filter((slot) => slot.kind === "perk");
-  const extraSlots = slots.filter((slot) => slot.kind !== "perk");
+  const perkSlots = useMemo(() => slots.filter((slot) => slot.kind === "perk"), [slots]);
+  const extraSlots = useMemo(() => slots.filter((slot) => slot.kind !== "perk"), [slots]);
 
   // Boss DPS for this copy: the sheet's setups for its name, less any run on
   // another version of it (see compatibleSetups), each with the roll it names.
@@ -212,59 +327,54 @@ export const WeaponDetails = memo(function WeaponDetails({
     const all = dpsIndex?.weapons[key] ?? [];
     if (all.length === 0) return { dpsSetups: [], dpsRolls: [] };
     const versions = new Set<string>();
-    for (const other of catalog.weapons)
-      if (weaponDpsKey(other.name) === key)
-        for (const name of weaponPerkNames(other, catalog.perks)) versions.add(name);
+    for (const other of catalog.dpsVersions(key))
+      for (const name of weaponPerkNames(other, catalog.perks)) versions.add(name);
     const setups = compatibleSetups(all, weaponPerkNames(weapon, catalog.perks), versions);
     return { dpsSetups: setups, dpsRolls: setupRolls(setups, slots, catalog.perks) };
   }, [dpsIndex, weapon, catalog, slots]);
 
-  // One pick per slot; a hovered perk previews in place of its slot's pick.
-  // Keyed by weapon, so both reset.
+  // One pick per slot; a hovered perk previews in place of its slot's pick via `hoverStore`
+  // so hovering tiles only re-renders the Stats bars.
   const [picked, setPicked] = useState<Roll>({});
-  const [hovered, setHovered] = useState<PerkHover | null>(null);
-  const statsFor = (picks: Roll) =>
-    weaponDisplayStats(
-      weapon,
-      catalog.statCurves,
-      Object.values(picks).flatMap((i) => catalog.perks[i] ?? []),
-    );
-  // Picks are the settled roll, drawn plain; a hover shows its change against
-  // them in green and red.
-  const current = statsFor(picked);
-  const preview = !hovered
-    ? current
-    : statsFor(
-        hovered.perk === null
-          ? withoutSlot(picked, hovered.slot)
-          : { ...picked, [hovered.slot]: hovered.perk },
-      );
-  function toggle(slot: number, perk: number) {
+  const [hoverStore] = useState(() => createValueStore<PerkHover | null>(null));
+  const current = useMemo(
+    () =>
+      weaponDisplayStats(
+        weapon,
+        catalog.statCurves,
+        Object.values(picked).flatMap((i) => catalog.perks[i] ?? []),
+      ),
+    [weapon, catalog, picked],
+  );
+  const toggle = useCallback((slot: number, perk: number) => {
     setPicked(({ [slot]: current, ...rest }) => (current === perk ? rest : { ...rest, [slot]: perk }));
-  }
-  // A setup's roll replaces whatever is picked in the slots any setup uses,
-  // so going from one setup to another leaves none of the first behind; the
-  // user's picks elsewhere stay.
+  }, []);
   // A popular roll (a combo, a perk, or the most popular roll: see
   // mostPopularRoll) picks its perks; one that's already picked un-picks them.
-  function pickRoll(roll: Roll) {
+  const pickRoll = useCallback((roll: Roll) => {
     setPicked((picks) => {
       const keys = Object.keys(roll).map(Number);
       if (keys.every((key) => picks[key] === roll[key]))
         return Object.fromEntries(Object.entries(picks).filter(([key]) => !keys.includes(Number(key))));
       return { ...picks, ...roll };
     });
-  }
-  function pickDpsRoll(roll: Roll) {
-    const used = new Set(dpsRolls.flatMap((r) => Object.keys(r ?? {})));
-    setPicked((picks) => ({
-      ...Object.fromEntries(Object.entries(picks).filter(([key]) => !used.has(key))),
-      ...roll,
-    }));
-  }
+  }, []);
+  const pickDpsRoll = useCallback(
+    (roll: Roll) => {
+      const used = new Set(dpsRolls.flatMap((r) => Object.keys(r ?? {})));
+      setPicked((picks) => ({
+        ...Object.fromEntries(Object.entries(picks).filter(([key]) => !used.has(key))),
+        ...roll,
+      }));
+    },
+    [dpsRolls],
+  );
   // The frame for the header and the Stats card alike: the one picked, else
   // the weapon's own (see resolveFrame).
-  const frame = resolveFrame(weapon, catalog.perks, picked);
+  const frame = useMemo(
+    () => resolveFrame(weapon, catalog.perks, picked),
+    [weapon, catalog.perks, picked],
+  );
   const frameName = frame.perk?.name ?? weapon.frame ?? "Frame";
 
   /**
@@ -277,32 +387,33 @@ export const WeaponDetails = memo(function WeaponDetails({
     const empty = picked[slot.key] === undefined;
     const label = slot.kind === "mod" ? "No mod" : "No masterwork";
     return (
-      <Tooltip key="empty">
-        <TooltipTrigger
-          delay={0}
-          render={
-            <button
-              type="button"
-              aria-label={label}
-              aria-pressed={empty}
-              onClick={() => setPicked((picks) => withoutSlot(picks, slot.key))}
-              onPointerEnter={() => setHovered({ slot: slot.key, perk: null })}
-              onPointerLeave={() =>
-                setHovered((h) => (h?.slot === slot.key && h.perk === null ? null : h))
-              }
-              className={cn(
-                "relative flex size-14 shrink-0 items-center justify-center outline-none transition-[opacity,filter] hover:brightness-125 focus-visible:[&>img]:d2-tile-selected max-md:size-11",
-                !empty && "opacity-40 hover:opacity-100",
-              )}
-            />
-          }
+      <TooltipLabel
+        key="empty"
+        delay={0}
+        contentProps={{ side: "right", align: "start" }}
+        label={slot.kind === "mod" ? "Empty mod socket" : "No masterwork"}
+      >
+        <button
+          type="button"
+          aria-label={label}
+          aria-pressed={empty}
+          onClick={() => setPicked((picks) => withoutSlot(picks, slot.key))}
+          onPointerEnter={() => hoverStore.set({ slot: slot.key, perk: null })}
+          onPointerLeave={() => {
+            const cur = hoverStore.get();
+            if (cur?.slot === slot.key && cur.perk === null) hoverStore.set(null);
+          }}
+          className={cn(
+            "relative flex size-14 shrink-0 items-center justify-center outline-none transition-[opacity,filter] hover:brightness-125 focus-visible:[&>img]:d2-tile-selected max-md:size-11",
+            !empty && "opacity-40 hover:opacity-100",
+          )}
         >
-          <Image src={`https://www.bungie.net${EMPTY_SOCKET_ICON}`} alt="" width={44} height={44} unoptimized />
-        </TooltipTrigger>
-        <TooltipContent side="right" align="start">
-          {slot.kind === "mod" ? "Empty mod socket" : "No masterwork"}
-        </TooltipContent>
-      </Tooltip>
+          <BungieImg
+            path={EMPTY_SOCKET_ICON}
+            size={44}
+          />
+        </button>
+      </TooltipLabel>
     );
   }
 
@@ -324,60 +435,53 @@ export const WeaponDetails = memo(function WeaponDetails({
     // square, so it goes without a cell; once one is picked, the others dim.
     const bare = slot.kind !== "perk";
     const iconSize = bare ? 44 : 34;
-    const content = (
-      <>
-        {perk.icon && (
-          <Image
-            src={`https://www.bungie.net${perk.icon}`}
-            alt=""
-            width={iconSize}
-            height={iconSize}
-            unoptimized
-          />
-        )}
-        {perk.alternateHashes?.length ? (
-          <EnhancedArrow className="absolute top-1 left-1 size-[13px] text-exotic-line" />
-        ) : null}
-      </>
-    );
-    const trigger = (
-      <button
-        type="button"
-        aria-label={label}
-        aria-pressed={selected}
-        onClick={() => toggle(slot.key, index)}
-        onPointerEnter={() => setHovered({ slot: slot.key, perk: index })}
-        // Leaving a tile ends its preview, even into the gaps between
-        // tiles; only clear if a neighbour hasn't already taken over.
-        onPointerLeave={() =>
-          setHovered((h) => (h?.slot === slot.key && h.perk === index ? null : h))
-        }
-        className={cn(
-          "relative flex size-14 shrink-0 items-center justify-center outline-none max-md:size-11",
-          bare
-            ? cn(
-                "transition-[opacity,filter] hover:brightness-125 focus-visible:[&>img]:d2-tile-selected",
-                picked[slot.key] !== undefined && !selected && "opacity-40 hover:opacity-100",
-              )
-            : cn(
-                "rounded-full border border-foreground/12 transition-[color,background-color,border-color,outline-offset] focus-visible:d2-tile-selected",
-                selected ? "bg-[#305f8e]" : "d2-hover-ring bg-foreground/4 hover:bg-foreground/10",
-              ),
-          !perk.currentlyCanRoll && "opacity-40",
-        )}
-      />
-    );
-    const tile = (
-      <Tooltip key={index}>
-        <TooltipTrigger delay={0} render={trigger}>
-          {content}
-        </TooltipTrigger>
-        <TooltipContent side="right" align="start" className="max-w-sm">
+    return (
+      <TooltipLabel
+        key={index}
+        delay={0}
+        contentProps={{ side: "right", align: "start", className: "max-w-sm" }}
+        label={() => (
           <PerkTooltip perk={perk} insight={clarityLines(clarity, perk)} craftedOnly={craftedOnly} />
-        </TooltipContent>
-      </Tooltip>
+        )}
+      >
+        <button
+          type="button"
+          aria-label={label}
+          aria-pressed={selected}
+          onClick={() => toggle(slot.key, index)}
+          onPointerEnter={() => hoverStore.set({ slot: slot.key, perk: index })}
+          // Leaving a tile ends its preview, even into the gaps between
+          // tiles; only clear if a neighbour hasn't already taken over.
+          onPointerLeave={() => {
+            const cur = hoverStore.get();
+            if (cur?.slot === slot.key && cur.perk === index) hoverStore.set(null);
+          }}
+          className={cn(
+            "relative flex size-14 shrink-0 items-center justify-center outline-none max-md:size-11",
+            bare
+              ? cn(
+                  "transition-[opacity,filter] hover:brightness-125 focus-visible:[&>img]:d2-tile-selected",
+                  picked[slot.key] !== undefined && !selected && "opacity-40 hover:opacity-100",
+                )
+              : cn(
+                  "rounded-full border border-foreground/12 transition-[color,background-color,border-color,outline-offset] focus-visible:d2-tile-selected",
+                  selected ? "bg-[#305f8e]" : "d2-hover-ring bg-foreground/4 hover:bg-foreground/10",
+                ),
+            !perk.currentlyCanRoll && "opacity-40",
+          )}
+        >
+          {perk.icon && (
+            <BungieImg
+              path={perk.icon}
+              size={iconSize}
+            />
+          )}
+          {perk.alternateHashes?.length ? (
+            <EnhancedArrow className="absolute top-1 left-1 size-[13px] text-exotic-line" />
+          ) : null}
+        </button>
+      </TooltipLabel>
     );
-    return tile;
   }
 
   const poolLabel = catalog.poolLabel(weapon.hash);
@@ -388,9 +492,7 @@ export const WeaponDetails = memo(function WeaponDetails({
       ["Season", weapon.seasonName],
     ] satisfies [string, string | undefined][]
   ).filter((part): part is [string, string] => Boolean(part[1]));
-  const reveal = useRevealRow();
   const Title = inDialog ? DialogTitle : "h2";
-  const Description = inDialog ? DialogDescription : "div";
   return (
     <>
       {/* The list row, opened up: the same outlined icon, the name, then the
@@ -414,66 +516,15 @@ export const WeaponDetails = memo(function WeaponDetails({
           </Title>
           {/* Pulled left by a chip's padding and border, so the first icon
               lines up under the name. */}
-          <Description
-            className="-ml-[7px] flex items-center gap-1.5 text-muted-foreground max-md:flex-wrap"
-            onPointerLeave={reveal.leave}
-          >
-            <RevealRowContext value={reveal}>
-              {weaponTypeIcon(weapon.type, AMMO_TYPE[weapon.ammo]) && (
-                <RevealChip label={weapon.type}>
-                  <TypeSilhouette weapon={weapon} tight />
-                </RevealChip>
-              )}
-              <RevealChip label={weapon.element}>
-                <ElementIcon element={weapon.element} damageTypes={catalog.damageTypes} size={18} />
-              </RevealChip>
-              {frame.perk?.icon && (
-                <Tooltip>
-                  <TooltipTrigger
-                    // Its full description and Clarity insight, which no perk
-                    // tile carries once a fixed frame leaves the grid.
-                    render={<span className="inline-flex shrink-0" />}
-                  >
-                    <RevealChip label={frameName}>
-                      <Image
-                        className="shrink-0"
-                        src={`https://www.bungie.net${frame.perk.icon}`}
-                        alt={frameName}
-                        width={20}
-                        height={20}
-                        unoptimized
-                      />
-                    </RevealChip>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" align="start" className="max-w-sm">
-                    <PerkTooltip perk={frame.perk} insight={clarityLines(clarity, frame.perk)} />
-                  </TooltipContent>
-                </Tooltip>
-              )}
-              <RevealChip label={`${weapon.ammo} ammo`}>
-                <AmmoIcon ammo={weapon.ammo} ammoTypes={catalog.ammoTypes} tight />
-              </RevealChip>
-              {weapon.champions?.map((champion) => (
-                <RevealChip key={champion} label={`Anti-${champion}`}>
-                  <ChampionIcon champion={champion} championTypes={catalog.championTypes} />
-                </RevealChip>
-              ))}
-              {/* Last on the line and the one part that gives way, so the
-                  header stays two lines in a narrow pane. */}
-              {origin.length > 0 && (
-                <span
-                  className="ml-2 min-w-0 truncate max-md:ml-[7px] max-md:basis-full max-md:whitespace-normal"
-                  title={origin.map(([name, value]) => `${name}: ${value}`).join(", ")}
-                >
-                  {origin.map(([name, value]) => (
-                    <span key={name} className="mr-4 last:mr-0">
-                      {name}: {value}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </RevealRowContext>
-          </Description>
+          <WeaponHeaderChips
+            weapon={weapon}
+            catalog={catalog}
+            framePerk={frame.perk}
+            frameName={frameName}
+            clarity={clarity}
+            origin={origin}
+            inDialog={inDialog}
+          />
         </div>
       </div>
       <div aria-hidden className="d2-rule" />
@@ -539,7 +590,13 @@ export const WeaponDetails = memo(function WeaponDetails({
             {Object.keys(current).length > 0 && (
               <DetailSection title="Stats" heading={<span className="flex min-h-7 items-center">Stats</span>}>
                 {frame.perk && <FrameRow perk={frame.perk} insight={clarityLines(clarity, frame.perk)} />}
-                <WeaponStats base={current} stats={preview} />
+                <WeaponStatsPreview
+                  weapon={weapon}
+                  catalog={catalog}
+                  picked={picked}
+                  baseStats={current}
+                  hoverStore={hoverStore}
+                />
               </DetailSection>
             )}
             {dpsSetups.length > 0 && (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { ArrowDown02Icon, ArrowUp02Icon } from "@hugeicons/core-free-icons";
 import {
@@ -44,7 +44,7 @@ export interface DreamBuildDialogProps {
  * and the pieces it could swap in on the right. The targets start at the build's own
  * stats each time the modal opens.
  */
-export function DreamBuildDialog({
+export const DreamBuildDialog = memo(function DreamBuildDialog({
   open,
   onOpenChange,
   onOpenChangeComplete,
@@ -59,7 +59,7 @@ export function DreamBuildDialog({
       </DialogContent>
     </Dialog>
   );
-}
+});
 
 function DreamBuildBody({
   build,

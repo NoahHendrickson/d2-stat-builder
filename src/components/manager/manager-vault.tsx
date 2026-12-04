@@ -50,6 +50,7 @@ import { useItemComparator } from "./view-menu";
 import { PINNED_PLATE, dragStore, usePhoneLayout, useTileMetrics } from "./manager-context";
 import { PLATE_HEIGHT, STRIP_HEIGHT } from "./character-plate";
 import { DropZone } from "./manager-drop-zone";
+import { createScrollMeasures } from "@/lib/scroll-measures";
 
 /** Above and below a slot's tiles: the slot rows' drop zones are padded this much. */
 const SLOT_PAD_PX = 4;
@@ -343,6 +344,9 @@ const VAULT_OVERSCAN_PX = 400;
 /** The mounted stretch moves in steps this size: a scroll re-renders once a step, not once a frame. */
 const VAULT_STEP_PX = 200;
 
+/** One scroll/resize listener and one frame of measuring for every mounted `VaultLines` (up to 12). */
+const registerVaultLines = createScrollMeasures();
+
 /**
  * The vault's headings and tiles, with only the lines near the viewport mounted. Every
  * line's place comes from the layout (see vault-layout.ts), so the list keeps its full
@@ -381,12 +385,10 @@ function VaultLines({ sections, pad }: { sections: readonly VaultSection[]; pad?
     measure();
     const resize = new ResizeObserver(measure);
     resize.observe(el);
-    document.addEventListener("scroll", measure, { capture: true, passive: true });
-    window.addEventListener("resize", measure);
+    const unregister = registerVaultLines(el, measure);
     return () => {
       resize.disconnect();
-      document.removeEventListener("scroll", measure, { capture: true });
-      window.removeEventListener("resize", measure);
+      unregister();
     };
   }, []);
 

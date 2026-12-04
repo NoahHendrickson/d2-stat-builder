@@ -32,7 +32,7 @@ import {
   groupCleanup,
   type CleanupTier,
 } from "@/lib/armor-table/cleanup";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { availableSets } from "@/lib/armory/sets";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
 import {
@@ -76,6 +76,7 @@ import {
   saveTablePins,
 } from "@/lib/armor-table/pin-storage";
 import { cn } from "@/lib/utils";
+import { useDebouncedSave } from "@/lib/use-debounced-save";
 import { ArmorTableToolbar } from "@/components/armor-table/armor-table-toolbar";
 import {
   useFacetSpecs,
@@ -99,6 +100,8 @@ import {
 /** Each base row's last usage-layered row, reused while its counts are unchanged. */
 const rowWithUsage = new WeakMap<Row, Row>();
 const NO_ANNOTATIONS: Annotations = {};
+const noopSubscribe = () => () => {};
+const getNoAnnotations = () => NO_ANNOTATIONS;
 
 /** Approximate single-row height; the virtualizer remeasures real rows on mount. */
 const ESTIMATED_ROW_HEIGHT_PX = 48;
@@ -192,9 +195,7 @@ const HeaderRow = memo(function HeaderRow({
 
 export function ArmorTable() {
   const armory = useArmory();
-  const manifestStatus = useManifest();
-  const manifest =
-    manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestQuery().data;
 
   // Filters + pins initialize straight from storage (sort does the same inside
   // useArmorTableSort), so the first render is already the restored table.
@@ -219,7 +220,7 @@ export function ArmorTable() {
   const pieces = armory.data?.pieces;
   const buildUsage = useBuildUsage();
   // With sets' private copies: a piece one of them uses is still in a loadout.
-  const savedLoadouts = useLoadoutsWithSetCopies();
+  const savedLoadouts = useLoadoutsWithSetCopies(!BUILD_USAGE_PAUSED);
   // Ratings wait for the saved loadouts too: a piece in one is always "often used", so
   // rating before they load would offer it up for cleanup.
   const usage = savedLoadouts.isSuccess ? buildUsage.data?.pieces : undefined;
@@ -276,31 +277,12 @@ export function ArmorTable() {
   const { sort, sortUndo, actions: sortActions, sortRows, columnValues } =
     useArmorTableSort(rows);
 
-  // Persist filters + sort together (debounced). A change made right before the view is
-  // hidden (tab switch) or unmounted would otherwise be dropped with its timer, so the
-  // pending write is flushed from the unmount cleanup below.
-  const pendingSaves = useRef<Map<string, { timer: number; save: () => void }> | null>(null);
-  const pending = () => (pendingSaves.current ??= new Map());
-  const schedule = useCallback((key: string, save: () => void) => {
-    const run = () => {
-      pending().delete(key);
-      save();
-    };
-    const timer = window.setTimeout(run, 300);
-    pending().set(key, { timer, save: run });
-    return () => window.clearTimeout(timer);
-  }, []);
-  useEffect(
-    () =>
-      schedule("state", () =>
-        saveTableState({
-          version: TABLE_SCHEMA_VERSION,
-          filters: { ...facets, search },
-          sort,
-        }),
-      ),
-    [facets, search, sort, schedule],
+  // Persist filters + sort together (debounced; flushed on hide, unmount and pagehide).
+  const tableState = useMemo(
+    () => ({ version: TABLE_SCHEMA_VERSION, filters: { ...facets, search }, sort }),
+    [facets, search, sort],
   );
+  useDebouncedSave(tableState, saveTableState);
 
   // The table used to keep its own set pins: fold them into the shared ones. The
   // save below writes the table's copy back empty, so this runs once.
@@ -308,33 +290,13 @@ export function ArmorTable() {
     if (initialPins?.sets.length) adoptPinnedSets(initialPins.sets);
   }, [initialPins]);
 
-  // Archetype pins persist debounced like the filters above.
-  useEffect(
-    () =>
-      schedule("pins", () =>
-        saveTablePins({
-          version: PINS_SCHEMA_VERSION,
-          sets: [],
-          archetypes: pinnedArchetypes,
-        }),
-      ),
-    [pinnedArchetypes, schedule],
+  // Archetype pins persist debounced like the filters above. Legacy set pins make the
+  // first value count as unsaved, so the emptied copy is written.
+  const tablePins = useMemo(
+    () => ({ version: PINS_SCHEMA_VERSION, sets: [], archetypes: pinnedArchetypes }),
+    [pinnedArchetypes],
   );
-  // Flush on unmount / Activity hide, and on pagehide (tab close, navigation away):
-  // a change made inside the debounce window is written, not dropped.
-  useEffect(() => {
-    const flush = () => {
-      for (const p of pending().values()) {
-        window.clearTimeout(p.timer);
-        p.save();
-      }
-    };
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, []);
+  useDebouncedSave(tablePins, saveTablePins, { skipInitial: !initialPins?.sets.length });
 
   // Global "F" focuses search (ignored while typing in any field).
   useEffect(() => {
@@ -457,10 +419,13 @@ export function ArmorTable() {
     }
     return counts;
   }, [filtered]);
+  // Only subscribe to the full annotations store while Cleanup view is active; otherwise
+  // tagging a row only re-renders that single row via its narrow useAnnotation() hook.
+  const cleanupActive = !BUILD_USAGE_PAUSED && view === "cleanup";
   const annotations = useSyncExternalStore(
-    annotationsStore.subscribe,
-    annotationsStore.get,
-    () => NO_ANNOTATIONS,
+    cleanupActive ? annotationsStore.subscribe : noopSubscribe,
+    cleanupActive ? annotationsStore.get : getNoAnnotations,
+    getNoAnnotations,
   );
   // Like the Compare drawer's bulk junk, never overwrite a tag someone chose on purpose.
   const cleanupIds = useMemo(
@@ -541,10 +506,102 @@ export function ArmorTable() {
     [facetSpecs, facets, setFacet],
   );
 
-  const [tableEl, setTableEl] = useState<HTMLTableElement | null>(null);
+  // Stable identity so memoized rows don't re-render when unrelated state changes.
+  const { refetch } = armory;
+  const refresh = useCallback(() => void refetch(), [refetch]);
 
-  // Virtualized rows: the scroller is the bounded-height container below.
+  const emptyMessage =
+    visible.length === 0
+      ? rows.length === 0
+        ? "No armor pieces loaded yet."
+        : filtered.length === 0
+          ? "No armor matches your filters."
+          : view === "cleanup"
+            ? usage === undefined
+              ? usageFailed
+                ? "Couldn't load your optimizer history."
+                : "Loading your optimizer history."
+              : cleanupTiers.length === 0
+                ? "Pick a rating in the Cleanup menu to see pieces."
+                : `No cleanup suggestions yet. Keep using the optimizer like normal: a piece gets a rating after ${MIN_ELIGIBLE_QUERIES} searches that could use it.`
+            : `No duplicates here: no two pieces share a ${duplicateMatchSummary(duplicateMatch)}.`
+      : null;
+
+  return (
+    // @container/armor: the column headers tighten when the table is too narrow for
+    // every header button (the armor-narrow and armor-cramped variants, globals.css).
+    <div className="@container/armor flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none normal:rounded-[20px] border border-foreground/12">
+      {/* Toolbar + column headers share one tinted header band. The toolbar
+          sits outside the scroller so it survives horizontal scroll; thead
+          stays sticky inside it. */}
+      <div className={cn("border-foreground/12 shrink-0 border-b", TABLE_HEADER_BG)}>
+        <ArmorTableToolbar
+          search={search}
+          onSearchChange={setSearch}
+          searchRef={searchRef}
+          filters={filters}
+          filteredCount={visible.length}
+          duplicateGroups={duplicates?.groupCount}
+          cleanupGroups={cleanup?.groupCount}
+          cleanup={cleanupProps}
+          onToggleDuplicates={toggleDuplicates}
+          duplicateMatch={duplicateMatch}
+          onDuplicateMatchChange={changeDuplicateMatch}
+          filtersActive={filtersActive}
+          onClearFilters={clearFilters}
+        />
+      </div>
+      <ArmorTableScroller
+        visible={visible}
+        groups={grouped?.groups}
+        characters={characters}
+        onRefresh={refresh}
+        provisional={armory.isProvisional}
+        sort={sort}
+        sortUndo={sortUndo}
+        statIcons={statIcons}
+        columnValues={columnValues}
+        sortActions={sortActions}
+        filters={filters}
+        emptyMessage={emptyMessage}
+      />
+    </div>
+  );
+}
+
+/**
+ * Owns the row virtualizer so scroll ticks never re-render ArmorTable or its toolbar.
+ */
+const ArmorTableScroller = memo(function ArmorTableScroller({
+  visible,
+  groups,
+  characters,
+  onRefresh,
+  provisional,
+  sort,
+  sortUndo,
+  statIcons,
+  columnValues,
+  sortActions,
+  filters,
+  emptyMessage,
+}: {
+  visible: readonly Row[];
+  groups: readonly ({ index: number; first: boolean } | undefined)[] | undefined;
+  characters: ArmoryCharacter[];
+  onRefresh: () => void;
+  provisional: boolean;
+  sort: SortState;
+  sortUndo: SortState | null;
+  statIcons: StatIconMap;
+  columnValues: (key: SortKey) => string[] | undefined;
+  sortActions: SortActions;
+  filters: FacetFilterState;
+  emptyMessage: string | null;
+}) {
+  const [tableEl, setTableEl] = useState<HTMLTableElement | null>(null);
   const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollerEl,
@@ -559,95 +616,55 @@ export function ArmorTable() {
       ? totalSize - virtualRows[virtualRows.length - 1].end
       : 0;
 
-  // Stable identity so memoized rows don't re-render when unrelated state changes.
-  const { refetch } = armory;
-  const refresh = useCallback(() => void refetch(), [refetch]);
-
   return (
-    // @container/armor: the column headers tighten when the table is too narrow for
-    // every header button (the armor-narrow and armor-cramped variants, globals.css).
-    <div className="@container/armor flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-none normal:rounded-[20px] border border-foreground/12">
-      {/* Toolbar + column headers share one tinted header band. The toolbar
-          sits outside the scroller so it survives horizontal scroll; thead
-          stays sticky inside it. */}
-      <div className={cn("border-foreground/12 shrink-0 border-b", TABLE_HEADER_BG)}>
-          <ArmorTableToolbar
-            search={search}
-            onSearchChange={setSearch}
-            searchRef={searchRef}
-            filters={filters}
-            filteredCount={visible.length}
-            duplicateGroups={duplicates?.groupCount}
-            cleanupGroups={cleanup?.groupCount}
-            cleanup={cleanupProps}
-            onToggleDuplicates={toggleDuplicates}
-            duplicateMatch={duplicateMatch}
-            onDuplicateMatchChange={changeDuplicateMatch}
-            filtersActive={filtersActive}
-            onClearFilters={clearFilters}
-          />
-      </div>
-      <div ref={setScrollerEl} className="min-h-0 flex-1 overflow-auto">
-          <table
-            ref={setTableEl}
-            className="w-full min-w-[70.5rem] table-fixed text-sm max-md:min-w-[61.5rem]"
-          >
-            {TABLE_COLGROUP}
-            <HeaderRow
-              tableEl={tableEl}
-              sort={sort}
-              sortUndo={sortUndo}
-              statIcons={statIcons}
-              columnValues={columnValues}
-              actions={sortActions}
-              filters={filters}
-            />
-            <tbody>
-              {paddingTop > 0 && (
-                <tr aria-hidden>
-                  <td colSpan={COLUMN_COUNT} style={{ height: paddingTop }} />
-                </tr>
-              )}
-              {virtualRows.map((vRow) => {
-                const row = visible[vRow.index];
-                return (
-                  <ArmorRow
-                    key={row.piece.instanceId}
-                    row={row}
-                    characters={characters}
-                    onRefresh={refresh}
-                    provisional={armory.isProvisional}
-                    dataIndex={vRow.index}
-                    group={grouped?.groups[vRow.index]}
-                    measureRef={rowVirtualizer.measureElement}
-                  />
-                );
-              })}
-              {paddingBottom > 0 && (
-                <tr aria-hidden>
-                  <td colSpan={COLUMN_COUNT} style={{ height: paddingBottom }} />
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {visible.length === 0 && (
-            <p className="text-muted-foreground border-t border-foreground/15 py-6 text-center text-sm">
-              {rows.length === 0
-                ? "No armor pieces loaded yet."
-                : filtered.length === 0
-                  ? "No armor matches your filters."
-                  : view === "cleanup"
-                    ? usage === undefined
-                      ? usageFailed
-                        ? "Couldn't load your optimizer history."
-                        : "Loading your optimizer history."
-                      : cleanupTiers.length === 0
-                        ? "Pick a rating in the Cleanup menu to see pieces."
-                        : `No cleanup suggestions yet. Keep using the optimizer like normal: a piece gets a rating after ${MIN_ELIGIBLE_QUERIES} searches that could use it.`
-                    : `No duplicates here: no two pieces share a ${duplicateMatchSummary(duplicateMatch)}.`}
-            </p>
+    <div ref={setScrollerEl} className="min-h-0 flex-1 overflow-auto">
+      <table
+        ref={setTableEl}
+        className="w-full min-w-[70.5rem] table-fixed text-sm max-md:min-w-[61.5rem]"
+      >
+        {TABLE_COLGROUP}
+        <HeaderRow
+          tableEl={tableEl}
+          sort={sort}
+          sortUndo={sortUndo}
+          statIcons={statIcons}
+          columnValues={columnValues}
+          actions={sortActions}
+          filters={filters}
+        />
+        <tbody>
+          {paddingTop > 0 && (
+            <tr aria-hidden>
+              <td colSpan={COLUMN_COUNT} style={{ height: paddingTop }} />
+            </tr>
           )}
-      </div>
+          {virtualRows.map((vRow) => {
+            const row = visible[vRow.index];
+            return (
+              <ArmorRow
+                key={row.piece.instanceId}
+                row={row}
+                characters={characters}
+                onRefresh={onRefresh}
+                provisional={provisional}
+                dataIndex={vRow.index}
+                group={groups?.[vRow.index]}
+                measureRef={rowVirtualizer.measureElement}
+              />
+            );
+          })}
+          {paddingBottom > 0 && (
+            <tr aria-hidden>
+              <td colSpan={COLUMN_COUNT} style={{ height: paddingBottom }} />
+            </tr>
+          )}
+        </tbody>
+      </table>
+      {emptyMessage && (
+        <p className="text-muted-foreground border-t border-foreground/15 py-6 text-center text-sm">
+          {emptyMessage}
+        </p>
+      )}
     </div>
   );
-}
+});

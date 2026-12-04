@@ -1,7 +1,26 @@
-function wordBoundaryPrefix(labelLower: string, queryLower: string): boolean {
-  if (labelLower.startsWith(queryLower)) return true;
-  const parts = labelLower.split(/[\s\-–—]+/);
-  return parts.some((part) => part.startsWith(queryLower));
+const WORD_SPLIT = /[\s\-–—]+/;
+
+export function splitRankWords(labelLower: string): string[] {
+  return labelLower.split(WORD_SPLIT);
+}
+
+/**
+ * Same ladder as `matchRank`, over pre-lowercased label/words and pre-trimmed lowercase
+ * query (for hot loops over thousands of suggestion candidates).
+ */
+export function matchRankPrecomputed(
+  labelLower: string,
+  words: readonly string[],
+  queryLower: string,
+): number | null {
+  if (!queryLower) return null;
+  if (labelLower === queryLower) return 0;
+  if (labelLower.startsWith(queryLower)) return 1;
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].startsWith(queryLower)) return 2;
+  }
+  if (labelLower.includes(queryLower)) return 3;
+  return null;
 }
 
 /**
@@ -12,9 +31,5 @@ export function matchRank(label: string, query: string): number | null {
   const ql = query.trim().toLowerCase();
   if (!ql) return null;
   const ll = label.toLowerCase();
-  if (ll === ql) return 0;
-  if (ll.startsWith(ql)) return 1;
-  if (wordBoundaryPrefix(ll, ql)) return 2;
-  if (ll.includes(ql)) return 3;
-  return null;
+  return matchRankPrecomputed(ll, splitRankWords(ll), ql);
 }

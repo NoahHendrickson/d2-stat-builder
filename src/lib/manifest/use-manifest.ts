@@ -4,6 +4,7 @@ import {
   skipToken,
   useQuery,
   useQueryClient,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 import { useSession } from "@/lib/auth/use-session";
 import { loadManifest, type Manifest } from "./load";
@@ -29,39 +30,25 @@ const PROGRESS_KEY = ["manifest-progress"];
 const UPDATING_KEY = ["manifest-updating"];
 
 /**
- * Loads the Destiny manifest once per page session via the shared query cache,
- * so every subscriber sees the same status and download progress. Gated on an
- * authenticated session: signed-out visitors never fetch game data.
+ * The session's manifest query: the one hook for reading game data. It doesn't subscribe
+ * to download progress or the background-update flag, so readers of `.data` don't
+ * re-render on every progress tick during a cold load (`useManifest` adds those).
+ * Gated on an authenticated session: signed-out visitors never fetch game data.
  */
-export function useManifest(): ManifestStatus {
+export function useManifestQuery() {
   const session = useSession();
   const enabled = Boolean(session.data?.authenticated);
   const queryClient = useQueryClient();
 
-  // Subscribe-only view of download progress; written from the query function.
-  const progress = useQuery<ManifestProgress>({
-    queryKey: PROGRESS_KEY,
-    queryFn: skipToken,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-
-  const updating = useQuery<boolean>({
-    queryKey: UPDATING_KEY,
-    queryFn: skipToken,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-
-  const manifest = useQuery<Manifest>({
+  return useQuery<Manifest>({
     queryKey: MANIFEST_KEY,
     enabled,
     // The manifest is version-stamped and immutable for the page session:
-    // never refetch, never garbage-collect. A failed load surfaces as an
-    // error status and refetches on the next mount.
+    // never refetch, never garbage-collect, never deep-diff multi-MB tables.
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
+    structuralSharing: false,
     queryFn: () =>
       loadManifest({
         onProgress: (message, fraction) => {
@@ -81,23 +68,52 @@ export function useManifest(): ManifestStatus {
         },
       }),
   });
+}
 
-  if (manifest.data) {
-    return { state: "ready", manifest: manifest.data, updating: updating.data ?? false };
+/**
+ * The status a manifest query is in, for screens that say what game data is doing. Pure, so
+ * every reader words it the same way; `extras` carries the progress and background-update
+ * flag for the ones that subscribe to them (`useManifest`).
+ */
+export function manifestStatusOf(
+  query: Pick<UseQueryResult<Manifest>, "data" | "isError" | "error" | "isFetching">,
+  extras: { progress?: ManifestProgress; updating?: boolean } = {},
+): ManifestStatus {
+  if (query.data) {
+    return { state: "ready", manifest: query.data, updating: extras.updating ?? false };
   }
-  if (manifest.isError) {
-    const err = manifest.error;
-    return {
-      state: "error",
-      message: err instanceof Error ? err.message : String(err),
-    };
+  if (query.isError) {
+    const err = query.error;
+    return { state: "error", message: err instanceof Error ? err.message : String(err) };
   }
-  if (manifest.isFetching) {
+  if (query.isFetching) {
     return {
       state: "loading",
-      message: progress.data?.message ?? "Loading manifest…",
-      progress: progress.data?.progress ?? 0,
+      message: extras.progress?.message ?? "Loading manifest…",
+      progress: extras.progress?.progress ?? 0,
     };
   }
   return { state: "idle" };
+}
+
+/**
+ * The manifest's status with its download progress and background-update flag: for the
+ * loader and the game-data status, which show them. Everything else reads
+ * `useManifestQuery().data`.
+ */
+export function useManifest(): ManifestStatus {
+  // Subscribe-only views of download progress and the update flag; written from the query function.
+  const progress = useQuery<ManifestProgress>({
+    queryKey: PROGRESS_KEY,
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  const updating = useQuery<boolean>({
+    queryKey: UPDATING_KEY,
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  return manifestStatusOf(useManifestQuery(), { progress: progress.data, updating: updating.data });
 }

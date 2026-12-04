@@ -53,10 +53,8 @@ import {
   useBuildFavorites,
   type BuildFavorites,
 } from "@/components/builder/build-favorites";
-import {
-  BuildActions,
-  type BuildActionProps,
-} from "@/components/builder/build-actions";
+import { BuildActions, type BuildActionProps } from "@/components/builder/build-actions";
+import { useBuildSaveDrawer, type BuildSaveRequest } from "@/components/builder/build-save-drawer";
 import { cn } from "@/lib/utils";
 import { useEntrance } from "@/lib/use-entrance";
 import { useStoreValue, type ValueStore } from "@/lib/value-store";
@@ -360,6 +358,7 @@ const BuildRow = memo(function BuildRow({
   insertablePlugs,
   onEquipped,
   onDream,
+  onRequestSave,
   updateTarget,
 }: {
   loadout: OptimizerLoadout;
@@ -367,31 +366,33 @@ const BuildRow = memo(function BuildRow({
   setMap: Map<number, ArmorSetInfo>;
   statIcons: StatIconMap;
   balancedTuningIcon?: string;
+  onRequestSave: (request: BuildSaveRequest) => void;
 } & BuildActionProps) {
   const [open, setOpen] = useState(false);
-  const pieces = loadout.pieceIds.map((id) => pieceMap.get(id));
+  const { pieces, exotic, masterwork, setBadges } = useMemo(() => {
+    const resolvedPieces = loadout.pieceIds.map((id) => pieceMap.get(id));
+    const groups = new Map<number, { group: ArmorGroup; count: number }>();
+    for (const p of resolvedPieces) {
+      const group = p && armorGroupOf(p);
+      if (!group) continue;
+      const entry = groups.get(group.setHash) ?? { group, count: 0 };
+      entry.count++;
+      groups.set(group.setHash, entry);
+    }
+    const badges: { name: string; count: number }[] = [];
+    for (const { group, count } of groups.values()) {
+      if (count < group.minBadge) continue;
+      const name = group.name ?? setMap.get(group.setHash)?.name;
+      if (name) badges.push({ name, count });
+    }
+    return {
+      pieces: resolvedPieces,
+      exotic: resolvedPieces.find((p) => p?.isExotic),
+      masterwork: summarizeMasterwork(resolvedPieces),
+      setBadges: badges,
+    };
+  }, [loadout.pieceIds, pieceMap, setMap]);
   const favorites = useBuildFavorites(loadout.pieceIds, pieces);
-  const exotic = pieces.find((p) => p?.isExotic);
-  // What finishing the pieces' masterworks would cost — the stats above already
-  // assume it's done; this only tells the player what they'd have to spend.
-  const masterwork = summarizeMasterwork(pieces);
-
-  // One pill per set the build wears enough of: a manifest set from 2 pieces, a legacy
-  // raid from 1 (see armorGroupOf).
-  const groups = new Map<number, { group: ArmorGroup; count: number }>();
-  for (const p of pieces) {
-    const group = p && armorGroupOf(p);
-    if (!group) continue;
-    const entry = groups.get(group.setHash) ?? { group, count: 0 };
-    entry.count++;
-    groups.set(group.setHash, entry);
-  }
-  const setBadges: { name: string; count: number }[] = [];
-  for (const { group, count } of groups.values()) {
-    if (count < group.minBadge) continue;
-    const name = group.name ?? setMap.get(group.setHash)?.name;
-    if (name) setBadges.push({ name, count });
-  }
 
   return (
     <div className={cn(BUILD_CARD_LIFT_CLASS, "d2-hover-ring", "@container/build")}>
@@ -671,6 +672,7 @@ const BuildRow = memo(function BuildRow({
           onEquipped={onEquipped}
           pieceMap={pieceMap}
           onDream={onDream}
+          onRequestSave={onRequestSave}
           updateTarget={updateTarget}
           favorites={favorites}
         />
@@ -938,6 +940,12 @@ export function BuildResults({
   const displayed = useMemo(() => sortedLoadouts.slice(0, MAX_SHOWN), [sortedLoadouts]);
   // What's on screen, for the armor usage history (see BuildUsageRecorder).
   useEffect(() => displayedBuildsStore.set({ result, loadouts: displayed }), [result, displayed]);
+  const { requestSave, drawer: saveDrawer } = useBuildSaveDrawer({
+    manifest,
+    insertablePlugs,
+    tuningPlugHashes,
+  });
+
   // New results cascade in; a re-sort only reorders (see useEntrance).
   const entering = useEntrance(result.loadouts);
   const status = (
@@ -979,10 +987,12 @@ export function BuildResults({
             insertablePlugs={insertablePlugs}
             onEquipped={onEquipped}
             onDream={onDream}
+            onRequestSave={requestSave}
             updateTarget={updateTarget}
           />
         ))}
       </div>
+      {saveDrawer}
     </div>
   );
 }

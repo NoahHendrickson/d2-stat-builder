@@ -98,11 +98,23 @@ export interface OptimizerStore {
   retry(): void;
 }
 
+const slotsJson = new WeakMap<OptimizerInput["slots"], string>();
+
 /**
  * A query's serialized identity: two inputs with the same key are the same search. The
- * store keys runs and shown results on it.
+ * store keys runs and shown results on it. It is built from content, not identity: a
+ * re-mounted builder rebuilds equal slot arrays and must find its search still running.
+ * The armor pool (hundreds of pieces) is stringified once per `slots` array, so editing
+ * targets, mods or sets doesn't re-serialize it.
  */
-export const queryKey = (input: OptimizerInput): string => JSON.stringify(input);
+export const queryKey = (input: OptimizerInput): string => {
+  let slots = slotsJson.get(input.slots);
+  if (slots === undefined) {
+    slots = JSON.stringify(input.slots);
+    slotsJson.set(input.slots, slots);
+  }
+  return `${slots}\n${JSON.stringify({ ...input, slots: undefined })}`;
+};
 
 /**
  * Element-wise max of the displayed ceilings and an update. Every ceiling the app

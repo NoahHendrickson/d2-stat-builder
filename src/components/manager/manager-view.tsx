@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { createValueStore } from "@/lib/value-store";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { currentCharacter, type InventoryItem, type ManagerInventory } from "@/lib/inventory/build";
 import { requestLock } from "@/lib/inventory/lock-queue";
@@ -65,7 +66,8 @@ export function ManagerView({
     latest.current = inventory;
   }, [inventory]);
 
-  const [menu, setMenu] = useState<ItemDetailsTarget | null>(null);
+  const [menuStore] = useState(() => createValueStore<ItemDetailsTarget | null>(null));
+  const [comparingStore] = useState(() => createValueStore<string | null>(null));
   const layoutRef = useRef<HTMLDivElement>(null);
   const [layoutWidth, setLayoutWidth] = useState(() => lastLayoutWidth);
   // The saved layout, read before the first layout decision (the measure below) so a
@@ -123,8 +125,10 @@ export function ManagerView({
     [inventory, current],
   );
   const [vaultOpen, setVaultOpen] = useState(false);
-  /** The weapon (by name) whose copies are open in Compare. */
-  const [comparing, setComparing] = useState<string | null>(null);
+  const vaultTab = useMemo(
+    () => ({ open: vaultOpen, onOpenChange: setVaultOpen }),
+    [vaultOpen],
+  );
 
   const actions = useMemo<ManagerActions>(() => {
     /** Queue a plan, naming where it goes in its toast. */
@@ -137,12 +141,16 @@ export function ManagerView({
     return {
       inventory: () => latest.current,
       // Opening the item that's already open closes it.
-      open: (item, anchor) =>
-        setMenu((menu) => (menu?.key === item.key && menu.anchor === anchor ? null : { key: item.key, anchor })),
+      open: (item, anchor) => {
+        const cur = menuStore.get();
+        menuStore.set(
+          cur?.key === item.key && cur.anchor === anchor ? null : { key: item.key, anchor },
+        );
+      },
       dragStart: (item) => {
         const found = locate(latest.current, item.key);
         if (!found || !canMove(found.item, found.place)) return false;
-        setMenu(null);
+        menuStore.set(null);
         dragStore.set(found);
         return true;
       },
@@ -165,7 +173,7 @@ export function ManagerView({
       runSteps: (steps, notify) => run(steps, notify),
       quickEquip: (item) => {
         // Double-click: equip on the character played last (DIM's shortcut).
-        setMenu(null);
+        menuStore.set(null);
         const found = locate(latest.current, item.key);
         const character = currentCharacter(latest.current);
         if (!found || !character) return;
@@ -182,11 +190,18 @@ export function ManagerView({
       lock: (items, locked) =>
         requestLock(latest.current, items, locked, { queryClient, membershipId }),
       compare: (item) => {
-        setMenu(null);
-        setComparing(item.name);
+        menuStore.set(null);
+        comparingStore.set(item.name);
       },
     };
-  }, [queryClient, membershipId]);
+  }, [queryClient, membershipId, menuStore, comparingStore]);
+
+  const closeMenu = useCallback(() => menuStore.set(null), [menuStore]);
+  const closeCompare = useCallback(() => comparingStore.set(null), [comparingStore]);
+  const lockOne = useCallback(
+    (item: InventoryItem, locked: boolean) => actions.lock([item], locked),
+    [actions],
+  );
 
   return (
     <ManagerActionsContext.Provider value={actions}>
@@ -214,28 +229,32 @@ export function ManagerView({
               <PlannedLayout
                 plan={plan}
                 inventory={shownInventory}
-                vaultTab={{ open: vaultOpen, onOpenChange: setVaultOpen }}
+                vaultTab={vaultTab}
               />
             )}
           </div>
         </ManagerLayoutContext>
       </div>
       <ItemDetails
+        store={menuStore}
         inventory={inventory}
-        target={menu}
-        onClose={() => setMenu(null)}
-        onLock={(item, locked) => actions.lock([item], locked)}
+        onClose={closeMenu}
+        onLock={lockOne}
         onCompare={actions.compare}
         sheet={phone}
         moves={phone || touch}
       />
-      <CompareDrawer inventory={inventory} name={comparing} onClose={() => setComparing(null)} />
+      <CompareDrawer
+        store={comparingStore}
+        inventory={inventory}
+        onClose={closeCompare}
+      />
     </ManagerActionsContext.Provider>
   );
 }
 
 /** The characters and the vault, as `plan` lays them out. */
-function PlannedLayout({
+const PlannedLayout = memo(function PlannedLayout({
   plan,
   inventory,
   vaultTab,
@@ -283,7 +302,7 @@ function PlannedLayout({
         />
       );
   }
-}
+});
 
 /**
  * The vault beside the characters: pinned under the search bar and scrolled on its own, so

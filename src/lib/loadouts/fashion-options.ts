@@ -2,6 +2,7 @@
 // fit a piece, or a class and slot. Built from the manifest's socket plug sets and the
 // profile's unlocks (fashionUnlocksFromProfile). Nothing here is fetched.
 import type { Manifest } from "@/lib/manifest/load";
+import { memoByManifest } from "@/lib/manifest/memo";
 import type { ArmorPiece } from "@/lib/armory/normalize";
 import type { ArmorSlot } from "@/lib/armory/stats";
 import type { ItemDef } from "@/lib/manifest/item-def";
@@ -63,6 +64,25 @@ export function fashionOptionFor(manifest: Manifest, hash: number): FashionOptio
 
 const byName = (a: FashionOption, b: FashionOption) => a.name.localeCompare(b.name);
 
+const NO_UNLOCKS = new Set<number>();
+/**
+ * build's answers per manifest, then per unlock set (the profile's, by identity), then by
+ * the sockets' plug sets: opening the picker on another piece or card is a lookup.
+ */
+const optionsCache = memoByManifest(
+  () => new WeakMap<ReadonlySet<number>, Map<string, FashionOptions>>(),
+);
+
+function cacheKey(sockets: readonly CosmeticSockets[]): string {
+  let key = "";
+  for (let i = 0; i < sockets.length; i++) {
+    const s = sockets[i];
+    if (i > 0) key += ";";
+    key += `${s.ornament?.plugSetHash ?? ""},${s.shader?.plugSetHash ?? ""}`;
+  }
+  return key;
+}
+
 /**
  * Every unlocked plug the sockets' plug sets list. Plug-set membership already means the
  * right class and slot; the first version leaves out the defaults (offered as their own
@@ -73,6 +93,17 @@ function build(
   sockets: readonly CosmeticSockets[],
   unlocks: ReadonlySet<number> | undefined,
 ): FashionOptions {
+  const unlockKey = unlocks ?? NO_UNLOCKS;
+  const byUnlocks = optionsCache(manifest);
+  let byKey = byUnlocks.get(unlockKey);
+  if (!byKey) {
+    byKey = new Map();
+    byUnlocks.set(unlockKey, byKey);
+  }
+  const key = cacheKey(sockets);
+  const cached = byKey.get(key);
+  if (cached) return cached;
+
   const out: FashionOptions = { ornaments: [], exoticOrnaments: [], shaders: [] };
   const seenHash = new Set<number>();
   // Reissues share a name and icon under a new hash; one cell each is enough.
@@ -97,6 +128,7 @@ function build(
   out.ornaments.sort(byName);
   out.exoticOrnaments.sort(byName);
   out.shaders.sort(byName);
+  byKey.set(key, out);
   return out;
 }
 

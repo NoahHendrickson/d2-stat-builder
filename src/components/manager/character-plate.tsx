@@ -26,7 +26,7 @@ import type { InventoryItem, ManagerCharacter, ManagerInventory } from "@/lib/in
 import { iconTint } from "@/lib/inventory/emblem-tint";
 import type { Manifest } from "@/lib/manifest/load";
 import { statIconsFromManifest } from "@/lib/manifest/stat-icons";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { cn } from "@/lib/utils";
 import { useStoreValue } from "@/lib/value-store";
 import { SetBonusChip } from "@/components/loadouts/loadout-row-details";
@@ -53,8 +53,7 @@ export function useCharacterSetup(inventory: ManagerInventory): {
   compare: (a: InventoryItem, b: InventoryItem) => number;
   postmasterCapacity: number;
 } {
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestQuery().data;
   const statIcons = useMemo(() => statIconsFromManifest(manifest), [manifest]);
   const compare = useItemComparator();
   return {
@@ -157,6 +156,9 @@ export function CharacterNameplate({
   );
 }
 
+/** Cached dominant tint per emblem icon URL so switching layouts/routes doesn't re-decode canvas pixels. */
+const emblemTintCache = new Map<string, string>();
+
 /**
  * The strip across a character row, drawn like the game's roster nameplates: the emblem's
  * square icon filling the strip's height at its left, the strip tinted a dark shade of the
@@ -179,11 +181,12 @@ export function CharacterStrip({
   const race = RACE_NAMES[character.raceType];
   const fallbackColor = emblemColorCss(character);
   const iconSrc = character.emblemPath ? `${BUNGIE_IMAGE_BASE}${character.emblemPath}` : undefined;
+  const cachedColor = iconSrc ? emblemTintCache.get(iconSrc) : undefined;
   // A tint read from an earlier emblem's icon doesn't carry over when the emblem changes.
-  const stripColor = (tint?.src === iconSrc ? tint?.color : undefined) ?? fallbackColor;
+  const stripColor = cachedColor ?? (tint?.src === iconSrc ? tint?.color : undefined) ?? fallbackColor;
 
   useEffect(() => {
-    if (!iconSrc) return;
+    if (!iconSrc || emblemTintCache.has(iconSrc)) return;
     // The tint is read off a copy loaded with anonymous CORS (canvas pixels need it). The
     // visible icon loads without it, so a response missing the CORS header only loses
     // the tint, never the icon.
@@ -191,7 +194,10 @@ export function CharacterStrip({
     img.crossOrigin = "anonymous";
     img.onload = () => {
       const color = iconTint(img);
-      if (color) setTint({ src: iconSrc, color });
+      if (color) {
+        emblemTintCache.set(iconSrc, color);
+        setTint({ src: iconSrc, color });
+      }
     };
     img.src = iconSrc;
     return () => {
