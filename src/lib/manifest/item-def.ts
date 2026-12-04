@@ -238,12 +238,48 @@ export function projectItemDef(def: DestinyInventoryItemDefinition): ItemDef {
 /**
  * The inventory manager's projection for items the app otherwise doesn't read
  * (weapons, ghosts, ships, consumables, …): enough to draw and sort a tile. Sockets,
- * stats, perks, and flavor text are dropped — they would roughly double the ~5 MB
- * these items add to the cache.
+ * stats, perks, and flavor text are dropped — projected directly without first
+ * allocating those nested arrays and throwing them away.
  */
 export function projectItemDefLean(def: DestinyInventoryItemDefinition): ItemDef {
-  const { sockets: _sockets, tooltipNotifications: _notes, ...rest } = projectItemDef(def);
-  void _sockets;
-  void _notes;
-  return { ...rest, flavorText: "", investmentStats: [], perks: [] };
+  const out: Writable<ItemDef> = {
+    ...pick(def, TOP_KEYS),
+    flavorText: "",
+    displayProperties: pick(def.displayProperties ?? {}, [
+      "name",
+      "icon",
+      "description",
+    ]) as ItemDef["displayProperties"],
+    investmentStats: [],
+    perks: [],
+  };
+  if (def.inventory) {
+    out.inventory = pick(def.inventory, ["bucketTypeHash", "tierType", "recipeItemHash"]);
+  }
+  if (def.equippingBlock) {
+    out.equippingBlock = pick(def.equippingBlock, ["equipableItemSetHash", "ammoType"]);
+  }
+  if (def.plug) {
+    const plug: Writable<ItemDefPlug> = {
+      ...pick(def.plug, [
+        "plugCategoryIdentifier",
+        "insertionMaterialRequirementHash",
+        "isDummyPlug",
+      ]),
+      insertionRules: (def.plug.insertionRules ?? []).map((r) =>
+        pick(r, ["failureMessage"]),
+      ),
+    };
+    if (def.plug.energyCost) {
+      plug.energyCost = pick(def.plug.energyCost, ["energyCost"]);
+    }
+    out.plug = plug;
+  }
+  if (def.quality) {
+    out.quality = pick(def.quality, [
+      "currentVersion",
+      "displayVersionWatermarkIcons",
+    ]);
+  }
+  return out;
 }

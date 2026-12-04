@@ -81,6 +81,17 @@ const FADE_MS = 200;
  */
 export function LoadingScreen() {
   const pathname = usePathname();
+  const [dismissed, setDismissed] = useState(false);
+  const dismiss = useCallback(() => setDismissed(true), []);
+
+  // Ungated routes (/weapons, /settings, /components*) never wait for gear, and once the
+  // initial startup overlay has been dismissed, unmount all query observers for good.
+  if (dismissed || UNGATED_PATHS.has(pathname)) return null;
+
+  return <LoadingScreenObserver onDismiss={dismiss} />;
+}
+
+function LoadingScreenObserver({ onDismiss }: { onDismiss: () => void }) {
   const session = useSession();
   const manifestStatus = useManifest();
   const armory = useArmory();
@@ -96,19 +107,23 @@ export function LoadingScreen() {
 
   // "up" while the overlay covers a load, "gone" once that load is over (for good:
   // later refetches never bring it back). The finish (sweep and fade) only plays for an
-  // overlay that was up: when the data lands while the player is on an ungated view, or
-  // behind an error card, showing it then would flash the loader over a ready app.
-  const gated = !UNGATED_PATHS.has(pathname);
+  // overlay that was up: when the data lands behind an error card, showing it then would
+  // flash the loader over a ready app.
   const [stage, setStage] = useState<"idle" | "up" | "gone">(
-    gated && view.phase === "loading" ? "up" : "idle",
+    view.phase === "loading" ? "up" : "idle",
   );
   let next = stage;
   if (stage !== "gone") {
-    if (view.phase === "done") next = gated && stage === "up" ? "up" : "gone";
-    else next = gated && view.phase === "loading" ? "up" : "idle";
+    if (view.phase === "done") next = stage === "up" ? "up" : "gone";
+    else next = view.phase === "loading" ? "up" : "idle";
   }
   if (next !== stage) setStage(next);
-  const dismiss = useCallback(() => setStage("gone"), []);
+
+  // Once the load finished without ever showing (e.g. navigated from an ungated route
+  // after data was already cached), unmount this observer cleanly.
+  useEffect(() => {
+    if (next === "gone") onDismiss();
+  }, [next, onDismiss]);
 
   if (next !== "up") return null;
 
@@ -117,7 +132,7 @@ export function LoadingScreen() {
       target={view.target}
       message={view.message}
       done={view.phase === "done"}
-      onGone={dismiss}
+      onGone={onDismiss}
     />
   );
 }

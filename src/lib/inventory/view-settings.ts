@@ -179,6 +179,20 @@ export function parseViewSettings(raw: string | null, newBrowser: boolean): View
 
 export const viewSettings = createValueStore<ViewSettings>(DEFAULT_VIEW);
 
+function sameViewSettings(a: ViewSettings, b: ViewSettings): boolean {
+  return (
+    a.weaponGroup === b.weaponGroup &&
+    a.armorGroup === b.armorGroup &&
+    a.vaultTab === b.vaultTab &&
+    a.layout === b.layout &&
+    a.characterColumns === b.characterColumns &&
+    a.tileSize === b.tileSize &&
+    a.showOrnaments === b.showOrnaments &&
+    a.sort.length === b.sort.length &&
+    a.sort.every((k, i) => k === b.sort[i])
+  );
+}
+
 /** Read the saved settings (call once the page is in the browser). */
 export function loadViewSettings() {
   let raw: string | null;
@@ -186,10 +200,17 @@ export function loadViewSettings() {
     raw = localStorage.getItem(STORAGE_KEY);
   } catch {
     // Blocked storage: no telling whether this browser is new, so it keeps what it had.
-    viewSettings.set(SAVED_VIEW_FALLBACK);
+    if (!sameViewSettings(viewSettings.get(), SAVED_VIEW_FALLBACK)) {
+      viewSettings.set(SAVED_VIEW_FALLBACK);
+    }
     return;
   }
-  viewSettings.set(parseViewSettings(raw, !browserPredates(LEGACY_DEFAULT_SINCE)));
+  const next = parseViewSettings(raw, !browserPredates(LEGACY_DEFAULT_SINCE));
+  // Guard against <Activity> route revisits re-running useLayoutEffect and notifying
+  // every vault/character subscriber with a fresh structurally-equal object.
+  if (!sameViewSettings(viewSettings.get(), next)) {
+    viewSettings.set(next);
+  }
 }
 
 export function setViewSettings(next: ViewSettings) {

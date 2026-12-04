@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { GuardedLink } from "@/components/guarded-link";
 import { usePathname } from "next/navigation";
@@ -168,7 +168,7 @@ function useArmoryAccount() {
     window.location.assign("/");
   };
 
-  const pieces = data?.pieces ?? [];
+  const pieces = data?.pieces;
   const refreshLabel = isProvisional
     ? "Refreshing from Bungie…"
     : isFetching
@@ -176,6 +176,11 @@ function useArmoryAccount() {
       : refreshSucceeded
         ? "Refreshed"
         : "Refresh gear";
+
+  const exotics = useMemo(
+    () => (pieces ? pieces.filter((p) => p.isExotic).length : 0),
+    [pieces],
+  );
 
   return {
     authed: session.data?.authenticated ?? false,
@@ -188,8 +193,8 @@ function useArmoryAccount() {
     refreshSucceeded,
     handleRefresh,
     handleSignOut,
-    pieces,
-    exotics: pieces.filter((p) => p.isExotic).length,
+    pieces: pieces ?? [],
+    exotics,
     armorState: (isLoading
       ? "loading"
       : isError

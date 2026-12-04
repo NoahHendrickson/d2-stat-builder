@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { Roll } from "@/lib/weapons/pick-slots";
 import type { PerkRef } from "@/lib/weapons/types";
@@ -21,7 +21,7 @@ const wholeNumber = new Intl.NumberFormat("en-US");
  * the start), and once "See perks" is pressed, choosing one picks its perks
  * straight away.
  */
-export function DpsSetups({
+export const DpsSetups = memo(function DpsSetups({
   setups,
   rolls,
   perks,
@@ -186,7 +186,7 @@ export function DpsSetups({
       )}
     </div>
   );
-}
+});
 
 /** One DPS number, larger, under its label; the label's title spells it out. */
 function DpsFigure({

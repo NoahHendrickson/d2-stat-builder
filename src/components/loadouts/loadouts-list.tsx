@@ -2,6 +2,7 @@
 
 import { TooltipLabel } from "@/components/ui/tooltip";
 import {
+  memo,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -278,21 +279,8 @@ export function LoadoutsList({
   );
   const allShownPicked = shown.length > 0 && pickedShown.length === shown.length;
 
-  // Rows are virtualized against the section's own scroller: only the visible slice
-  // (plus overscan) resolves items and renders, however long the list gets.
-  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
-  const virtualizer = useVirtualizer({
-    count: shown.length,
-    getScrollElement: () => scrollEl,
-    estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
-    overscan: 6,
-    gap: ROW_GAP_PX,
-    getItemKey: (index) => shown[index].id,
-  });
-
   // The name column (wide screens only) beside the cards.
   const showIndex = useMinWidth(1024);
-  const { currentId, jumpTo } = useCurrentRow(virtualizer, shown, showIndex);
 
   // Row callbacks take the loadout as an argument and are memoized so the rows
   // (React.memo) only re-render when their own data changes.
@@ -496,12 +484,22 @@ export function LoadoutsList({
 
   const sortLabel =
     LOADOUT_LIST_SORT_OPTIONS.find((o) => o.key === sortKey)?.label ?? "Sort";
-  const classOptions = ownedClasses.map((c) => ({ value: c, label: CLASS_NAMES[c] }));
-  const setOptions = setBonusOptions.map((o) => ({ value: o.hash, label: o.name, count: o.count }));
-  const tagOptions = [...new Set([...hashtags, ...tagFilter])].map((t) => ({
-    value: t,
-    label: `#${t}`,
-  }));
+  const classOptions = useMemo(
+    () => ownedClasses.map((c) => ({ value: c, label: CLASS_NAMES[c] })),
+    [ownedClasses],
+  );
+  const setOptions = useMemo(
+    () => setBonusOptions.map((o) => ({ value: o.hash, label: o.name, count: o.count })),
+    [setBonusOptions],
+  );
+  const tagOptions = useMemo(
+    () =>
+      [...new Set([...hashtags, ...tagFilter])].map((t) => ({
+        value: t,
+        label: `#${t}`,
+      })),
+    [hashtags, tagFilter],
+  );
   const countLabel = loadouts.isPending
     ? "Loading…"
     : shown.length === all.length
@@ -698,92 +696,35 @@ export function LoadoutsList({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 gap-4">
-        {showIndex && (
-          <LoadoutsNameColumn
-            characters={armory.characters}
-            blockedLabel={gearBlockedLabel}
-            equippedOpenId={equipped.openId}
-            onToggleEquipped={equipped.toggle}
-            onCloseEquipped={equipped.close}
-            loadouts={shown}
-            activeId={currentId}
-            onJump={jumpTo}
-          />
-        )}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-          {equipped.data && equipped.label && (
-            <>
-              <EquippedGearCard
-                data={equipped.data}
-                label={equipped.label}
-                pieceMap={pieceMap}
-                weaponMap={weaponMap}
-                manifest={manifest}
-                blockedLabel={gearBlockedLabel}
-                saving={equipped.saving}
-                onSave={() => void equipped.save()}
-                onClose={equipped.close}
-              />
-              {/* Tells the saved loadouts apart from the card above them. */}
-              <h2 className="d2-label mt-7 shrink-0">Loadouts</h2>
-            </>
-          )}
-          {listMessage ? (
-            <p className="text-muted-foreground text-sm">{listMessage}</p>
-          ) : (
-            <div
-              ref={setScrollEl}
-              className="d2-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
-            >
-              <div
-                className="relative w-full"
-                style={{ height: virtualizer.getTotalSize() }}
-              >
-                {virtualizer.getVirtualItems().map((item) => {
-                  const saved = shown[item.index];
-                  return (
-                    <div
-                      key={item.key}
-                      ref={virtualizer.measureElement}
-                      data-index={item.index}
-                      className="absolute top-0 left-0 w-full"
-                      style={{ transform: `translateY(${item.start}px)` }}
-                    >
-                      <LoadoutRow
-                        saved={saved}
-                        open={expanded.has(saved.id)}
-                        onToggle={toggleExpanded}
-                        pieceMap={pieceMap}
-                        weaponMap={weaponMap}
-                        weapons={armory.weapons}
-                        fashionUnlocks={armory.fashionUnlocks}
-                        provisional={provisional}
-                        setRunning={setRun !== null}
-                        manifest={manifest}
-                        characters={armory.characters}
-                        statIcons={statIcons}
-                        balancedTuningIcon={balancedTuningIcon}
-                        now={now}
-                        onEdit={openEdit}
-                        onDuplicate={duplicateLoadout}
-                        onDelete={openDelete}
-                        onShare={shareLoadout}
-                        onOptimize={optimizeLoadout}
-                        onArmoryChanged={onArmoryChanged}
-                        allTags={hashtags}
-                        onSetTag={setLoadoutTag}
-                        selected={selecting ? picked.has(saved.id) : undefined}
-                        onSelect={togglePicked}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+      <LoadoutsScrollBody
+        showIndex={showIndex}
+        armory={armory}
+        gearBlockedLabel={gearBlockedLabel}
+        equipped={equipped}
+        pieceMap={pieceMap}
+        weaponMap={weaponMap}
+        manifest={manifest}
+        listMessage={listMessage}
+        shown={shown}
+        expanded={expanded}
+        onToggleExpanded={toggleExpanded}
+        provisional={provisional}
+        setRunning={setRun !== null}
+        statIcons={statIcons}
+        balancedTuningIcon={balancedTuningIcon}
+        now={now}
+        onEdit={openEdit}
+        onDuplicate={duplicateLoadout}
+        onDelete={openDelete}
+        onShare={shareLoadout}
+        onOptimize={optimizeLoadout}
+        onArmoryChanged={onArmoryChanged}
+        allTags={hashtags}
+        onSetTag={setLoadoutTag}
+        selecting={selecting}
+        picked={picked}
+        onSelect={togglePicked}
+      />
 
       <LoadoutEditorDrawer
         open={dialog.kind === "edit"}
@@ -886,3 +827,166 @@ export function LoadoutsList({
     </div>
   );
 }
+
+/**
+ * Owns the row virtualizer and active-row tracking so scrolling only re-renders the
+ * virtualized viewport and name column, never the filter toolbar or modal dialogs above.
+ */
+const LoadoutsScrollBody = memo(function LoadoutsScrollBody({
+  showIndex,
+  armory,
+  gearBlockedLabel,
+  equipped,
+  pieceMap,
+  weaponMap,
+  manifest,
+  listMessage,
+  shown,
+  expanded,
+  onToggleExpanded,
+  provisional,
+  setRunning,
+  statIcons,
+  balancedTuningIcon,
+  now,
+  onEdit,
+  onDuplicate,
+  onDelete,
+  onShare,
+  onOptimize,
+  onArmoryChanged,
+  allTags,
+  onSetTag,
+  selecting,
+  picked,
+  onSelect,
+}: {
+  showIndex: boolean;
+  armory: Armory;
+  gearBlockedLabel: string | undefined;
+  equipped: ReturnType<typeof useEquippedGear>;
+  pieceMap: ReadonlyMap<string, Armory["pieces"][number]>;
+  weaponMap: ReadonlyMap<string, NonNullable<Armory["weapons"]>[number]>;
+  manifest: Manifest;
+  listMessage: string | null;
+  shown: readonly SavedLoadout[];
+  expanded: ReadonlySet<string>;
+  onToggleExpanded: (id: string) => void;
+  provisional: boolean;
+  setRunning: boolean;
+  statIcons: ReturnType<typeof statIconsFromManifest>;
+  balancedTuningIcon: string | undefined;
+  now: number;
+  onEdit: (saved: SavedLoadout) => void;
+  onDuplicate: (saved: SavedLoadout) => void;
+  onDelete: (saved: SavedLoadout) => void;
+  onShare: (saved: SavedLoadout) => void;
+  onOptimize: (saved: SavedLoadout) => void;
+  onArmoryChanged: () => void;
+  allTags: readonly string[];
+  onSetTag: (saved: SavedLoadout, tag: string, present: boolean) => void;
+  selecting: boolean;
+  picked: ReadonlySet<string>;
+  onSelect: (id: string) => void;
+}) {
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: shown.length,
+    getScrollElement: () => scrollEl,
+    estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
+    overscan: 6,
+    gap: ROW_GAP_PX,
+    getItemKey: (index) => shown[index].id,
+  });
+  const { currentId, jumpTo } = useCurrentRow(virtualizer, shown, showIndex);
+
+  return (
+    <div className="flex min-h-0 flex-1 gap-4">
+      {showIndex && (
+        <LoadoutsNameColumn
+          characters={armory.characters}
+          blockedLabel={gearBlockedLabel}
+          equippedOpenId={equipped.openId}
+          onToggleEquipped={equipped.toggle}
+          onCloseEquipped={equipped.close}
+          loadouts={shown}
+          activeId={currentId}
+          onJump={jumpTo}
+        />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        {equipped.data && equipped.label && (
+          <>
+            <EquippedGearCard
+              data={equipped.data}
+              label={equipped.label}
+              pieceMap={pieceMap}
+              weaponMap={weaponMap}
+              manifest={manifest}
+              blockedLabel={gearBlockedLabel}
+              saving={equipped.saving}
+              onSave={() => void equipped.save()}
+              onClose={equipped.close}
+            />
+            {/* Tells the saved loadouts apart from the card above them. */}
+            <h2 className="d2-label mt-7 shrink-0">Loadouts</h2>
+          </>
+        )}
+        {listMessage ? (
+          <p className="text-muted-foreground text-sm">{listMessage}</p>
+        ) : (
+          <div
+            ref={setScrollEl}
+            className="d2-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+          >
+            <div
+              className="relative w-full"
+              style={{ height: virtualizer.getTotalSize() }}
+            >
+              {virtualizer.getVirtualItems().map((item) => {
+                const saved = shown[item.index];
+                return (
+                  <div
+                    key={item.key}
+                    ref={virtualizer.measureElement}
+                    data-index={item.index}
+                    className="absolute top-0 left-0 w-full"
+                    style={{ transform: `translateY(${item.start}px)` }}
+                  >
+                    <LoadoutRow
+                      saved={saved}
+                      open={expanded.has(saved.id)}
+                      onToggle={onToggleExpanded}
+                      pieceMap={pieceMap}
+                      weaponMap={weaponMap}
+                      weapons={armory.weapons}
+                      fashionUnlocks={armory.fashionUnlocks}
+                      provisional={provisional}
+                      setRunning={setRunning}
+                      manifest={manifest}
+                      characters={armory.characters}
+                      statIcons={statIcons}
+                      balancedTuningIcon={balancedTuningIcon}
+                      now={now}
+                      onEdit={onEdit}
+                      onDuplicate={onDuplicate}
+                      onDelete={onDelete}
+                      onShare={onShare}
+                      onOptimize={onOptimize}
+                      onArmoryChanged={onArmoryChanged}
+                      allTags={allTags}
+                      onSetTag={onSetTag}
+                      selected={selecting ? picked.has(saved.id) : undefined}
+                      onSelect={onSelect}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});

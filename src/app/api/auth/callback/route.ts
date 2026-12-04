@@ -33,9 +33,12 @@ export async function GET(req: NextRequest) {
   try {
     const tokens = await exchangeCode(code);
 
-    // Resolve the user's Destiny memberships for display + later GetProfile calls.
+    // Resolve the user's Destiny memberships for display + later GetProfile calls in parallel.
     const http = createBungieHttp(tokens.accessToken);
-    const membership = await getMembershipDataForCurrentUser(http);
+    const [membership, resolvedAccount] = await Promise.all([
+      getMembershipDataForCurrentUser(http),
+      resolveDestinyAccount(http, tokens.membershipId).catch(() => undefined),
+    ]);
     const data = membership.Response;
     const memberships = data?.destinyMemberships ?? [];
     const primary =
@@ -44,7 +47,7 @@ export async function GET(req: NextRequest) {
     // The membership list can lead with an account that has no D2 profile; fall back to
     // the list pick only if Bungie can't answer LinkedProfiles.
     const account =
-      (await resolveDestinyAccount(http, tokens.membershipId).catch(() => undefined)) ??
+      resolvedAccount ??
       (primary ? { membershipId: primary.membershipId, membershipType: primary.membershipType } : undefined);
 
     const user: SessionUser = {

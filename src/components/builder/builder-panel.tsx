@@ -11,7 +11,7 @@ import {
 import dynamic from "next/dynamic";
 import { useSession } from "@/lib/auth/use-session";
 import { useArmory } from "@/lib/armory/use-armory";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestData } from "@/lib/manifest/use-manifest";
 import { useOptimizer } from "@/lib/optimizer/use-optimizer";
 import { useSmoothedProgress } from "@/lib/use-smoothed-progress";
 import { availableSets, makeableSetReqs, toggleSetReq } from "@/lib/armory/sets";
@@ -155,7 +155,7 @@ export function BuilderPanel({
 }) {
   const session = useSession();
   const armoryQuery = useArmory();
-  const manifestStatus = useManifest();
+  const manifest = useManifestData();
   const {
     run,
     cancel,
@@ -181,8 +181,6 @@ export function BuilderPanel({
   );
 
   const armory = armoryQuery.data;
-  const manifest =
-    manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
 
   // Last session's selections, read once per mount (absent/stale/corrupt → null). Every
   // inventory-independent field initializes from it directly, so the first render is
@@ -1017,15 +1015,31 @@ export function BuilderPanel({
   // build loads into its own class when the account has it, checked against that class's
   // exotics, fragments and sets; whatever is gone is dropped and named in the toast.
   // A save keeps what the tab shows: the resolved exotic and the sets in its list.
+  // Read through a ref at click time so dragging stat sliders on Theoretical doesn't
+  // recreate `getTheoryInputs` -> `savedTheoryBuilds` -> `buildsProps` on every frame.
   const theoryResolvedExotic = theoryResolved.exoticOption?.name ?? null;
   const theorySetMap = theory.setMap;
-  const getTheoryInputs = useCallback(() => {
-    const t = tabs.theoretical;
-    const setReqs = Object.fromEntries(
-      Object.entries(t.setReqs).filter(([hash]) => theorySetMap.has(Number(hash))),
-    ) as Record<number, 2 | 4>;
-    return { classType, builder: theorySnapshot({ ...t, setReqs }, theoryResolvedExotic) };
+  const theoryInputsRef = useRef({
+    classType,
+    theoretical: tabs.theoretical,
+    exotic: theoryResolvedExotic,
+    setMap: theorySetMap,
+  });
+  useEffect(() => {
+    theoryInputsRef.current = {
+      classType,
+      theoretical: tabs.theoretical,
+      exotic: theoryResolvedExotic,
+      setMap: theorySetMap,
+    };
   }, [classType, tabs.theoretical, theoryResolvedExotic, theorySetMap]);
+  const getTheoryInputs = useCallback(() => {
+    const { classType: c, theoretical: t, exotic, setMap: sm } = theoryInputsRef.current;
+    const setReqs = Object.fromEntries(
+      Object.entries(t.setReqs).filter(([hash]) => sm.has(Number(hash))),
+    ) as Record<number, 2 | 4>;
+    return { classType: c, builder: theorySnapshot({ ...t, setReqs }, exotic) };
+  }, []);
   const loadTheoryBuild = useCallback(
     (build: SavedTheoryBuild) => {
       if (!armory || !manifest || classType === null) return;

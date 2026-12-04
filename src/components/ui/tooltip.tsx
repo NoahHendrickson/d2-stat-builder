@@ -13,15 +13,43 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 
 import { cn } from "@/lib/utils";
 
+type TooltipContentOptions = Pick<
+  TooltipPrimitive.Positioner.Props,
+  "align" | "alignOffset" | "side" | "sideOffset"
+> & {
+  className?: string;
+};
+
+type SharedTooltipPayload =
+  | ReactNode
+  | {
+      readonly __sharedTooltip: true;
+      content: ReactNode | (() => ReactNode);
+      options?: TooltipContentOptions;
+    };
+
+function isRichPayload(
+  payload: SharedTooltipPayload,
+): payload is Extract<SharedTooltipPayload, { readonly __sharedTooltip: true }> {
+  return (
+    typeof payload === "object" &&
+    payload !== null &&
+    "__sharedTooltip" in payload
+  );
+}
+
 /** Shared detached-trigger handle for all `TooltipLabel`s under `TooltipProvider`. */
-const SharedTooltipHandleContext = createContext<TooltipPrimitive.Handle<ReactNode> | null>(null);
+const SharedTooltipHandleContext =
+  createContext<TooltipPrimitive.Handle<SharedTooltipPayload> | null>(null);
 
 function TooltipProvider({
   delay = 150,
   children,
   ...props
 }: TooltipPrimitive.Provider.Props) {
-  const [sharedHandle] = useState(() => TooltipPrimitive.createHandle<ReactNode>());
+  const [sharedHandle] = useState(() =>
+    TooltipPrimitive.createHandle<SharedTooltipPayload>(),
+  );
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
@@ -35,7 +63,18 @@ function TooltipProvider({
           handle={sharedHandle}
           disableHoverablePopup
         >
-          {({ payload }) => (payload ? <TooltipContent>{payload}</TooltipContent> : null)}
+          {({ payload }) => {
+            if (!payload) return null;
+            if (isRichPayload(payload)) {
+              const rendered =
+                typeof payload.content === "function"
+                  ? payload.content()
+                  : payload.content;
+              if (!rendered) return null;
+              return <TooltipContent {...payload.options}>{rendered}</TooltipContent>;
+            }
+            return <TooltipContent>{payload}</TooltipContent>;
+          }}
         </TooltipPrimitive.Root>
       </SharedTooltipHandleContext>
     </TooltipPrimitive.Provider>
@@ -204,17 +243,31 @@ function TooltipContent({
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };
 
-/** Shares hover/focus descriptions; disabled controls get a focusable wrapper. */
+/**
+ * Shares hover/focus descriptions through `TooltipProvider`'s single detached Root;
+ * disabled controls get a focusable wrapper. Accepts a lazy `() => ReactNode` so
+ * rich tooltips (e.g. perk cards) aren't built until the trigger is actually hovered.
+ */
 function TooltipLabel({
   children,
   label,
   delay,
   disabled = false,
+  side,
+  sideOffset,
+  align,
+  alignOffset,
+  contentClassName,
 }: {
   children: ReactElement;
-  label: ReactNode;
+  label: ReactNode | (() => ReactNode);
   delay?: number;
   disabled?: boolean;
+  side?: TooltipPrimitive.Positioner.Props["side"];
+  sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
+  align?: TooltipPrimitive.Positioner.Props["align"];
+  alignOffset?: TooltipPrimitive.Positioner.Props["alignOffset"];
+  contentClassName?: string;
 }) {
   const sharedHandle = use(SharedTooltipHandleContext);
   if (!label) return children;
@@ -230,13 +283,27 @@ function TooltipLabel({
     children
   );
 
+  const hasOptions =
+    side !== undefined ||
+    sideOffset !== undefined ||
+    align !== undefined ||
+    alignOffset !== undefined ||
+    contentClassName !== undefined;
+  const options: TooltipContentOptions | undefined = hasOptions
+    ? { side, sideOffset, align, alignOffset, className: contentClassName }
+    : undefined;
+
   // Under TooltipProvider, reuse the single shared Tooltip.Root via detached triggers
   // instead of mounting a full Root/Portal/Positioner/Popup per tooltip (~350+ on /).
   if (sharedHandle) {
+    const payload: SharedTooltipPayload =
+      typeof label === "function" || options
+        ? { __sharedTooltip: true, content: label, options }
+        : label;
     return (
       <TooltipTrigger
         handle={sharedHandle}
-        payload={label}
+        payload={payload}
         render={triggerRender}
         delay={delay}
       />
@@ -246,7 +313,9 @@ function TooltipLabel({
   return (
     <Tooltip>
       <TooltipTrigger render={triggerRender} delay={delay} />
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent {...options}>
+        {typeof label === "function" ? label() : label}
+      </TooltipContent>
     </Tooltip>
   );
 }

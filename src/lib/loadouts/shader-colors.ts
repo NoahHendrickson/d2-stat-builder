@@ -99,6 +99,17 @@ export function colorTags(rgb: Uint8Array, size: number): ShaderColor[] {
 }
 
 const tags = table as Record<string, string>;
+let parsedTagSets: Map<number, ReadonlySet<string>> | undefined;
+
+function tagSetFor(hash: number): ReadonlySet<string> | undefined {
+  if (!parsedTagSets) {
+    parsedTagSets = new Map();
+    for (const [k, v] of Object.entries(tags)) {
+      if (v) parsedTagSets.set(Number(k), new Set(v.split(",")));
+    }
+  }
+  return parsedTagSets.get(hash);
+}
 
 /** The color a search word means, or undefined if it isn't one. */
 export function colorWord(word: string): ShaderColor | undefined {
@@ -122,7 +133,31 @@ export function colorsForPrefix(word: string): ShaderColor[] {
 
 /** Does this shader show `color` (from shader-colors.json)? */
 export function shaderHasColor(hash: number, color: ShaderColor): boolean {
-  return (tags[hash] ?? "").split(",").includes(color);
+  return tagSetFor(hash)?.has(color) ?? false;
+}
+
+/** Pre-parsed word + color-prefix list for matching many shaders against one search query. */
+export function compileShaderQuery(query: string): readonly { word: string; colors: ShaderColor[] }[] {
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => ({ word, colors: colorsForPrefix(word) }));
+}
+
+export function shaderMatchesCompiled(
+  hash: number,
+  name: string,
+  terms: readonly { word: string; colors: ShaderColor[] }[],
+): boolean {
+  if (terms.length === 0) return true;
+  const lower = name.toLowerCase();
+  const colors = tagSetFor(hash);
+  for (const term of terms) {
+    if (lower.includes(term.word)) continue;
+    if (!colors || !term.colors.some((c) => colors.has(c))) return false;
+  }
+  return true;
 }
 
 /**
@@ -130,13 +165,5 @@ export function shaderHasColor(hash: number, color: ShaderColor): boolean {
  * color the shader shows: "pink" or "pin" finds pink shaders, "pink white" ones with both.
  */
 export function shaderMatches(hash: number, name: string, query: string): boolean {
-  const lower = name.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean)
-    .every((word) => {
-      if (lower.includes(word)) return true;
-      return colorsForPrefix(word).some((color) => shaderHasColor(hash, color));
-    });
+  return shaderMatchesCompiled(hash, name, compileShaderQuery(query));
 }

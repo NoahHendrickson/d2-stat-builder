@@ -98,11 +98,31 @@ export interface OptimizerStore {
   retry(): void;
 }
 
+const slotsKeyCache = new WeakMap<OptimizerInput["slots"], string>();
+const inputKeyCache = new WeakMap<OptimizerInput, string>();
+
 /**
  * A query's serialized identity: two inputs with the same key are the same search. The
- * store keys runs and shown results on it.
+ * store keys runs and shown results on it. `slots` (hundreds of pieces) is cached by
+ * identity so editing targets/mods/sets never re-stringifies the armor pool.
  */
-export const queryKey = (input: OptimizerInput): string => JSON.stringify(input);
+export const queryKey = (input: OptimizerInput): string => {
+  let cached = inputKeyCache.get(input);
+  if (cached !== undefined) return cached;
+  let slotsJson = slotsKeyCache.get(input.slots);
+  if (slotsJson === undefined) {
+    slotsJson = JSON.stringify(input.slots);
+    slotsKeyCache.set(input.slots, slotsJson);
+  }
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(input)) {
+    if (v === undefined) continue;
+    parts.push(`${JSON.stringify(k)}:${k === "slots" ? slotsJson : JSON.stringify(v)}`);
+  }
+  cached = `{${parts.join(",")}}`;
+  inputKeyCache.set(input, cached);
+  return cached;
+};
 
 /**
  * Element-wise max of the displayed ceilings and an update. Every ceiling the app

@@ -63,6 +63,23 @@ export function fashionOptionFor(manifest: Manifest, hash: number): FashionOptio
 
 const byName = (a: FashionOption, b: FashionOption) => a.name.localeCompare(b.name);
 
+const NO_UNLOCKS = new Set<number>();
+/** Cached per (manifest, unlocks, plugSet signature) so opening pickers across pieces/cards is instant. */
+const optionsCache = new WeakMap<
+  Manifest,
+  WeakMap<ReadonlySet<number>, Map<string, FashionOptions>>
+>();
+
+function cacheKey(sockets: readonly CosmeticSockets[]): string {
+  let key = "";
+  for (let i = 0; i < sockets.length; i++) {
+    const s = sockets[i];
+    if (i > 0) key += ";";
+    key += `${s.ornament?.plugSetHash ?? ""},${s.shader?.plugSetHash ?? ""}`;
+  }
+  return key;
+}
+
 /**
  * Every unlocked plug the sockets' plug sets list. Plug-set membership already means the
  * right class and slot; the first version leaves out the defaults (offered as their own
@@ -73,6 +90,21 @@ function build(
   sockets: readonly CosmeticSockets[],
   unlocks: ReadonlySet<number> | undefined,
 ): FashionOptions {
+  const unlockKey = unlocks ?? NO_UNLOCKS;
+  let byUnlocks = optionsCache.get(manifest);
+  if (!byUnlocks) {
+    byUnlocks = new WeakMap();
+    optionsCache.set(manifest, byUnlocks);
+  }
+  let byKey = byUnlocks.get(unlockKey);
+  if (!byKey) {
+    byKey = new Map();
+    byUnlocks.set(unlockKey, byKey);
+  }
+  const key = cacheKey(sockets);
+  const cached = byKey.get(key);
+  if (cached) return cached;
+
   const out: FashionOptions = { ornaments: [], exoticOrnaments: [], shaders: [] };
   const seenHash = new Set<number>();
   // Reissues share a name and icon under a new hash; one cell each is enough.
@@ -97,6 +129,7 @@ function build(
   out.ornaments.sort(byName);
   out.exoticOrnaments.sort(byName);
   out.shaders.sort(byName);
+  byKey.set(key, out);
   return out;
 }
 

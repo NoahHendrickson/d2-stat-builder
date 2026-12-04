@@ -1,11 +1,6 @@
 "use client";
 
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipLabel,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { Fragment } from "react";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
 import { ManifestIcon, PlugIcon } from "@/components/loadouts/loadout-icons";
@@ -126,19 +121,26 @@ export function SetBonusChip({
   return (
     <div className={cn("flex shrink-0 items-center gap-1.5", className)}>
       {bonuses.map((b) => (
-        <Tooltip key={`${b.hash}-${b.count}`}>
-          <TooltipTrigger
-            delay={100}
-            render={
-              <span
-                tabIndex={0}
-                aria-label={b.perkName ? `${b.label}: ${b.perkName}` : b.label}
-                className={cn(
-                  "flex shrink-0 items-center justify-center rounded-full border border-foreground/12 bg-[#305f8e] outline-none focus-visible:d2-tile-selected",
-                  small ? "size-7" : "size-10",
-                )}
-              />
-            }
+        <TooltipLabel
+          key={`${b.hash}-${b.count}`}
+          delay={100}
+          contentClassName="grid px-3 py-2.5 text-sm leading-6"
+          label={() => (
+            <>
+              <div>{b.label}</div>
+              {b.perkName && (
+                <div className="text-muted-foreground">{b.perkName}</div>
+              )}
+            </>
+          )}
+        >
+          <span
+            tabIndex={0}
+            aria-label={b.perkName ? `${b.label}: ${b.perkName}` : b.label}
+            className={cn(
+              "flex shrink-0 items-center justify-center rounded-full border border-foreground/12 bg-[#305f8e] outline-none focus-visible:d2-tile-selected",
+              small ? "size-7" : "size-10",
+            )}
           >
             <ManifestIcon
               icon={b.icon}
@@ -146,14 +148,8 @@ export function SetBonusChip({
               size={small ? 16 : 24}
               showTooltip={false}
             />
-          </TooltipTrigger>
-          <TooltipContent className="grid px-3 py-2.5 text-sm leading-6">
-            <div>{b.label}</div>
-            {b.perkName && (
-              <div className="text-muted-foreground">{b.perkName}</div>
-            )}
-          </TooltipContent>
-        </Tooltip>
+          </span>
+        </TooltipLabel>
       ))}
     </div>
   );

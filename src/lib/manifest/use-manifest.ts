@@ -28,40 +28,21 @@ export const MANIFEST_KEY = ["manifest"];
 const PROGRESS_KEY = ["manifest-progress"];
 const UPDATING_KEY = ["manifest-updating"];
 
-/**
- * Loads the Destiny manifest once per page session via the shared query cache,
- * so every subscriber sees the same status and download progress. Gated on an
- * authenticated session: signed-out visitors never fetch game data.
- */
-export function useManifest(): ManifestStatus {
+/** Shared query options for the immutable session manifest (no progress/updating subscriptions). */
+export function useManifestQuery() {
   const session = useSession();
   const enabled = Boolean(session.data?.authenticated);
   const queryClient = useQueryClient();
 
-  // Subscribe-only view of download progress; written from the query function.
-  const progress = useQuery<ManifestProgress>({
-    queryKey: PROGRESS_KEY,
-    queryFn: skipToken,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-
-  const updating = useQuery<boolean>({
-    queryKey: UPDATING_KEY,
-    queryFn: skipToken,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-
-  const manifest = useQuery<Manifest>({
+  return useQuery<Manifest>({
     queryKey: MANIFEST_KEY,
     enabled,
     // The manifest is version-stamped and immutable for the page session:
-    // never refetch, never garbage-collect. A failed load surfaces as an
-    // error status and refetches on the next mount.
+    // never refetch, never garbage-collect, never deep-diff multi-MB tables.
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
+    structuralSharing: false,
     queryFn: () =>
       loadManifest({
         onProgress: (message, fraction) => {
@@ -81,6 +62,39 @@ export function useManifest(): ManifestStatus {
         },
       }),
   });
+}
+
+/**
+ * Data-only subscriber for the loaded Destiny manifest. Unlike `useManifest()`, this does
+ * not subscribe to download progress or background-revalidation flags, so consumers don't
+ * re-render on every progress tick during cold loads.
+ */
+export function useManifestData(): Manifest | undefined {
+  return useManifestQuery().data;
+}
+
+/**
+ * Loads the Destiny manifest once per page session via the shared query cache,
+ * so every subscriber sees the same status and download progress. Gated on an
+ * authenticated session: signed-out visitors never fetch game data.
+ */
+export function useManifest(): ManifestStatus {
+  // Subscribe-only view of download progress; written from the query function.
+  const progress = useQuery<ManifestProgress>({
+    queryKey: PROGRESS_KEY,
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+
+  const updating = useQuery<boolean>({
+    queryKey: UPDATING_KEY,
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+
+  const manifest = useManifestQuery();
 
   if (manifest.data) {
     return { state: "ready", manifest: manifest.data, updating: updating.data ?? false };

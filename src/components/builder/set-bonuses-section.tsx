@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Search01Icon } from "@hugeicons/core-free-icons";
@@ -34,7 +34,7 @@ const SetGridDialog = dynamic(
  * roll-grid modal every row's grid button opens (on that row's set), and under them the
  * legacy raid sets (Builds only).
  */
-export function SetBonusesSection({
+export const SetBonusesSection = memo(function SetBonusesSection({
   sets,
   setReqs,
   onToggleSet,
@@ -112,25 +112,30 @@ export function SetBonusesSection({
   const [raidsToggled, setRaidsOpen] = useState<boolean | null>(null);
   const raidsOpen = raidsToggled ?? Object.keys(raidReqs).length > 0;
 
-  // The grid's set pickers follow the list's order — pinned first, each group in the
-  // chosen sort — but ignore its search and filters, so every set stays reachable.
-  const gridSets = useMemo(() => {
-    const sorted = sortSets(sets, sort);
-    return [
-      ...sorted.filter((s) => pinned.has(s.setHash)),
-      ...sorted.filter((s) => !pinned.has(s.setHash)),
-    ];
-  }, [sets, sort, pinned]);
-  const archetypes = useMemo(() => (manifest ? getArchetypes(manifest) : []), [manifest]);
-  const getSlotIcons = useSetSlotIcons(manifest, classType);
-
-  // One grid modal for the whole list; mounted from its first open on (lazy chunk).
+  // One grid modal for the whole list, rendered closed from mount so the dynamic chunk
+  // resolves in the background instead of stalling ~300ms on the first click (Base UI's
+  // DialogPortal keeps SetGridBody unmounted while closed).
   const [grid, setGrid] = useState<{ open: boolean; setHash: number } | null>(null);
   const openGrid = useCallback((setHash: number) => setGrid({ open: true, setHash }), []);
   const onGridOpenChange = useCallback(
     (open: boolean) => setGrid((g) => (g ? { ...g, open } : g)),
     [],
   );
+
+  // The grid's set pickers follow the list's order — pinned first, each group in the
+  // chosen sort — but ignore its search and filters, so every set stays reachable.
+  // Skip sorting while the dialog has never been opened or is closed.
+  const gridOpen = grid?.open ?? false;
+  const gridSets = useMemo(() => {
+    if (!gridOpen) return [];
+    const sorted = sortSets(sets, sort);
+    return [
+      ...sorted.filter((s) => pinned.has(s.setHash)),
+      ...sorted.filter((s) => !pinned.has(s.setHash)),
+    ];
+  }, [gridOpen, sets, sort, pinned]);
+  const archetypes = useMemo(() => (manifest ? getArchetypes(manifest) : []), [manifest]);
+  const getSlotIcons = useSetSlotIcons(manifest, classType);
 
   const row = (s: ArmorSetInfo, isPinned: boolean) => (
     <SetRow
@@ -213,18 +218,16 @@ export function SetBonusesSection({
           classType={classType}
         />
       )}
-      {grid && (
-        <SetGridDialog
-          open={grid.open}
-          onOpenChange={onGridOpenChange}
-          initialSetHash={grid.setHash}
-          sets={gridSets}
-          pieces={pieces}
-          archetypes={archetypes}
-          statIcons={statIcons}
-          getSlotIcons={getSlotIcons}
-        />
-      )}
+      <SetGridDialog
+        open={grid?.open ?? false}
+        onOpenChange={onGridOpenChange}
+        initialSetHash={grid?.setHash ?? 0}
+        sets={gridSets}
+        pieces={pieces}
+        archetypes={archetypes}
+        statIcons={statIcons}
+        getSlotIcons={getSlotIcons}
+      />
     </>
   );
-}
+});

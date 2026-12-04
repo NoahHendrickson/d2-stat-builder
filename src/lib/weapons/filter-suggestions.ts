@@ -1,5 +1,5 @@
 import { expandWeaponQueryAliases } from "./aliases";
-import { matchRank } from "./rank";
+import { matchRank, matchRankPrecomputed, splitRankWords } from "./rank";
 import type { FacetOption } from "./search";
 import { PATTERN_VALUES } from "./query-language";
 import { FILTERS, type WeaponSearchState } from "./search-state";
@@ -163,15 +163,45 @@ function suggestBounds(
   });
 }
 
+const suggestionCollator = new Intl.Collator();
+const precomputedLabelCache = new WeakMap<
+  FilterValue,
+  { lower: string; words: string[] }
+>();
+
+function precomputedLabel(value: FilterValue) {
+  let entry = precomputedLabelCache.get(value);
+  if (!entry) {
+    const lower = value.label.toLowerCase();
+    entry = { lower, words: splitRankWords(lower) };
+    precomputedLabelCache.set(value, entry);
+  }
+  return entry;
+}
+
+function appliedMap(params: URLSearchParams): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const [k, v] of params.entries()) {
+    let set = map.get(k);
+    if (!set) {
+      set = new Set();
+      map.set(k, set);
+    }
+    set.add(v);
+  }
+  return map;
+}
+
 function isApplied(params: URLSearchParams, value: FilterValue): boolean {
   return params.getAll(value.param).includes(value.value);
 }
 
 /** Best rank of a label against the query or its shorthand expansion ("hc"). */
-function rankLabel(label: string, query: string, expanded: string) {
-  const direct = matchRank(label, query);
-  if (expanded === query.toLowerCase()) return direct;
-  const alias = matchRank(label, expanded);
+function rankValue(value: FilterValue, lower: string, expanded: string) {
+  const { lower: labelLower, words } = precomputedLabel(value);
+  const direct = matchRankPrecomputed(labelLower, words, lower);
+  if (expanded === lower) return direct;
+  const alias = matchRankPrecomputed(labelLower, words, expanded);
   if (direct == null) return alias;
   return alias == null ? direct : Math.min(direct, alias);
 }
@@ -188,17 +218,19 @@ export function suggestFilters(
   const bounds = suggestBounds(index, q, params);
   const lower = q.toLowerCase();
   const expanded = expandWeaponQueryAliases(lower);
+  const applied = appliedMap(params);
   const scored: {
     suggestion: FilterSuggestion;
     rank: number;
     priority: number;
   }[] = [];
   index.forEach(({ category, values }, priority) => {
+    const maxRank = category.maxRank ?? 2;
     for (const value of values) {
-      if (isApplied(params, value)) continue;
-      const rank = rankLabel(value.label, q, expanded);
-      if (rank == null || rank > (category.maxRank ?? 2)) continue;
-      if (category.prefixOnly && !value.label.toLowerCase().startsWith(lower))
+      if (applied.get(value.param)?.has(value.value)) continue;
+      const rank = rankValue(value, lower, expanded);
+      if (rank == null || rank > maxRank) continue;
+      if (category.prefixOnly && !precomputedLabel(value).lower.startsWith(lower))
         continue;
       scored.push({ suggestion: { category, value }, rank, priority });
     }
@@ -208,7 +240,10 @@ export function suggestFilters(
       a.rank - b.rank ||
       a.priority - b.priority ||
       (b.suggestion.value.count ?? 0) - (a.suggestion.value.count ?? 0) ||
-      a.suggestion.value.label.localeCompare(b.suggestion.value.label),
+      suggestionCollator.compare(
+        a.suggestion.value.label,
+        b.suggestion.value.label,
+      ),
   );
   // A typed bound is exactly what was asked for, so it leads.
   return [
@@ -248,12 +283,13 @@ export function categoryValues(
     };
   }
   const q = text.trim();
-  let values = entry.values.filter((value) => !isApplied(params, value));
+  const applied = appliedMap(params);
+  let values = entry.values.filter((value) => !applied.get(value.param)?.has(value.value));
   if (q) {
     const lower = q.toLowerCase();
     const expanded = expandWeaponQueryAliases(lower);
     values = values
-      .map((value) => ({ value, rank: rankLabel(value.label, q, expanded) }))
+      .map((value) => ({ value, rank: rankValue(value, lower, expanded) }))
       .filter(
         (row): row is { value: FilterValue; rank: number } => row.rank != null,
       )

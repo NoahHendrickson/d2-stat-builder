@@ -87,6 +87,7 @@ export const ArmorRow = memo(function ArmorRow({
   dataIndex,
   measureRef,
   provisional = false,
+  phone,
   group,
 }: {
   row: Row;
@@ -95,6 +96,7 @@ export const ArmorRow = memo(function ArmorRow({
   dataIndex: number;
   /** Last visit's gear is on screen; row actions wait for the live profile. */
   provisional?: boolean;
+  phone?: boolean;
   measureRef: (el: HTMLTableRowElement | null) => void;
   /** Its duplicate group, when the table shows duplicates: tinted by `DUPLICATE_GROUP_TINTS`. */
   group?: { index: number; first: boolean };
@@ -148,6 +150,7 @@ export const ArmorRow = memo(function ArmorRow({
             characters={characters}
             onDone={onRefresh}
             provisional={provisional}
+            phone={phone}
             tag={tag}
           />
         </div>

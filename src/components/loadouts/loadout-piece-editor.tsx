@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import { armorPipTier, type ArmorPiece, type ArmorSocket } from "@/lib/armory/normalize";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
@@ -172,12 +172,19 @@ function KindGrid({
 
   const tooltipHandle = useMemo(() => BaseTooltip.createHandle<ModOption>(), []);
 
+  const pickStateRef = useRef({ chosen, credit, energyLeft, full });
+  useLayoutEffect(() => {
+    pickStateRef.current = { chosen, credit, energyLeft, full };
+  });
+
+  // Stable across clicks so memo(ModCell) skips re-rendering untouched mod cells.
   const onPick = useCallback(
     (o: ModOption) => {
-      const count = chosenCount(chosen, sockets, o.hash);
+      const s = pickStateRef.current;
+      const count = chosenCount(s.chosen, sockets, o.hash);
       const canAdd =
-        (exclusive || !full) &&
-        (energyLeft === undefined || o.cost <= energyLeft + credit);
+        (exclusive || !s.full) &&
+        (s.energyLeft === undefined || o.cost <= s.energyLeft + s.credit);
       if (count === 0 && !canAdd) return;
       if (exclusive) {
         onChange((prev) => toggleExclusiveMod(prev, sockets, o.hash));
@@ -187,7 +194,7 @@ function KindGrid({
       const limit = canAdd ? (o.stackable ? sockets.length : 1) : count;
       onChange((prev) => cycleModStack(prev, sockets, o.hash, limit));
     },
-    [chosen, credit, energyLeft, exclusive, full, onChange, sockets],
+    [exclusive, onChange, sockets],
   );
 
   return (

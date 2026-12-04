@@ -1,17 +1,20 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { memo, useEffect, useMemo, useState } from "react";
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import { ArmorFarmPanel } from "@/components/farm-list/armor-farm-list";
 import { FarmCard, FarmEmpty, FarmField, FarmPanel, farmDate } from "@/components/farm-list/farm-list-card";
-import { ObtainedActions, RemoveButton } from "@/components/farm-list/farm-list-actions";
+import {
+  FarmListMutationsProvider,
+  ObtainedActions,
+  RemoveButton,
+} from "@/components/farm-list/farm-list-actions";
 import { Button } from "@/components/ui/button";
 import { useProfile } from "@/lib/armory/use-profile";
 import { finderPerkColumns } from "@/lib/inventory/perk-finder";
 import { weaponRoll } from "@/lib/inventory/weapon-details";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestData } from "@/lib/manifest/use-manifest";
 import type { Manifest } from "@/lib/manifest/load";
 import { copyHasPick, ownedCopies, placeLabel, type MasterworkStats, type OwnedCopy } from "@/lib/farm-list/match";
 import type { ArmorFarmEntry, FarmColumn, FarmPerk, WeaponFarmEntry } from "@/lib/farm-list/types";
@@ -47,7 +50,8 @@ function wanted(entry: WeaponFarmEntry, column: ColumnKey): FarmPerk[] {
  */
 export function FarmListPage() {
   const query = useFarmList();
-  const markSeen = useFarmListMutations().markSeen.mutate;
+  const mutations = useFarmListMutations();
+  const markSeen = mutations.markSeen.mutate;
   const entries = query.data;
   // Drops stay tagged New for the visit. The page is kept alive when it's left (Activity),
   // so a visit ends with the Effect's cleanup, and Effects only run while it's showing.
@@ -65,44 +69,51 @@ export function FarmListPage() {
     () => (profile ? new Map(ownedCopies(profile).map((c) => [c.instanceId, c])) : undefined),
     [profile],
   );
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestData();
   const masterworks = useMasterworkStats();
-  const weapons = entries?.filter((e): e is WeaponFarmEntry => e.kind === "weapon") ?? [];
-  const armor = entries?.filter((e): e is ArmorFarmEntry => e.kind === "armor") ?? [];
+  const weapons = useMemo(
+    () => entries?.filter((e): e is WeaponFarmEntry => e.kind === "weapon") ?? [],
+    [entries],
+  );
+  const armor = useMemo(
+    () => entries?.filter((e): e is ArmorFarmEntry => e.kind === "armor") ?? [],
+    [entries],
+  );
 
   return (
-    <main className="flex w-full flex-col gap-4 p-6 max-md:p-4">
-      {query.isPending ? (
-        <p className="text-sm text-muted-foreground">Loading your Farm list…</p>
-      ) : query.isError ? (
-        <p className="text-sm text-destructive">{query.error.message}</p>
-      ) : (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-          <ArmorFarmPanel entries={armor} fresh={fresh} manifest={manifest} />
-          <FarmPanel
-            title="Weapons"
-            entries={weapons}
-            empty={
-              <FarmEmpty title="No weapons yet" href="/weapons" action="Open Weapon search">
-                Pick a left and a right perk on a weapon, then add the roll from the Perks header.
-              </FarmEmpty>
-            }
-            renderCard={(entry) => (
-              <WeaponCard
-                key={entry.id}
-                entry={entry}
-                isNew={fresh.has(entry.id)}
-                profile={profile}
-                copies={copies}
-                manifest={manifest}
-                masterworks={masterworks}
-              />
-            )}
-          />
-        </div>
-      )}
-    </main>
+    <FarmListMutationsProvider value={mutations}>
+      <main className="flex w-full flex-col gap-4 p-6 max-md:p-4">
+        {query.isPending ? (
+          <p className="text-sm text-muted-foreground">Loading your Farm list…</p>
+        ) : query.isError ? (
+          <p className="text-sm text-destructive">{query.error.message}</p>
+        ) : (
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+            <ArmorFarmPanel entries={armor} fresh={fresh} manifest={manifest} />
+            <FarmPanel
+              title="Weapons"
+              entries={weapons}
+              empty={
+                <FarmEmpty title="No weapons yet" href="/weapons" action="Open Weapon search">
+                  Pick a left and a right perk on a weapon, then add the roll from the Perks header.
+                </FarmEmpty>
+              }
+              renderCard={(entry) => (
+                <WeaponCard
+                  key={entry.id}
+                  entry={entry}
+                  isNew={fresh.has(entry.id)}
+                  profile={profile}
+                  copies={copies}
+                  manifest={manifest}
+                  masterworks={masterworks}
+                />
+              )}
+            />
+          </div>
+        )}
+      </main>
+    </FarmListMutationsProvider>
   );
 }
 
@@ -156,7 +167,10 @@ const WeaponCard = memo(function WeaponCard({
   manifest: Manifest | undefined;
   masterworks: MasterworkStats | undefined;
 }) {
-  const drop = dropFor(entry, profile, copies, manifest);
+  const drop = useMemo(
+    () => dropFor(entry, profile, copies, manifest),
+    [entry, profile, copies, manifest],
+  );
   const status = entry.obtained
     ? `Dropped ${farmDate.format(entry.obtained.at)}${
         drop ? `, ${placeLabel(profile, drop.copy.place)}` : drop === null ? ", since removed" : ""
@@ -167,12 +181,14 @@ const WeaponCard = memo(function WeaponCard({
       id={entry.id}
       thumb={
         entry.weaponIcon ? (
-          <Image
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
             src={`https://www.bungie.net${entry.weaponIcon}`}
             alt=""
             width={48}
             height={48}
-            unoptimized
+            loading="lazy"
+            decoding="async"
             className="size-12 shrink-0 outline-1 -outline-offset-1 outline-foreground/24"
           />
         ) : (
@@ -235,12 +251,14 @@ function PerkCell({ perk, match }: { perk: FarmPerk; match: boolean | undefined 
               square && match !== undefined && "p-0.5 [&>img]:size-full",
             )}
           >
-            <Image
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
               src={`https://www.bungie.net${perk.icon}`}
               alt=""
               width={square ? 28 : 22}
               height={square ? 28 : 22}
-              unoptimized
+              loading="lazy"
+              decoding="async"
             />
           </span>
         </span>

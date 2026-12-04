@@ -28,22 +28,35 @@ function fromBase64Url(s: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
+const keyCache = new Map<string, Promise<CryptoKey>>();
+const MAX_CACHED_KEYS = 16;
+
 /**
  * HKDF the HMAC key from `secret` so the cookie never signs with the raw OAuth client
  * secret: a leaked signature can't be turned back into the secret, and a different
  * `info` label would give an unrelated key for any future signed value.
  */
-async function hmacKey(secret: string, usage: "sign" | "verify") {
-  const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, [
-    "deriveKey",
-  ]);
-  return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc.encode("d2_user cookie v1") },
-    base,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    [usage],
-  );
+function hmacKey(secret: string, usage: "sign" | "verify"): Promise<CryptoKey> {
+  const cacheKey = `${usage}:${secret}`;
+  let pending = keyCache.get(cacheKey);
+  if (!pending) {
+    if (keyCache.size >= MAX_CACHED_KEYS) keyCache.clear();
+    pending = (async () => {
+      const base = await crypto.subtle.importKey("raw", enc.encode(secret), "HKDF", false, [
+        "deriveKey",
+      ]);
+      return crypto.subtle.deriveKey(
+        { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: enc.encode("d2_user cookie v1") },
+        base,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        [usage],
+      );
+    })();
+    pending.catch(() => keyCache.delete(cacheKey));
+    keyCache.set(cacheKey, pending);
+  }
+  return pending;
 }
 
 /** Serialize + sign `value` with `secret`. */

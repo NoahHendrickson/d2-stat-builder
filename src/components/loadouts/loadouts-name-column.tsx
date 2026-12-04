@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { EquippedGearList } from "@/components/loadouts/equipped-gear-list";
@@ -11,7 +11,7 @@ import { LoadoutIndex } from "@/components/loadouts/loadout-index";
  * the shown loadouts by name. Jumping to a loadout closes the Equipped gear card, so the
  * list is back on its own.
  */
-export function LoadoutsNameColumn({
+export const LoadoutsNameColumn = memo(function LoadoutsNameColumn({
   characters,
   blockedLabel,
   equippedOpenId,
@@ -53,4 +53,4 @@ export function LoadoutsNameColumn({
       )}
     </div>
   );
-}
+});

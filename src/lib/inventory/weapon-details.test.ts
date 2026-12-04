@@ -1,7 +1,13 @@
 import { expect, test } from "vitest";
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { Manifest } from "@/lib/manifest/load";
-import { addInvestment, masterworkPlugStat, weaponRoll, weaponStats } from "./weapon-details";
+import {
+  addInvestment,
+  masterworkPlugStat,
+  weaponPerkColumns,
+  weaponRoll,
+  weaponStats,
+} from "./weapon-details";
 
 const plug = (name: string, category: string) => ({
   displayProperties: { name, icon: `/${name}.png` },
@@ -75,6 +81,13 @@ test("splits a weapon's sockets into frame, perk columns, and mods", () => {
     ["masterwork", "Tier 1: Blast Radius"],
     ["ornament", "Default Ornament"],
   ]);
+  // Fast hash-only extractor matches weaponRoll's perk columns exactly.
+  expect(weaponPerkColumns(profile, manifest, "w")).toEqual(
+    roll.columns.map((c) => ({
+      current: c.current.hash,
+      options: c.options.map((o) => o.hash),
+    })),
+  );
 });
 
 test("reads a masterwork plug's stat at any tier, and nothing from other plugs", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AUTO_SEARCH_DEBOUNCE_MS } from "./use-auto-search";
 import type { OptimizerInput } from "./types";
 import type { WeaponMixResult } from "./weapon-plan";
@@ -82,6 +82,10 @@ export function useWeaponPlan(input: OptimizerInput | null): WeaponPlanState {
     [],
   );
 
-  if (!input) return IDLE;
-  return { running: state.forInput !== input, results: state.results };
+  const running = input !== null && state.forInput !== input;
+  const results = state.results;
+  return useMemo(
+    () => (input === null ? IDLE : { running, results }),
+    [input, running, results],
+  );
 }

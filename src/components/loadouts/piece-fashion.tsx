@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
+import { memo, useDeferredValue, useMemo, useState } from "react";
 import { Tooltip as BaseTooltip } from "@base-ui/react/tooltip";
 import type { ArmorPiece } from "@/lib/armory/normalize";
 import type { Manifest } from "@/lib/manifest/load";
@@ -15,7 +15,7 @@ import {
 } from "@/lib/loadouts/fashion-options";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
-import { shaderMatches } from "@/lib/loadouts/shader-colors";
+import { compileShaderQuery, shaderMatchesCompiled } from "@/lib/loadouts/shader-colors";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TooltipContent, TooltipLabel, TooltipTrigger } from "@/components/ui/tooltip";
 import { PlugTooltip } from "@/components/loadouts/plug-tooltip";
@@ -199,13 +199,15 @@ function FashionPicker({
   onPick: (hash: number | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   // The picker mounts when it opens, so this runs once per opening.
   const [options] = useState(getOptions);
   const groups = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
+    const shaderTerms = kind === "shader" && q ? compileShaderQuery(q) : undefined;
     // Shaders also match a color ("pink"), read off their icons (shader-colors.ts).
     const match = (o: FashionOption) =>
-      !q || (o.kind === "shader" ? shaderMatches(o.hash, o.name, q) : o.name.toLowerCase().includes(q));
+      !q || (shaderTerms ? shaderMatchesCompiled(o.hash, o.name, shaderTerms) : o.name.toLowerCase().includes(q));
     const list =
       kind === "shader"
         ? [{ heading: "Shaders", items: options.shaders.filter(match) }]
@@ -221,7 +223,7 @@ function FashionPicker({
         return { ...g, items };
       })
       .filter((g) => g.items.length > 0);
-  }, [kind, options, query]);
+  }, [kind, options, deferredQuery]);
   const defaultOption = fashionOptionFor(manifest, DEFAULT_COSMETIC_HASH[kind]);
   const tooltipHandle = useMemo(() => BaseTooltip.createHandle<FashionOption>(), []);
   const label = KIND_LABEL[kind].toLowerCase();

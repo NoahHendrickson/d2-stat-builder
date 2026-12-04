@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { PaintBrush02Icon } from "@hugeicons/core-free-icons";
 import type { Manifest } from "@/lib/manifest/load";
@@ -19,7 +19,7 @@ import { OutfitTiles } from "@/components/loadouts/outfit-tiles";
  * shader-only outfits for any class. Picking one copies its picks into the loadout's fashion
  * (copyOutfit) and says what was left out; the loadout keeps no link to the outfit.
  */
-export function ChooseOutfit({
+export const ChooseOutfit = memo(function ChooseOutfit({
   outfits,
   pieces,
   modsByBucket,
@@ -72,7 +72,7 @@ export function ChooseOutfit({
         </span>
       </PopoverTrigger>
       <PopoverContent align="start" className="d2-frost w-80 max-w-[calc(100vw-2rem)] gap-2 p-2">
-        {options.length === 0 ? (
+        {open && (options.length === 0 ? (
           <p className="text-muted-foreground p-1 text-xs">
             No outfits for this class yet. Make one on the Fashion tab.
           </p>
@@ -100,8 +100,8 @@ export function ChooseOutfit({
               </button>
             ))}
           </div>
-        )}
+        ))}
       </PopoverContent>
     </Popover>
   );
-}
+});

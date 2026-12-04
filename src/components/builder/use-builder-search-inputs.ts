@@ -65,10 +65,14 @@ export function useBuilderSearchInputs({
     [baseSearchSettings, powerRange],
   );
 
+  // Keyed on which legacy raids are required (not regular 2pc/4pc set toggles), so
+  // toggling normal set bonuses reuses `optimizerSlots` without remapping every piece.
+  const requiredRaidsKey = [...requiredLegacyRaids(setRequirements)].sort().join(",");
   const optimizerSlots = useMemo(() => {
     const raids = requiredLegacyRaids(setRequirements);
     return slotPieces.map((pieces) => pieces.map((p) => armorToOptimizerPiece(p, raids)));
-  }, [slotPieces, setRequirements]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `requiredRaidsKey` captures the exact raid set read from `setRequirements`
+  }, [slotPieces, requiredRaidsKey]);
   const exoticConstraint = useMemo(
     (): ExoticConstraint =>
       selectedExotic === null

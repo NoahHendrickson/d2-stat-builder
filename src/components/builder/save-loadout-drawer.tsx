@@ -79,6 +79,9 @@ interface Picker {
  * its targets get the energy and the kept mods fit around them.
  */
 export function SaveLoadoutDrawer(props: SaveLoadoutDrawerProps) {
+  // Mounted closed with session === 0 so the dynamic chunk resolves before the first
+  // Save click without building the picker until a build is actually opened.
+  if (props.session === 0) return null;
   // Keying remounts the picker for each Save click so it is built from the inputs as
   // they are then — no setState-during-render when `session` changes.
   return <SaveLoadoutDrawerSession key={props.session} {...props} />;

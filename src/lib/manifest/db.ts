@@ -43,6 +43,24 @@ export async function getCachedTable<T>(
   return Object.assign({}, ...records);
 }
 
+/** Read every table in one readonly transaction (fallback path when early-fetch missed). */
+export async function getCachedTables(
+  stamp: string,
+  tables: readonly ManifestTableName[],
+): Promise<Record<string, Record<number, unknown>> | undefined> {
+  const tx = (await getDb()).transaction(TABLES_STORE, "readonly");
+  const groups = await Promise.all(
+    tables.map((table) => Promise.all(keysFor(stamp, table).map((key) => tx.store.get(key)))),
+  );
+  const out: Record<string, Record<number, unknown>> = {};
+  for (let i = 0; i < tables.length; i++) {
+    const records = groups[i];
+    if (!records.every((r) => r)) return undefined;
+    out[tables[i]] = records.length === 1 ? records[0] : Object.assign({}, ...records);
+  }
+  return out;
+}
+
 export async function setCachedTable<T>(
   stamp: string,
   table: ManifestTableName,
@@ -69,9 +87,10 @@ export async function commitVersion(stamp: string): Promise<void> {
   const tx = db.transaction([TABLES_STORE, META_STORE], "readwrite");
   const tables = tx.objectStore(TABLES_STORE);
   const prefix = stampPrefix(stamp);
-  for (const key of await tables.getAllKeys()) {
-    if (typeof key !== "string" || !key.startsWith(prefix)) await tables.delete(key);
+  const keys = await tables.getAllKeys();
+  const deletes: Promise<void>[] = [];
+  for (const key of keys) {
+    if (typeof key !== "string" || !key.startsWith(prefix)) deletes.push(tables.delete(key));
   }
-  await tx.objectStore(META_STORE).put(stamp, VERSION_KEY);
-  await tx.done;
+  await Promise.all([...deletes, tx.objectStore(META_STORE).put(stamp, VERSION_KEY), tx.done]);
 }

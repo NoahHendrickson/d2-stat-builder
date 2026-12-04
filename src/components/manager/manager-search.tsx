@@ -37,7 +37,7 @@ import { characterName, type Landing, type Place } from "@/lib/inventory/moves";
 import { NO_PERKS, createPerkLookup } from "@/lib/inventory/perk-index";
 import { dupeHashes, forEachItem, matchItems, parseSearch } from "@/lib/inventory/search";
 import { applySuggestion, suggestSearch, vocabList, type SearchVocab, type Suggestion } from "@/lib/inventory/search-suggest";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestData } from "@/lib/manifest/use-manifest";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useStoreValue } from "@/lib/value-store";
@@ -81,7 +81,7 @@ function once<T>(f: () => T): () => T {
  * picked filter becomes a chip before the text, and the chips and text search together.
  * The match count opens every match in a drawer.
  */
-export function ManagerSearch({
+export const ManagerSearch = memo(function ManagerSearch({
   inventory,
   layoutMenu,
 }: {
@@ -98,8 +98,7 @@ export function ManagerSearch({
   const parsed = useMemo(() => parseSearch(deferred), [deferred]);
   const annotations = useStoreValue(annotationsStore);
   const { query: profile } = useProfile();
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestData();
   const perks = useMemo(
     () => (profile.data && manifest ? createPerkLookup(profile.data, manifest) : NO_PERKS),
     [profile.data, manifest],
@@ -392,7 +391,7 @@ export function ManagerSearch({
       />
     </div>
   );
-}
+});
 
 const MatchCount = memo(function MatchCount({
   count,
@@ -481,17 +480,20 @@ const MemoBulkActions = memo(BulkActions);
 
 function BulkActions({ inventory, matches }: { inventory: ManagerInventory; matches: ReadonlySet<string> }) {
   const actions = useManagerActions();
+  const [open, setOpen] = useState(false);
+  // Only scan the whole inventory for matching items once the player opens the bulk menu.
   const found = useMemo(() => {
+    if (!open) return [];
     const out: { item: InventoryItem; place: Place }[] = [];
     forEachItem(inventory, (item, place) => {
       if (matches.has(item.key)) out.push({ item, place });
     });
     return out;
-  }, [inventory, matches]);
-  const instanced = found.filter((f) => f.item.instanceId);
-  const ids = instanced.map((f) => f.item.instanceId!);
+  }, [open, inventory, matches]);
+  const instanced = open ? found.filter((f) => f.item.instanceId) : [];
+  const ids = open ? instanced.map((f) => f.item.instanceId!) : [];
   const plural = (n: number) => `${n.toLocaleString()} ${n === 1 ? "item" : "items"}`;
-  const count = plural(found.length);
+  const count = plural(open ? found.length : matches.size);
 
   const moveMatches = (to: Landing) => {
     if (actions) moveAll(actions, found.map((f) => f.item), to);
@@ -503,7 +505,7 @@ function BulkActions({ inventory, matches }: { inventory: ManagerInventory; matc
   };
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <TooltipLabel label={`Act on ${count}`}>
         <DropdownMenuTrigger aria-label={`Act on ${count}`} className={TOOLBAR_ICON_BUTTON}>
           <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { FarmCard, FarmEmpty, FarmField, FarmPanel, farmDate } from "@/components/farm-list/farm-list-card";
 import { ObtainedActions, RemoveButton } from "@/components/farm-list/farm-list-actions";
@@ -67,7 +67,7 @@ export function ArmorFarmPanel({
   );
 }
 
-function ArmorCard({
+const ArmorCard = memo(function ArmorCard({
   entry,
   isNew,
   drop,
@@ -118,7 +118,7 @@ function ArmorCard({
       </FarmField>
     </FarmCard>
   );
-}
+});
 
 /** The drop itself, else the set's piece for the slot. */
 function CardThumb({

@@ -56,6 +56,10 @@ const nextConfig: NextConfig = {
   // <Activity> in "hidden" mode) instead of unmounting them, so switching between the
   // optimizer and the armor table is a show/hide, not a rebuild of the whole view.
   cacheComponents: true,
+  experimental: {
+    // Hugeicons' barrel re-exports ~6,000 icons; rewrite named imports to direct subpaths.
+    optimizePackageImports: ["@hugeicons/core-free-icons", "bungie-api-ts/destiny2"],
+  },
   // The default bottom-left badge sits on the sidebar's collapse toggle.
   devIndicators: { position: "bottom-right" },
   images: {

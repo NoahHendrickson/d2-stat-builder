@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useSession } from "@/lib/auth/use-session";
-import { useManifest } from "@/lib/manifest/use-manifest";
+import { useManifestData } from "@/lib/manifest/use-manifest";
 import { getOptimizerStore } from "./optimizer-store";
 
 /**
@@ -13,8 +13,8 @@ import { getOptimizerStore } from "./optimizer-store";
  */
 export function useOptimizerWarmup(): void {
   const session = useSession();
-  const manifest = useManifest();
-  const enabled = Boolean(session.data?.authenticated) && manifest.state === "ready";
+  const manifest = useManifestData();
+  const enabled = Boolean(session.data?.authenticated) && Boolean(manifest);
   useEffect(() => {
     if (enabled) getOptimizerStore().warm();
   }, [enabled]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import Image from "next/image";
 import {
   artifactPerkColumns,
@@ -144,7 +144,7 @@ function Tile({
  * takes it is spoken for, or the player hasn't unlocked it yet. Equipping the loadout
  * puts the artifact on and slots the perks.
  */
-export function LoadoutArtifactEditor({
+export const LoadoutArtifactEditor = memo(function LoadoutArtifactEditor({
   section,
   value,
   onChange,
@@ -331,4 +331,4 @@ export function LoadoutArtifactEditor({
       </Popover>
     </section>
   );
-}
+});

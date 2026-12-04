@@ -14,7 +14,7 @@ import { PowerValue } from "@/components/power-value";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { Drawer, DrawerContent } from "@/components/ui/drawer";
-import { Tooltip, TooltipContent, TooltipLabel, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { STAT_LABELS } from "@/lib/armory/stats";
 import { useProfile } from "@/lib/armory/use-profile";
 import { applyPerks, type PerkChange } from "@/lib/inventory/apply-perks";
@@ -31,8 +31,8 @@ import {
   type PerkColumn,
   type WeaponRoll,
 } from "@/lib/inventory/weapon-details";
-import { useManifest } from "@/lib/manifest/use-manifest";
-import { catalogWeaponFor } from "@/lib/weapons/catalog";
+import { useManifestData } from "@/lib/manifest/use-manifest";
+import { catalogWeaponFor, type WeaponCatalog } from "@/lib/weapons/catalog";
 import { clarityLines, type ClarityMap } from "@/lib/weapons/clarity";
 import { weaponDisplayStats } from "@/lib/weapons/display-stats";
 import { WEAPON_STAT_NUMBERS } from "@/lib/weapons/stat-order";
@@ -46,6 +46,23 @@ import { useManagerActions } from "./manager-context";
 
 const ITEM_TYPE_ARMOR = 2;
 const ITEM_TYPE_WEAPON = 3;
+
+const EMPTY_PERK_REFS = new Map<number, PerkRef>();
+const perkRefsCache = new WeakMap<WeaponCatalog, Map<number, PerkRef>>();
+
+function getPerkRefs(catalog: WeaponCatalog | undefined): Map<number, PerkRef> {
+  if (!catalog) return EMPTY_PERK_REFS;
+  let map = perkRefsCache.get(catalog);
+  if (!map) {
+    map = new Map<number, PerkRef>();
+    for (const perk of catalog.perks) {
+      map.set(perk.hash, perk);
+      for (const alt of perk.alternateHashes ?? []) map.set(alt, perk);
+    }
+    perkRefsCache.set(catalog, map);
+  }
+  return map;
+}
 
 /** Header plate per TierType, like the game's item header. */
 const TIER_HEADER: Record<number, string> = {
@@ -348,8 +365,7 @@ function WeaponRollView({
 }) {
   const { query: profile, membershipId } = useProfile();
   const queryClient = useQueryClient();
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestData();
   const roll = useMemo(
     () => (profile.data && manifest ? weaponRoll(profile.data, manifest, instanceId) : undefined),
     [profile.data, manifest, instanceId],
@@ -399,14 +415,7 @@ export function WeaponRollPanel({
 
   // The weapon search catalog knows each perk's stat bonuses, enhanced text, and the
   // weapon's stat curves; without it (or for weapons it lacks) there's no preview.
-  const perkRefs = useMemo(() => {
-    const map = new Map<number, PerkRef>();
-    for (const perk of catalog?.perks ?? []) {
-      map.set(perk.hash, perk);
-      for (const alt of perk.alternateHashes ?? []) map.set(alt, perk);
-    }
-    return map;
-  }, [catalog]);
+  const perkRefs = getPerkRefs(catalog);
   // `item` is rebuilt on every profile refresh; the catalog scans only need its hash and name.
   const catalogWeapon = useMemo(
     () => catalogWeaponFor(catalog, { itemHash: item.itemHash, name: item.name }),
@@ -550,19 +559,23 @@ const MOD_PX = 36;
 /** The frame (intrinsic) on its own row under the header: icon and name. */
 function FrameRow({ plug }: { plug: DetailPlug }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={0}
-        render={<div className="bg-foreground/4 flex items-center gap-2 px-4 py-2 text-xs" />}
-      >
+    <TooltipLabel
+      delay={0}
+      side="right"
+      align="start"
+      contentClassName="max-w-sm"
+      label={() => (
+        <>
+          <p className="font-medium">{plug.name}</p>
+          {plug.description && <p className="text-muted-foreground">{plug.description}</p>}
+        </>
+      )}
+    >
+      <div className="bg-foreground/4 flex items-center gap-2 px-4 py-2 text-xs">
         <PlugIcon plug={plug} size={24} />
         {plug.name}
-      </TooltipTrigger>
-      <TooltipContent side="right" align="start" className="max-w-sm">
-        <p className="font-medium">{plug.name}</p>
-        {plug.description && <p className="text-muted-foreground">{plug.description}</p>}
-      </TooltipContent>
-    </Tooltip>
+      </div>
+    </TooltipLabel>
   );
 }
 
@@ -582,41 +595,49 @@ function PlainPlug({
   /** Icon size; default is the perk cell's 30px icon centred in its 40px. */
   size?: number;
 }) {
-  const ref = refFor?.(plug);
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={0}
-        render={<span className={size ? "block" : PERK_CELL} aria-label={plug.name} />}
-      >
-        <PlugIcon plug={plug} size={size ?? 30} />
-      </TooltipTrigger>
-      <TooltipContent side="right" align="start" className="max-w-sm">
-        {ref ? (
+    <TooltipLabel
+      delay={0}
+      side="right"
+      align="start"
+      contentClassName="max-w-sm"
+      label={() => {
+        const ref = refFor?.(plug);
+        return ref ? (
           <PerkTooltip perk={ref} insight={clarityLines(clarity, ref)} />
         ) : (
           <>
             <p className="font-medium">{plug.name}</p>
             {plug.description && <p className="text-muted-foreground">{plug.description}</p>}
           </>
-        )}
-      </TooltipContent>
-    </Tooltip>
+        );
+      }}
+    >
+      <span className={size ? "block" : PERK_CELL} aria-label={plug.name}>
+        <PlugIcon plug={plug} size={size ?? 30} />
+      </span>
+    </TooltipLabel>
   );
 }
 
 /** A socketed plug's icon with its name and description on hover. */
 function PlugBadge({ plug, size = 26 }: { plug: DetailPlug; size?: number }) {
   return (
-    <Tooltip>
-      <TooltipTrigger delay={0} render={<span className="d2-line block" />}>
+    <TooltipLabel
+      delay={0}
+      side="bottom"
+      contentClassName="max-w-xs"
+      label={() => (
+        <>
+          <p className="font-medium">{plug.name}</p>
+          {plug.description && <p className="text-muted-foreground">{plug.description}</p>}
+        </>
+      )}
+    >
+      <span className="d2-line block">
         <PlugIcon plug={plug} size={size} />
-      </TooltipTrigger>
-      <TooltipContent side="bottom" className="max-w-xs">
-        <p className="font-medium">{plug.name}</p>
-        {plug.description && <p className="text-muted-foreground">{plug.description}</p>}
-      </TooltipContent>
-    </Tooltip>
+      </span>
+    </TooltipLabel>
   );
 }
 
@@ -626,8 +647,7 @@ const ARMOR_STAT_BAR_MAX = 45;
 /** Reads an armor piece's details from the profile for its panel. */
 function ArmorView({ instanceId, itemHash }: { instanceId: string; itemHash: number }) {
   const { query: profile } = useProfile();
-  const manifestStatus = useManifest();
-  const manifest = manifestStatus.state === "ready" ? manifestStatus.manifest : undefined;
+  const manifest = useManifestData();
   const details = useMemo(
     () => (profile.data && manifest ? armorDetails(profile.data, manifest, instanceId, itemHash) : undefined),
     [profile.data, manifest, instanceId, itemHash],
@@ -735,12 +755,8 @@ function TuningIcon() {
 
 /** The definition's description, for gear without a stats panel (ghosts, ships, …). */
 function ItemDescription({ itemHash }: { itemHash: number }) {
-  const manifestStatus = useManifest();
-  const description =
-    manifestStatus.state === "ready"
-      ? manifestStatus.manifest.def("DestinyInventoryItemDefinition", itemHash)?.displayProperties
-          ?.description
-      : undefined;
+  const manifest = useManifestData();
+  const description = manifest?.def("DestinyInventoryItemDefinition", itemHash)?.displayProperties?.description;
   if (!description) return null;
   return (
     <p className={cn(SECTION, "text-muted-foreground block text-[11px] whitespace-pre-line")}>
@@ -794,13 +810,14 @@ function StatRows({ stats, preview }: { stats: ItemStat[]; preview?: Record<stri
 
 function PlugIcon({ plug, size }: { plug: DetailPlug; size: number }) {
   return plug.icon ? (
-    <Image
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
       src={`${BUNGIE_IMAGE_BASE}${plug.icon}`}
       alt=""
       width={size}
       height={size}
+      decoding="async"
       style={{ width: size, height: size }}
-      unoptimized
     />
   ) : (
     <span className="bg-muted block" style={{ width: size, height: size }} />
@@ -831,40 +848,41 @@ function PerkColumnView({
       {column.options.map((option) => {
         const isSelected = option.hash === selected;
         const isCurrent = option.hash === column.current.hash;
-        const ref = refFor(option);
         return (
-          <Tooltip key={option.hash}>
-            <TooltipTrigger
-              delay={0}
-              render={
-                <button
-                  type="button"
-                  aria-label={isCurrent ? `${option.name} (equipped)` : option.name}
-                  aria-pressed={isSelected}
-                  onClick={() => onPick(option.hash)}
-                  onPointerEnter={() => !isSelected && onHover(option.hash)}
-                  onPointerLeave={() => onHover(null)}
-                  className={cn(
-                    PERK_CELL,
-                    "border-foreground/12 rounded-full border outline-none transition-[background-color,outline-offset] focus-visible:d2-tile-selected",
-                    isSelected
-                      ? "bg-[#305f8e]"
-                      : isCurrent
-                        ? "bg-[#305f8e]/35"
-                        : "d2-hover-ring bg-foreground/4 hover:bg-foreground/10",
-                  )}
-                />
-              }
+          <TooltipLabel
+            key={option.hash}
+            delay={0}
+            side="right"
+            align="start"
+            contentClassName="max-w-sm"
+            label={() => {
+              const ref = refFor(option);
+              return <PerkTooltip perk={ref} insight={clarityLines(clarity, ref)} />;
+            }}
+          >
+            <button
+              type="button"
+              aria-label={isCurrent ? `${option.name} (equipped)` : option.name}
+              aria-pressed={isSelected}
+              onClick={() => onPick(option.hash)}
+              onPointerEnter={() => !isSelected && onHover(option.hash)}
+              onPointerLeave={() => onHover(null)}
+              className={cn(
+                PERK_CELL,
+                "border-foreground/12 rounded-full border outline-none transition-[background-color,outline-offset] focus-visible:d2-tile-selected",
+                isSelected
+                  ? "bg-[#305f8e]"
+                  : isCurrent
+                    ? "bg-[#305f8e]/35"
+                    : "d2-hover-ring bg-foreground/4 hover:bg-foreground/10",
+              )}
             >
               <PlugIcon plug={option} size={30} />
               {option.enhanced && (
                 <EnhancedArrow className="absolute top-0.5 left-0.5 size-[10px] text-exotic-line" />
               )}
-            </TooltipTrigger>
-            <TooltipContent side="right" align="start" className="max-w-sm">
-              <PerkTooltip perk={ref} insight={clarityLines(clarity, ref)} />
-            </TooltipContent>
-          </Tooltip>
+            </button>
+          </TooltipLabel>
         );
       })}
     </div>

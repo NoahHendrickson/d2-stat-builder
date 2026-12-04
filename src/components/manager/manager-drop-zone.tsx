@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { Landing } from "@/lib/inventory/moves";
 import { cn } from "@/lib/utils";
 import { createValueStore, useStoreValue } from "@/lib/value-store";
@@ -62,7 +62,6 @@ export function DropZone({
 }) {
   const actions = useManagerActions();
   const drag = useStoreValue(dragStore);
-  const dropCharacter = useStoreValue(characterDropStore);
   const [over, setOver] = useState(false);
   const accepts =
     drag !== null &&
@@ -70,8 +69,18 @@ export function DropZone({
     (bucket === undefined || drag.item.bucketHash === bucket) &&
     canLand(actions, drag, to);
   const inventoryOf = to.kind === "character" && !to.equipped ? to.characterId : undefined;
+  // Narrow boolean selector: crossing between a slot and a character column only
+  // re-renders the 1–2 affected zones instead of all ~70 DropZones on the page.
+  const columnDroppedHere = useSyncExternalStore(
+    characterDropStore.subscribe,
+    () =>
+      bucket !== undefined &&
+      inventoryOf !== undefined &&
+      characterDropStore.get() === inventoryOf,
+    () => false,
+  );
   // The item's own slot row on the character whose column it's being dropped on.
-  const landing = accepts && bucket !== undefined && inventoryOf === dropCharacter;
+  const landing = accepts && columnDroppedHere;
 
   const tint = !accepts
     ? undefined

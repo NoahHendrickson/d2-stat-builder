@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-03",
     changes: [
+      "Faster page loads, scrolling, filtering, and hover interactions across Stat optimizer, Weapon search, Items, Armor table, Loadouts, and Farm list.",
       "Loadouts: applying an outfit on the Fashion tab dresses the armor you're wearing now, even if you changed it in-game after opening the page.",
       "Loadouts: Edit opens faster and no longer stutters or jumps partway on slower computers.",
     ],

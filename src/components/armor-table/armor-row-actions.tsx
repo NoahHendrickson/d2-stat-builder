@@ -113,6 +113,7 @@ export function ArmorRowActions({
   characters,
   onDone,
   provisional = false,
+  phone,
   tag,
 }: {
   piece: ArmorPiece;
@@ -120,6 +121,8 @@ export function ArmorRowActions({
   onDone: () => void;
   /** The table shows last visit's gear; nothing may be moved until the live profile lands. */
   provisional?: boolean;
+  /** Viewport hint from the table scroller so desktop rows skip mounting the hidden phone DropdownMenu. */
+  phone?: boolean;
   /** Its Manager tag; Favorite or Junk replaces any other tag, and clicking it again clears it. */
   tag?: ItemTag;
 }) {
@@ -189,94 +192,98 @@ export function ArmorRowActions({
     <>
       {/* Phones: one menu in place of three always-on buttons, so the name cell can be
           narrow enough to leave the stats in view. */}
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          aria-label={`${piece.name} actions`}
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={cn("shrink-0 md:hidden", junk && "text-destructive")}
-            />
-          }
-        >
-          {busy ? (
-            <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
-          ) : (
-            <HugeiconsIcon icon={MoreVerticalIcon} strokeWidth={2} aria-hidden />
-          )}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-60">
-          {(["move", "equip"] as const).map((action) => (
-            <DropdownMenuItem
-              key={action}
-              disabled={Boolean(reasons[action]) || busy !== null}
-              onClick={() => void run(action)}
-              className="h-auto flex-col items-start gap-0 py-1.5"
-            >
-              {action === "move" ? "Move" : "Equip"}
-              {target && !reasons[action] && (
-                <span className="text-muted-foreground text-xs">
-                  {action === "move" ? "To" : "On"} your {CLASS_NAMES[piece.classType] ?? "character"}
-                </span>
-              )}
-              {reasons[action] && (
-                <span className="text-muted-foreground text-xs">{reasons[action]}</span>
-              )}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuSeparator />
-          {ROW_TAGS.map((t) => (
-            <DropdownMenuItem key={t.tag} onClick={() => toggleTag(t.tag)}>
-              {t.glyph(tag === t.tag, "size-4")}
-              {tag === t.tag ? t.on : t.off}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <div className="flex shrink-0 items-center gap-1 max-md:hidden">
-        <div className={cn("flex items-center gap-1", !busy && REVEAL_ON_ROW_HOVER)}>
-          {(["move", "equip"] as const).map((action) => (
-            <TooltipLabel
-              label={reasons[action] ?? undefined}
-              key={action}
-              disabled={Boolean(reasons[action])}
-            >
+      {phone !== false && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            aria-label={`${piece.name} actions`}
+            render={
               <Button
-                size="sm"
-                variant="outline"
-                className="h-6 px-2 text-xs"
+                variant="ghost"
+                size="icon-sm"
+                className={cn("shrink-0 md:hidden", junk && "text-destructive")}
+              />
+            }
+          >
+            {busy ? (
+              <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
+            ) : (
+              <HugeiconsIcon icon={MoreVerticalIcon} strokeWidth={2} aria-hidden />
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            {(["move", "equip"] as const).map((action) => (
+              <DropdownMenuItem
+                key={action}
                 disabled={Boolean(reasons[action]) || busy !== null}
                 onClick={() => void run(action)}
+                className="h-auto flex-col items-start gap-0 py-1.5"
               >
-                {busy === action && (
-                  <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
-                )}
                 {action === "move" ? "Move" : "Equip"}
-              </Button>
-            </TooltipLabel>
-          ))}
-        </div>
-        {ROW_TAGS.map((t) => {
-          const active = tag === t.tag;
-          return (
-            <span key={t.tag} className={cn("flex", !active && REVEAL_ON_ROW_HOVER)}>
-              <TooltipLabel label={active ? t.on : t.off}>
+                {target && !reasons[action] && (
+                  <span className="text-muted-foreground text-xs">
+                    {action === "move" ? "To" : "On"} your {CLASS_NAMES[piece.classType] ?? "character"}
+                  </span>
+                )}
+                {reasons[action] && (
+                  <span className="text-muted-foreground text-xs">{reasons[action]}</span>
+                )}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            {ROW_TAGS.map((t) => (
+              <DropdownMenuItem key={t.tag} onClick={() => toggleTag(t.tag)}>
+                {t.glyph(tag === t.tag, "size-4")}
+                {tag === t.tag ? t.on : t.off}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {phone !== true && (
+        <div className="flex shrink-0 items-center gap-1 max-md:hidden">
+          <div className={cn("flex items-center gap-1", !busy && REVEAL_ON_ROW_HOVER)}>
+            {(["move", "equip"] as const).map((action) => (
+              <TooltipLabel
+                label={reasons[action] ?? undefined}
+                key={action}
+                disabled={Boolean(reasons[action])}
+              >
                 <Button
                   size="sm"
-                  variant={active ? t.activeVariant : "outline"}
-                  className={cn("size-6 p-0", !active && "text-muted-foreground")}
-                  aria-label={t.name}
-                  aria-pressed={active}
-                  onClick={() => toggleTag(t.tag)}
+                  variant="outline"
+                  className="h-6 px-2 text-xs"
+                  disabled={Boolean(reasons[action]) || busy !== null}
+                  onClick={() => void run(action)}
                 >
-                  {t.glyph(active, "size-3")}
+                  {busy === action && (
+                    <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
+                  )}
+                  {action === "move" ? "Move" : "Equip"}
                 </Button>
               </TooltipLabel>
-            </span>
-          );
-        })}
-      </div>
+            ))}
+          </div>
+          {ROW_TAGS.map((t) => {
+            const active = tag === t.tag;
+            return (
+              <span key={t.tag} className={cn("flex", !active && REVEAL_ON_ROW_HOVER)}>
+                <TooltipLabel label={active ? t.on : t.off}>
+                  <Button
+                    size="sm"
+                    variant={active ? t.activeVariant : "outline"}
+                    className={cn("size-6 p-0", !active && "text-muted-foreground")}
+                    aria-label={t.name}
+                    aria-pressed={active}
+                    onClick={() => toggleTag(t.tag)}
+                  >
+                    {t.glyph(active, "size-3")}
+                  </Button>
+                </TooltipLabel>
+              </span>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }

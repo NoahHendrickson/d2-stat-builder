@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -9,6 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { APP_THEMES, setAppTheme, useAppTheme, type AppThemeId } from "@/lib/app-theme";
 import { SITE_ICONS, setSiteIcon, useSiteIcon } from "@/lib/site-icon";
 import { THEME_OPTIONS } from "@/lib/theme-options";
+import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -75,11 +76,7 @@ export function SettingsPage() {
 function AppearancePicker() {
   const { theme, setTheme } = useTheme();
   // next-themes only knows the stored theme after mount.
-  const mounted = useSyncExternalStore(
-    () => () => {},
-    () => true,
-    () => false,
-  );
+  const mounted = useHydrated();
   return (
     <Tabs value={mounted ? (theme ?? "dark") : null} onValueChange={(v) => setTheme(String(v))}>
       <TabsList aria-label="Appearance">

@@ -103,6 +103,46 @@ function masterworkStat(
   return name ? { hash: best.statTypeHash, name } : undefined;
 }
 
+/**
+ * Hash-only perk columns for a weapon (same socket filtering as `weaponRoll`, without
+ * building UI `DetailPlug` objects, running regexes, or resolving frames/mods/masterworks).
+ */
+export function weaponPerkColumns(
+  profile: DestinyProfileResponse,
+  manifest: Manifest,
+  instanceId: string,
+): { current: number; options: number[] }[] {
+  const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets;
+  if (!sockets) return [];
+  const reusable = profile.itemComponents?.reusablePlugs?.data?.[instanceId]?.plugs;
+  const columns: { current: number; options: number[] }[] = [];
+
+  for (let socketIndex = 0; socketIndex < sockets.length; socketIndex++) {
+    const socket = sockets[socketIndex];
+    const currentHash = socket.plugHash;
+    if (!currentHash || socket.isVisible === false) continue;
+    const def = manifest.def("DestinyInventoryItemDefinition", currentHash);
+    if (!def) continue;
+    const category = def.plug?.plugCategoryIdentifier ?? "";
+    if (!PERK_CATEGORIES.has(category)) continue;
+
+    const options: number[] = [];
+    let hasCurrent = false;
+    const list = reusable?.[socketIndex];
+    if (list) {
+      for (let i = 0; i < list.length; i++) {
+        const hash = list[i].plugItemHash;
+        if (!manifest.def("DestinyInventoryItemDefinition", hash)) continue;
+        options.push(hash);
+        if (hash === currentHash) hasCurrent = true;
+      }
+    }
+    if (!hasCurrent) options.unshift(currentHash);
+    columns.push({ current: currentHash, options });
+  }
+  return columns;
+}
+
 /** The weapon's frame, perk columns, and mods, from its live sockets. */
 export function weaponRoll(
   profile: DestinyProfileResponse,

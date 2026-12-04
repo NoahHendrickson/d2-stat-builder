@@ -787,7 +787,7 @@ input[type="number"] {
    same default every `var(--line-alpha, 1)` falls back to. */
 @property --line-alpha {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 1;
 }
 @property --equip-fill {

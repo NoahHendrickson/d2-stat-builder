@@ -28,6 +28,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useSession } from "@/lib/auth/use-session";
 import { stampFirstSeen } from "@/lib/browser-since";
 import { useLoadouts } from "@/lib/loadouts/use-loadouts";
+import { BUILD_USAGE_PAUSED } from "@/lib/build-usage/paused";
+import { useHydrated } from "@/lib/use-hydrated";
 import { useMinWidth } from "@/lib/use-min-width";
 import { cn } from "@/lib/utils";
 import { whenIdle } from "@/lib/when-idle";
@@ -109,12 +111,26 @@ export function useDesktopLayout(): boolean {
  * a left drawer behind a top bar. The armor / game-data / account cluster lives at
  * the sidebar's foot, so on desktop the page starts at the top of the main column.
  */
-export function AppShell({ children }: { children: ReactNode }) {
-  // Start the signed-in query alongside game data so /loadouts opens with its
-  // list ready; LoadoutsList shares and revalidates this same query.
+/**
+ * Starts the signed-in loadouts query alongside game data so /loadouts opens with its
+ * list ready. Kept in a leaf so loadout refetches/mutations never re-render AppShell.
+ */
+function LoadoutsPreloader() {
   useLoadouts();
-  // Its code too: the list is a chunk of its own, and a first visit that had to wait
-  // for it sat on the placeholder for ~300ms (see ReadyLoadoutsPage).
+  return null;
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  if (pathname === EMBED_PATH) {
+    return <>{children}</>;
+  }
+  return <AppShellFrame pathname={pathname}>{children}</AppShellFrame>;
+}
+
+function AppShellFrame({ pathname, children }: { pathname: string; children: ReactNode }) {
+  // Warm the /loadouts chunk once signed in: a first visit that had to wait for it sat
+  // on the placeholder for ~300ms (see ReadyLoadoutsPage).
   const session = useSession();
   const authed = session.data?.authenticated === true;
   const checked = session.data !== undefined || session.isError;
@@ -134,7 +150,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       for (const item of NAV_ITEMS) router.prefetch(item.href);
     });
   }, [desktop, router]);
-  const pathname = usePathname();
   const title = pageTitle(pathname);
   const publicView = PUBLIC_PATHS.has(pathname);
   const signedOut = checked && !authed;
@@ -151,13 +166,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     () => false,
   );
   // Transitions stay off until after the stored collapsed snapshot has painted, so a
-  // refresh doesn't replay the slide. Client snapshot is true; the hydrating render
-  // matches the server (false), then React re-renders.
-  const slideEnabled = useSyncExternalStore(
-    () => () => {},
-    () => true,
-    () => false,
-  );
+  // refresh doesn't replay the slide.
+  const slideEnabled = useHydrated();
   const sidebarWidth = collapsed ? SIDEBAR_RAIL_PX : SIDEBAR_EXPANDED_PX;
 
   // Portaled surfaces (the loadout editor drawer) sit over the main column,
@@ -172,10 +182,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       root.style.removeProperty("--app-sidebar-width");
     };
   }, [desktop, authed, sidebarWidth]);
-
-  if (pathname === EMBED_PATH) {
-    return <>{children}</>;
-  }
 
   if (signedOut && !publicView) {
     return (
@@ -240,9 +246,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <ApplyProgressSection />
       </div>
+      <LoadoutsPreloader />
       <SiteIconSync />
       <SettingsSync />
-      <BuildUsageRecorder />
+      {!BUILD_USAGE_PAUSED && <BuildUsageRecorder />}
       <AnnotationsSync />
       <FarmListWatcher />
       {authed && <BugReportDialog />}

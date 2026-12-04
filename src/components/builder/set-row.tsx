@@ -3,12 +3,7 @@
 import { memo } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { GridViewIcon, Pin02Icon } from "@hugeicons/core-free-icons";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipLabel,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import type { ArmorSetInfo, SetPerkInfo } from "@/lib/armory/sets";
@@ -137,16 +132,15 @@ function SetPerkCell({
         className={cn(!disabled && "cursor-pointer")}
       />
       {tooltipContent ? (
-        <Tooltip disableHoverablePopup>
-          <TooltipTrigger delay={0} closeDelay={0} render={label} />
-          <TooltipContent
-            side="top"
-            align="start"
-            className="pointer-events-none max-w-sm px-4 py-3 text-sm leading-relaxed data-open:animate-none data-closed:animate-none"
-          >
-            {tooltipContent}
-          </TooltipContent>
-        </Tooltip>
+        <TooltipLabel
+          label={tooltipContent}
+          delay={0}
+          side="top"
+          align="start"
+          contentClassName="pointer-events-none max-w-sm px-4 py-3 text-sm leading-relaxed data-open:animate-none data-closed:animate-none"
+        >
+          {label}
+        </TooltipLabel>
       ) : (
         label
       )}

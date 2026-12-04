@@ -4,6 +4,7 @@ import * as React from "react"
 import { Slider as SliderPrimitive } from "@base-ui/react/slider"
 
 import { cn } from "@/lib/utils"
+import { createValueStore, useStoreValue, type ValueStore } from "@/lib/value-store"
 
 // App-specific fork of @noey-ui/slider: keeps the achievable-ceiling overlay,
 // hover/drag value tooltip and `sliderValueLeft` (used by builder-panel ticks),
@@ -35,9 +36,31 @@ function sliderValueLeft(value: number, min: number, max: number): string {
   return `calc(${fraction * 100}% + ${THUMB_PX / 2 - THUMB_PX * fraction}px)`
 }
 
-/** Track fill width at `value`: 0% at min, 100% at max. */
-function sliderFillWidth(value: number, min: number, max: number): string {
-  return `${sliderFraction(value, min, max) * 100}%`
+type HoverState = { x: number; value: number; dragging: boolean } | null
+
+/**
+ * Hover/drag value badge, subscribed to its own ValueStore so moving the pointer across
+ * the slider doesn't re-render `Slider` or Base UI's primitives on every pointermove frame.
+ */
+function SliderHoverBadge({
+  store,
+  controlledValue,
+}: {
+  store: ValueStore<HoverState>
+  controlledValue: number | null
+}) {
+  const hover = useStoreValue(store)
+  if (hover == null) return null
+  return (
+    <div
+      data-slot="slider-tooltip"
+      aria-hidden
+      className="pointer-events-none absolute bottom-full left-0 z-10 mb-1.5 rounded-[4px] border border-foreground/15 bg-popover px-1.5 py-0.5 text-[11px] font-medium text-popover-foreground tabular-nums shadow-[0_6px_16px_rgb(0_0_0/0.5)]"
+      style={{ transform: `translate3d(${hover.x}px, 0, 0) translateX(-50%)` }}
+    >
+      {hover.dragging && controlledValue != null ? controlledValue : hover.value}
+    </div>
+  )
 }
 
 function Slider({
@@ -68,10 +91,8 @@ function Slider({
   // is what a click at the cursor would set, mirroring Base UI's edge-aligned
   // pointer mapping: the usable range is the control width minus the thumb,
   // offset by half a thumb (control has no horizontal padding/border).
-  const [hover, setHover] = React.useState<{ x: number; value: number } | null>(
-    null
-  )
-  const [dragging, setDragging] = React.useState(false)
+  const [hoverStore] = React.useState(() => createValueStore<HoverState>(null))
+  const draggingRef = React.useRef(false)
   // The control's box, measured at most once per animation frame: pointer events can
   // arrive several times per frame, and a layout read per event forces synchronous
   // layout while the thumb is animating. Caching for one frame bounds that cost while
@@ -110,17 +131,18 @@ function Slider({
       min,
       max
     )
-    setHover({
+    hoverStore.set({
       x: THUMB_PX / 2 + fraction * range,
       value: snapped,
+      dragging: draggingRef.current,
     })
   }
 
   // While dragging a controlled single-value slider, show the actual value —
   // exact even when the thumb was grabbed off-center. Ranges and uncontrolled
   // sliders fall back to the cursor-derived value.
-  const liveValue =
-    dragging && value != null && (!Array.isArray(value) || value.length === 1)
+  const controlledValue =
+    value != null && (!Array.isArray(value) || value.length === 1)
       ? Array.isArray(value)
         ? value[0]
         : value
@@ -143,19 +165,23 @@ function Slider({
         onPointerMove={updateHover}
         onPointerDown={(e) => {
           measure(e.currentTarget) // fresh box for the committed value
-          setDragging(true)
+          draggingRef.current = true
           updateHover(e)
         }}
-        onPointerUp={() => setDragging(false)}
+        onPointerUp={() => {
+          draggingRef.current = false
+          const cur = hoverStore.get()
+          if (cur?.dragging) hoverStore.set({ ...cur, dragging: false })
+        }}
         onPointerLeave={() => {
           forget()
-          setDragging(false)
-          setHover(null)
+          draggingRef.current = false
+          hoverStore.set(null)
         }}
         onPointerCancel={() => {
           forget()
-          setDragging(false)
-          setHover(null)
+          draggingRef.current = false
+          hoverStore.set(null)
         }}
       >
         <SliderPrimitive.Track
@@ -174,9 +200,9 @@ function Slider({
             <div
               data-slot="slider-ceiling"
               aria-hidden
-              className="absolute top-0 left-0 h-full bg-foreground/12 normal:bg-foreground/24 transition-[width] duration-300 ease-out"
+              className="absolute inset-0 origin-left bg-foreground/12 normal:bg-foreground/24 transition-transform duration-300 ease-out"
               style={{
-                width: sliderFillWidth(ceiling, min, max),
+                transform: `scaleX(${clampNumber(sliderFraction(ceiling, min, max), 0, 1)})`,
               }}
             />
           )}
@@ -185,16 +211,7 @@ function Slider({
             className="d2-line-white d2-fill select-none normal:rounded-full data-horizontal:h-full data-vertical:w-full data-vertical:[--fill-to:top]"
           />
         </SliderPrimitive.Track>
-        {hover != null && (
-          <div
-            data-slot="slider-tooltip"
-            aria-hidden
-            className="pointer-events-none absolute bottom-full z-10 mb-1.5 -translate-x-1/2 rounded-[4px] border border-foreground/15 bg-popover px-1.5 py-0.5 text-[11px] font-medium text-popover-foreground tabular-nums shadow-[0_6px_16px_rgb(0_0_0/0.5)]"
-            style={{ left: hover.x }}
-          >
-            {liveValue ?? hover.value}
-          </div>
-        )}
+        <SliderHoverBadge store={hoverStore} controlledValue={controlledValue} />
         {Array.from({ length: _values.length }, (_, index) => (
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"

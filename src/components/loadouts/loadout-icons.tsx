@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { buildFragmentStats, formatFragmentStats, SUBCLASS_LINE, subclassFromPlug, type Subclass } from "@/lib/armory/fragments";
 import { describePlug } from "@/lib/armory/plug-text";
@@ -99,11 +98,14 @@ export function PlugIcon({
         )}
         tabIndex={0}
       >
-        <Image
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
           src={`${BUNGIE_IMAGE_BASE}${icon}`}
           alt={label}
           width={size}
           height={size}
+          loading="lazy"
+          decoding="async"
           className={cn(
             sizeClass,
             "rounded-none",
@@ -112,7 +114,6 @@ export function PlugIcon({
             className,
           )}
           style={recolor ? { filter: STRAND_ABILITY_PLATE_FILTER } : undefined}
-          unoptimized
         />
         <StrandAbilityRecolor on={recolor} />
       </span>
@@ -171,14 +172,16 @@ export function ManifestIcon({
                   ? "size-16"
                   : "size-4";
   const image = (
-    <Image
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
       src={`${BUNGIE_IMAGE_BASE}${icon}`}
       alt={label}
       tabIndex={showTooltip && !diamond ? 0 : undefined}
       width={size}
       height={size}
+      loading="lazy"
+      decoding="async"
       className={cn(sizeClass, "shrink-0", className)}
-      unoptimized
     />
   );
   return icon ? (

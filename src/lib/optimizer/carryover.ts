@@ -127,6 +127,7 @@ function setReqsEqual(
 
 /** Structural equality of two candidate pieces (stats gets a reference fast path). */
 function pieceEqual(a: OptimizerPiece, b: OptimizerPiece): boolean {
+  if (a === b) return true;
   if (a.id !== b.id) return false;
   if (a.exotic !== b.exotic) return false;
   if (a.hash !== b.hash) return false;
@@ -153,10 +154,12 @@ function pieceEqual(a: OptimizerPiece, b: OptimizerPiece): boolean {
 }
 
 function slotsEqual(a: OptimizerPiece[][], b: OptimizerPiece[][]): boolean {
+  if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let s = 0; s < a.length; s++) {
     const pa = a[s];
     const pb = b[s];
+    if (pa === pb) continue;
     if (pa.length !== pb.length) return false;
     // Pieces are enumerated in a stable order (builder-panel's per-slot filter preserves
     // pool order), so a positional compare is sound; any reorder reads as "changed" and
