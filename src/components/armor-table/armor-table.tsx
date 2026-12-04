@@ -32,8 +32,7 @@ import {
   groupCleanup,
   type CleanupTier,
 } from "@/lib/armor-table/cleanup";
-import { useManifestData } from "@/lib/manifest/use-manifest";
-import { PHONE_MAX_PX, useMinWidth } from "@/lib/use-min-width";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { availableSets } from "@/lib/armory/sets";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
 import {
@@ -77,6 +76,7 @@ import {
   saveTablePins,
 } from "@/lib/armor-table/pin-storage";
 import { cn } from "@/lib/utils";
+import { useDebouncedSave } from "@/lib/use-debounced-save";
 import { ArmorTableToolbar } from "@/components/armor-table/armor-table-toolbar";
 import {
   useFacetSpecs,
@@ -195,7 +195,7 @@ const HeaderRow = memo(function HeaderRow({
 
 export function ArmorTable() {
   const armory = useArmory();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
 
   // Filters + pins initialize straight from storage (sort does the same inside
   // useArmorTableSort), so the first render is already the restored table.
@@ -277,39 +277,12 @@ export function ArmorTable() {
   const { sort, sortUndo, actions: sortActions, sortRows, columnValues } =
     useArmorTableSort(rows);
 
-  // Persist filters + sort together (debounced). A change made right before the view is
-  // hidden (tab switch) or unmounted would otherwise be dropped with its timer, so the
-  // pending write is flushed from the unmount cleanup below.
-  const pendingSaves = useRef<Map<string, { timer: number; save: () => void }> | null>(null);
-  const pending = () => (pendingSaves.current ??= new Map());
-  const schedule = useCallback((key: string, save: () => void) => {
-    const run = () => {
-      pending().delete(key);
-      save();
-    };
-    const timer = window.setTimeout(run, 300);
-    pending().set(key, { timer, save: run });
-    return () => window.clearTimeout(timer);
-  }, []);
-  const lastSavedStateRef = useRef<string | null>(null);
-  useEffect(() => {
-    const nextState = {
-      version: TABLE_SCHEMA_VERSION,
-      filters: { ...facets, search },
-      sort,
-    };
-    const serialized = JSON.stringify(nextState);
-    if (lastSavedStateRef.current === null) {
-      // Skip redundant write on mount / Activity revisit when nothing changed.
-      lastSavedStateRef.current = serialized;
-      return;
-    }
-    if (serialized === lastSavedStateRef.current) return;
-    return schedule("state", () => {
-      lastSavedStateRef.current = serialized;
-      saveTableState(nextState);
-    });
-  }, [facets, search, sort, schedule]);
+  // Persist filters + sort together (debounced; flushed on hide, unmount and pagehide).
+  const tableState = useMemo(
+    () => ({ version: TABLE_SCHEMA_VERSION, filters: { ...facets, search }, sort }),
+    [facets, search, sort],
+  );
+  useDebouncedSave(tableState, saveTableState);
 
   // The table used to keep its own set pins: fold them into the shared ones. The
   // save below writes the table's copy back empty, so this runs once.
@@ -317,40 +290,13 @@ export function ArmorTable() {
     if (initialPins?.sets.length) adoptPinnedSets(initialPins.sets);
   }, [initialPins]);
 
-  // Archetype pins persist debounced like the filters above.
-  const lastSavedPinsRef = useRef<string | null>(null);
-  useEffect(() => {
-    const nextPins = {
-      version: PINS_SCHEMA_VERSION,
-      sets: [],
-      archetypes: pinnedArchetypes,
-    };
-    const serialized = JSON.stringify(nextPins);
-    if (lastSavedPinsRef.current === null && !initialPins?.sets.length) {
-      lastSavedPinsRef.current = serialized;
-      return;
-    }
-    if (serialized === lastSavedPinsRef.current) return;
-    return schedule("pins", () => {
-      lastSavedPinsRef.current = serialized;
-      saveTablePins(nextPins);
-    });
-  }, [pinnedArchetypes, initialPins, schedule]);
-  // Flush on unmount / Activity hide, and on pagehide (tab close, navigation away):
-  // a change made inside the debounce window is written, not dropped.
-  useEffect(() => {
-    const flush = () => {
-      for (const p of pending().values()) {
-        window.clearTimeout(p.timer);
-        p.save();
-      }
-    };
-    window.addEventListener("pagehide", flush);
-    return () => {
-      window.removeEventListener("pagehide", flush);
-      flush();
-    };
-  }, []);
+  // Archetype pins persist debounced like the filters above. Legacy set pins make the
+  // first value count as unsaved, so the emptied copy is written.
+  const tablePins = useMemo(
+    () => ({ version: PINS_SCHEMA_VERSION, sets: [], archetypes: pinnedArchetypes }),
+    [pinnedArchetypes],
+  );
+  useDebouncedSave(tablePins, saveTablePins, { skipInitial: !initialPins?.sets.length });
 
   // Global "F" focuses search (ignored while typing in any field).
   useEffect(() => {
@@ -655,8 +601,6 @@ const ArmorTableScroller = memo(function ArmorTableScroller({
 }) {
   const [tableEl, setTableEl] = useState<HTMLTableElement | null>(null);
   const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null);
-  const phone = !useMinWidth(PHONE_MAX_PX);
-
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: visible.length,
@@ -703,7 +647,6 @@ const ArmorTableScroller = memo(function ArmorTableScroller({
                 characters={characters}
                 onRefresh={onRefresh}
                 provisional={provisional}
-                phone={phone}
                 dataIndex={vRow.index}
                 group={groups?.[vRow.index]}
                 measureRef={rowVirtualizer.measureElement}

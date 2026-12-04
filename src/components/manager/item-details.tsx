@@ -31,8 +31,8 @@ import {
   type PerkColumn,
   type WeaponRoll,
 } from "@/lib/inventory/weapon-details";
-import { useManifestData } from "@/lib/manifest/use-manifest";
-import { catalogWeaponFor, type WeaponCatalog } from "@/lib/weapons/catalog";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
+import { catalogWeaponFor } from "@/lib/weapons/catalog";
 import { clarityLines, type ClarityMap } from "@/lib/weapons/clarity";
 import { weaponDisplayStats } from "@/lib/weapons/display-stats";
 import { WEAPON_STAT_NUMBERS } from "@/lib/weapons/stat-order";
@@ -41,28 +41,12 @@ import { useClarity } from "@/lib/weapons/use-clarity";
 import { weaponSearchHref } from "@/lib/weapons/search-state";
 import { useWeaponCatalog } from "@/lib/weapons/use-weapon-catalog";
 import { cn } from "@/lib/utils";
+import { useStoreValue, type ValueStore } from "@/lib/value-store";
 import { TAG_BUTTON, TAG_BUTTON_IDLE, TagButtons } from "./tag-buttons";
 import { useManagerActions } from "./manager-context";
 
 const ITEM_TYPE_ARMOR = 2;
 const ITEM_TYPE_WEAPON = 3;
-
-const EMPTY_PERK_REFS = new Map<number, PerkRef>();
-const perkRefsCache = new WeakMap<WeaponCatalog, Map<number, PerkRef>>();
-
-function getPerkRefs(catalog: WeaponCatalog | undefined): Map<number, PerkRef> {
-  if (!catalog) return EMPTY_PERK_REFS;
-  let map = perkRefsCache.get(catalog);
-  if (!map) {
-    map = new Map<number, PerkRef>();
-    for (const perk of catalog.perks) {
-      map.set(perk.hash, perk);
-      for (const alt of perk.alternateHashes ?? []) map.set(alt, perk);
-    }
-    perkRefsCache.set(catalog, map);
-  }
-  return map;
-}
 
 /** Header plate per TierType, like the game's item header. */
 const TIER_HEADER: Record<number, string> = {
@@ -86,7 +70,7 @@ export interface ItemDetailsTarget {
  */
 export function ItemDetails({
   inventory,
-  target,
+  store,
   onClose,
   onLock,
   onCompare,
@@ -94,7 +78,8 @@ export function ItemDetails({
   moves = false,
 }: {
   inventory: ManagerInventory;
-  target: ItemDetailsTarget | null;
+  /** The open item; read here so clicking a tile re-renders only this popup, not the page. */
+  store: ValueStore<ItemDetailsTarget | null>;
   onClose: () => void;
   onLock: (item: InventoryItem, locked: boolean) => void;
   /** Open Compare for every copy of this weapon. */
@@ -104,6 +89,7 @@ export function ItemDetails({
   /** Touch: move buttons under the header, since a tile can't be dragged. */
   moves?: boolean;
 }) {
+  const target = useStoreValue(store);
   const found = target ? locate(inventory, target.key) : undefined;
   const weapon = found?.item.itemType === ITEM_TYPE_WEAPON;
   const copies = weapon ? weaponCopies(inventory, found.item.name).length : 0;
@@ -365,7 +351,7 @@ function WeaponRollView({
 }) {
   const { query: profile, membershipId } = useProfile();
   const queryClient = useQueryClient();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const roll = useMemo(
     () => (profile.data && manifest ? weaponRoll(profile.data, manifest, instanceId) : undefined),
     [profile.data, manifest, instanceId],
@@ -415,7 +401,6 @@ export function WeaponRollPanel({
 
   // The weapon search catalog knows each perk's stat bonuses, enhanced text, and the
   // weapon's stat curves; without it (or for weapons it lacks) there's no preview.
-  const perkRefs = getPerkRefs(catalog);
   // `item` is rebuilt on every profile refresh; the catalog scans only need its hash and name.
   const catalogWeapon = useMemo(
     () => catalogWeaponFor(catalog, { itemHash: item.itemHash, name: item.name }),
@@ -423,7 +408,7 @@ export function WeaponRollPanel({
   );
 
   const refFor = (plug: DetailPlug): PerkRef =>
-    perkRefs.get(plug.hash) ?? {
+    catalog?.perkRef(plug.hash) ?? {
       hash: plug.hash,
       name: plug.name,
       icon: plug.icon,
@@ -561,9 +546,7 @@ function FrameRow({ plug }: { plug: DetailPlug }) {
   return (
     <TooltipLabel
       delay={0}
-      side="right"
-      align="start"
-      contentClassName="max-w-sm"
+      contentProps={{ side: "right", align: "start", className: "max-w-sm" }}
       label={() => (
         <>
           <p className="font-medium">{plug.name}</p>
@@ -598,9 +581,7 @@ function PlainPlug({
   return (
     <TooltipLabel
       delay={0}
-      side="right"
-      align="start"
-      contentClassName="max-w-sm"
+      contentProps={{ side: "right", align: "start", className: "max-w-sm" }}
       label={() => {
         const ref = refFor?.(plug);
         return ref ? (
@@ -625,8 +606,7 @@ function PlugBadge({ plug, size = 26 }: { plug: DetailPlug; size?: number }) {
   return (
     <TooltipLabel
       delay={0}
-      side="bottom"
-      contentClassName="max-w-xs"
+      contentProps={{ side: "bottom", className: "max-w-xs" }}
       label={() => (
         <>
           <p className="font-medium">{plug.name}</p>
@@ -647,7 +627,7 @@ const ARMOR_STAT_BAR_MAX = 45;
 /** Reads an armor piece's details from the profile for its panel. */
 function ArmorView({ instanceId, itemHash }: { instanceId: string; itemHash: number }) {
   const { query: profile } = useProfile();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const details = useMemo(
     () => (profile.data && manifest ? armorDetails(profile.data, manifest, instanceId, itemHash) : undefined),
     [profile.data, manifest, instanceId, itemHash],
@@ -755,7 +735,7 @@ function TuningIcon() {
 
 /** The definition's description, for gear without a stats panel (ghosts, ships, …). */
 function ItemDescription({ itemHash }: { itemHash: number }) {
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const description = manifest?.def("DestinyInventoryItemDefinition", itemHash)?.displayProperties?.description;
   if (!description) return null;
   return (
@@ -852,9 +832,7 @@ function PerkColumnView({
           <TooltipLabel
             key={option.hash}
             delay={0}
-            side="right"
-            align="start"
-            contentClassName="max-w-sm"
+            contentProps={{ side: "right", align: "start", className: "max-w-sm" }}
             label={() => {
               const ref = refFor(option);
               return <PerkTooltip perk={ref} insight={clarityLines(clarity, ref)} />;

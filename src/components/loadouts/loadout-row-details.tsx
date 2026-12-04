@@ -124,7 +124,7 @@ export function SetBonusChip({
         <TooltipLabel
           key={`${b.hash}-${b.count}`}
           delay={100}
-          contentClassName="grid px-3 py-2.5 text-sm leading-6"
+          contentProps={{ className: "grid px-3 py-2.5 text-sm leading-6" }}
           label={() => (
             <>
               <div>{b.label}</div>

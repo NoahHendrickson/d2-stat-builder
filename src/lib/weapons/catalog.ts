@@ -24,7 +24,7 @@ import {
   type WeaponFilters,
   type WeaponSort,
 } from "./search";
-import type { WeaponIndex, WeaponSummary } from "./types";
+import type { PerkRef, WeaponIndex, WeaponSummary } from "./types";
 import { weaponDpsKey } from "./weapon-dps";
 import { isPatternComplete, patternFor, type PatternProgress } from "@/lib/bungie/patterns";
 
@@ -202,6 +202,19 @@ export function createWeaponCatalog(raw: WeaponIndex) {
     }));
   }
 
+  /** Perks by hash, enhanced and other alternate hashes included; built on first lookup. */
+  let perksByHash: Map<number, PerkRef> | undefined;
+  function perkRef(hash: number): PerkRef | undefined {
+    if (!perksByHash) {
+      perksByHash = new Map();
+      for (const perk of index.perks) {
+        perksByHash.set(perk.hash, perk);
+        for (const alt of perk.alternateHashes ?? []) perksByHash.set(alt, perk);
+      }
+    }
+    return perksByHash.get(hash);
+  }
+
   // `allWeapons` keeps the superseded versions browse hides: old copies still drop
   // (and sit in vaults) under those hashes.
   return {
@@ -217,6 +230,7 @@ export function createWeaponCatalog(raw: WeaponIndex) {
     rowFor,
     dpsVersions,
     comboPartners,
+    perkRef,
   };
 }
 

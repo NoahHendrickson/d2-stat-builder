@@ -2,6 +2,7 @@
 // fit a piece, or a class and slot. Built from the manifest's socket plug sets and the
 // profile's unlocks (fashionUnlocksFromProfile). Nothing here is fetched.
 import type { Manifest } from "@/lib/manifest/load";
+import { memoByManifest } from "@/lib/manifest/memo";
 import type { ArmorPiece } from "@/lib/armory/normalize";
 import type { ArmorSlot } from "@/lib/armory/stats";
 import type { ItemDef } from "@/lib/manifest/item-def";
@@ -64,11 +65,13 @@ export function fashionOptionFor(manifest: Manifest, hash: number): FashionOptio
 const byName = (a: FashionOption, b: FashionOption) => a.name.localeCompare(b.name);
 
 const NO_UNLOCKS = new Set<number>();
-/** Cached per (manifest, unlocks, plugSet signature) so opening pickers across pieces/cards is instant. */
-const optionsCache = new WeakMap<
-  Manifest,
-  WeakMap<ReadonlySet<number>, Map<string, FashionOptions>>
->();
+/**
+ * build's answers per manifest, then per unlock set (the profile's, by identity), then by
+ * the sockets' plug sets: opening the picker on another piece or card is a lookup.
+ */
+const optionsCache = memoByManifest(
+  () => new WeakMap<ReadonlySet<number>, Map<string, FashionOptions>>(),
+);
 
 function cacheKey(sockets: readonly CosmeticSockets[]): string {
   let key = "";
@@ -91,11 +94,7 @@ function build(
   unlocks: ReadonlySet<number> | undefined,
 ): FashionOptions {
   const unlockKey = unlocks ?? NO_UNLOCKS;
-  let byUnlocks = optionsCache.get(manifest);
-  if (!byUnlocks) {
-    byUnlocks = new WeakMap();
-    optionsCache.set(manifest, byUnlocks);
-  }
+  const byUnlocks = optionsCache(manifest);
   let byKey = byUnlocks.get(unlockKey);
   if (!byKey) {
     byKey = new Map();

@@ -2,8 +2,8 @@
 
 import { TooltipLabel } from "@/components/ui/tooltip";
 import {
-  memo,
   useCallback,
+  type ComponentProps,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -521,6 +521,58 @@ export function LoadoutsList({
           ? "No loadouts match."
           : null;
 
+  // What every row shares, built once so each memoized LoadoutRow skips renders the
+  // list makes for other reasons.
+  const setRunning = setRun !== null;
+  const rowProps = useMemo<LoadoutRowShared>(
+    () => ({
+      onToggle: toggleExpanded,
+      pieceMap,
+      weaponMap,
+      weapons: armory.weapons,
+      fashionUnlocks: armory.fashionUnlocks,
+      provisional,
+      setRunning,
+      manifest,
+      characters: armory.characters,
+      statIcons,
+      balancedTuningIcon,
+      now,
+      onEdit: openEdit,
+      onDuplicate: duplicateLoadout,
+      onDelete: openDelete,
+      onShare: shareLoadout,
+      onOptimize: optimizeLoadout,
+      onArmoryChanged,
+      allTags: hashtags,
+      onSetTag: setLoadoutTag,
+      onSelect: togglePicked,
+    }),
+    [
+      toggleExpanded,
+      pieceMap,
+      weaponMap,
+      armory.weapons,
+      armory.fashionUnlocks,
+      provisional,
+      setRunning,
+      manifest,
+      armory.characters,
+      statIcons,
+      balancedTuningIcon,
+      now,
+      openEdit,
+      duplicateLoadout,
+      openDelete,
+      shareLoadout,
+      optimizeLoadout,
+      onArmoryChanged,
+      hashtags,
+      setLoadoutTag,
+      togglePicked,
+    ],
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -698,32 +750,15 @@ export function LoadoutsList({
 
       <LoadoutsScrollBody
         showIndex={showIndex}
-        armory={armory}
+        characters={armory.characters}
         gearBlockedLabel={gearBlockedLabel}
         equipped={equipped}
-        pieceMap={pieceMap}
-        weaponMap={weaponMap}
-        manifest={manifest}
         listMessage={listMessage}
         shown={shown}
         expanded={expanded}
-        onToggleExpanded={toggleExpanded}
-        provisional={provisional}
-        setRunning={setRun !== null}
-        statIcons={statIcons}
-        balancedTuningIcon={balancedTuningIcon}
-        now={now}
-        onEdit={openEdit}
-        onDuplicate={duplicateLoadout}
-        onDelete={openDelete}
-        onShare={shareLoadout}
-        onOptimize={optimizeLoadout}
-        onArmoryChanged={onArmoryChanged}
-        allTags={hashtags}
-        onSetTag={setLoadoutTag}
         selecting={selecting}
         picked={picked}
-        onSelect={togglePicked}
+        row={rowProps}
       />
 
       <LoadoutEditorDrawer
@@ -832,62 +867,31 @@ export function LoadoutsList({
  * Owns the row virtualizer and active-row tracking so scrolling only re-renders the
  * virtualized viewport and name column, never the filter toolbar or modal dialogs above.
  */
-const LoadoutsScrollBody = memo(function LoadoutsScrollBody({
+/** The props every LoadoutRow in the list shares. */
+type LoadoutRowShared = Omit<ComponentProps<typeof LoadoutRow>, "saved" | "open" | "selected">;
+
+function LoadoutsScrollBody({
   showIndex,
-  armory,
+  characters,
   gearBlockedLabel,
   equipped,
-  pieceMap,
-  weaponMap,
-  manifest,
   listMessage,
   shown,
   expanded,
-  onToggleExpanded,
-  provisional,
-  setRunning,
-  statIcons,
-  balancedTuningIcon,
-  now,
-  onEdit,
-  onDuplicate,
-  onDelete,
-  onShare,
-  onOptimize,
-  onArmoryChanged,
-  allTags,
-  onSetTag,
   selecting,
   picked,
-  onSelect,
+  row,
 }: {
   showIndex: boolean;
-  armory: Armory;
+  characters: Armory["characters"];
   gearBlockedLabel: string | undefined;
   equipped: ReturnType<typeof useEquippedGear>;
-  pieceMap: ReadonlyMap<string, Armory["pieces"][number]>;
-  weaponMap: ReadonlyMap<string, NonNullable<Armory["weapons"]>[number]>;
-  manifest: Manifest;
   listMessage: string | null;
   shown: readonly SavedLoadout[];
   expanded: ReadonlySet<string>;
-  onToggleExpanded: (id: string) => void;
-  provisional: boolean;
-  setRunning: boolean;
-  statIcons: ReturnType<typeof statIconsFromManifest>;
-  balancedTuningIcon: string | undefined;
-  now: number;
-  onEdit: (saved: SavedLoadout) => void;
-  onDuplicate: (saved: SavedLoadout) => void;
-  onDelete: (saved: SavedLoadout) => void;
-  onShare: (saved: SavedLoadout) => void;
-  onOptimize: (saved: SavedLoadout) => void;
-  onArmoryChanged: () => void;
-  allTags: readonly string[];
-  onSetTag: (saved: SavedLoadout, tag: string, present: boolean) => void;
   selecting: boolean;
   picked: ReadonlySet<string>;
-  onSelect: (id: string) => void;
+  row: LoadoutRowShared;
 }) {
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -905,7 +909,7 @@ const LoadoutsScrollBody = memo(function LoadoutsScrollBody({
     <div className="flex min-h-0 flex-1 gap-4">
       {showIndex && (
         <LoadoutsNameColumn
-          characters={armory.characters}
+          characters={characters}
           blockedLabel={gearBlockedLabel}
           equippedOpenId={equipped.openId}
           onToggleEquipped={equipped.toggle}
@@ -921,9 +925,9 @@ const LoadoutsScrollBody = memo(function LoadoutsScrollBody({
             <EquippedGearCard
               data={equipped.data}
               label={equipped.label}
-              pieceMap={pieceMap}
-              weaponMap={weaponMap}
-              manifest={manifest}
+              pieceMap={row.pieceMap}
+              weaponMap={row.weaponMap}
+              manifest={row.manifest}
               blockedLabel={gearBlockedLabel}
               saving={equipped.saving}
               onSave={() => void equipped.save()}
@@ -955,30 +959,10 @@ const LoadoutsScrollBody = memo(function LoadoutsScrollBody({
                     style={{ transform: `translateY(${item.start}px)` }}
                   >
                     <LoadoutRow
+                      {...row}
                       saved={saved}
                       open={expanded.has(saved.id)}
-                      onToggle={onToggleExpanded}
-                      pieceMap={pieceMap}
-                      weaponMap={weaponMap}
-                      weapons={armory.weapons}
-                      fashionUnlocks={armory.fashionUnlocks}
-                      provisional={provisional}
-                      setRunning={setRunning}
-                      manifest={manifest}
-                      characters={armory.characters}
-                      statIcons={statIcons}
-                      balancedTuningIcon={balancedTuningIcon}
-                      now={now}
-                      onEdit={onEdit}
-                      onDuplicate={onDuplicate}
-                      onDelete={onDelete}
-                      onShare={onShare}
-                      onOptimize={onOptimize}
-                      onArmoryChanged={onArmoryChanged}
-                      allTags={allTags}
-                      onSetTag={onSetTag}
                       selected={selecting ? picked.has(saved.id) : undefined}
-                      onSelect={onSelect}
                     />
                   </div>
                 );
@@ -989,4 +973,4 @@ const LoadoutsScrollBody = memo(function LoadoutsScrollBody({
       </div>
     </div>
   );
-});
+}

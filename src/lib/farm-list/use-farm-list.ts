@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/lib/auth/use-session";
 import { sessionMembershipId } from "@/lib/armory/use-profile";
 import { masterworkPlugStat } from "@/lib/inventory/weapon-details";
-import { useManifestData } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import type { MasterworkStats } from "./match";
 import { parseFarmEntry, type FarmEntry, type FarmEntryData, type FarmPatch } from "./types";
 
@@ -14,7 +14,7 @@ import { parseFarmEntry, type FarmEntry, type FarmEntryData, type FarmPatch } fr
  * (or if it fails to load) there's none, and entries with a picked masterwork can't be told.
  */
 export function useMasterworkStats(): MasterworkStats | undefined {
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   return useMemo(() => manifest && ((plugHash: number) => masterworkPlugStat(manifest, plugHash)?.hash), [manifest]);
 }
 

@@ -12,8 +12,8 @@ import {
 import type { Manifest } from "@/lib/manifest/load";
 import type { ResolvedSubclass } from "@/lib/loadouts/resolve";
 import { superSocketIndex } from "@/lib/loadouts/subclass";
-import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 /**
  * Light white hairline frame for subclass plugs and the artifact, drawn on an overlay so
@@ -98,14 +98,10 @@ export function PlugIcon({
         )}
         tabIndex={0}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={`${BUNGIE_IMAGE_BASE}${icon}`}
+        <BungieImg
+          path={icon}
+          size={size}
           alt={label}
-          width={size}
-          height={size}
-          loading="lazy"
-          decoding="async"
           className={cn(
             sizeClass,
             "rounded-none",
@@ -171,20 +167,30 @@ export function ManifestIcon({
                 : size === 64
                   ? "size-16"
                   : "size-4";
+  if (!icon) {
+    return (
+      <TooltipLabel label={showTooltip ? label : undefined}>
+        <span
+          className={cn(
+            "bg-muted relative shrink-0 rounded-none",
+            sizeClass,
+            className,
+          )}
+          tabIndex={showTooltip ? 0 : undefined}
+        />
+      </TooltipLabel>
+    );
+  }
   const image = (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={`${BUNGIE_IMAGE_BASE}${icon}`}
+    <BungieImg
+      path={icon}
+      size={size}
       alt={label}
       tabIndex={showTooltip && !diamond ? 0 : undefined}
-      width={size}
-      height={size}
-      loading="lazy"
-      decoding="async"
       className={cn(sizeClass, "shrink-0", className)}
     />
   );
-  return icon ? (
+  return (
     <TooltipLabel label={showTooltip ? label : undefined}>
       {diamond ? (
         <span
@@ -214,17 +220,6 @@ export function ManifestIcon({
       ) : (
         image
       )}
-    </TooltipLabel>
-  ) : (
-    <TooltipLabel label={showTooltip ? label : undefined}>
-      <span
-        className={cn(
-          "bg-muted relative shrink-0 rounded-none",
-          sizeClass,
-          className,
-        )}
-        tabIndex={showTooltip ? 0 : undefined}
-      />
     </TooltipLabel>
   );
 }

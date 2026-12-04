@@ -53,12 +53,8 @@ import {
   useBuildFavorites,
   type BuildFavorites,
 } from "@/components/builder/build-favorites";
-import {
-  BuildActions,
-  BuildSaveDrawerHost,
-  type BuildActionProps,
-  type BuildSaveRequest,
-} from "@/components/builder/build-actions";
+import { BuildActions, type BuildActionProps } from "@/components/builder/build-actions";
+import { useBuildSaveDrawer, type BuildSaveRequest } from "@/components/builder/build-save-drawer";
 import { cn } from "@/lib/utils";
 import { useEntrance } from "@/lib/use-entrance";
 import { useStoreValue, type ValueStore } from "@/lib/value-store";
@@ -944,19 +940,11 @@ export function BuildResults({
   const displayed = useMemo(() => sortedLoadouts.slice(0, MAX_SHOWN), [sortedLoadouts]);
   // What's on screen, for the armor usage history (see BuildUsageRecorder).
   useEffect(() => displayedBuildsStore.set({ result, loadouts: displayed }), [result, displayed]);
-  // One shared Save drawer for all 50 build cards (avoids 250 mutation observers and
-  // pre-resolves the lazy drawer chunk before the first click).
-  const [saveState, setSaveState] = useState<{
-    request: BuildSaveRequest | null;
-    session: number;
-    open: boolean;
-  }>({ request: null, session: 0, open: false });
-  const requestSave = useCallback((request: BuildSaveRequest) => {
-    setSaveState((prev) => ({ request, session: prev.session + 1, open: true }));
-  }, []);
-  const onSaveOpenChange = useCallback((open: boolean) => {
-    if (!open) setSaveState((prev) => (prev.open ? { ...prev, open: false } : prev));
-  }, []);
+  const { requestSave, drawer: saveDrawer } = useBuildSaveDrawer({
+    manifest,
+    insertablePlugs,
+    tuningPlugHashes,
+  });
 
   // New results cascade in; a re-sort only reorders (see useEntrance).
   const entering = useEntrance(result.loadouts);
@@ -1004,15 +992,7 @@ export function BuildResults({
           />
         ))}
       </div>
-      <BuildSaveDrawerHost
-        request={saveState.request}
-        session={saveState.session}
-        open={saveState.open}
-        onOpenChange={onSaveOpenChange}
-        manifest={manifest}
-        insertablePlugs={insertablePlugs}
-        tuningPlugHashes={tuningPlugHashes}
-      />
+      {saveDrawer}
     </div>
   );
 }

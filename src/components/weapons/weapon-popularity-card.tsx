@@ -11,6 +11,7 @@ import type { MasterworkPopularity, WeaponPopularityView } from "@/lib/weapons/p
 import { traitColumns } from "@/lib/weapons/perk-popularity";
 import { percent, sampledAt } from "@/lib/popularity-format";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 /** Combos shown. */
 const COMBOS_SHOWN = 5;
@@ -241,9 +242,7 @@ function HowPopularityWorks({ view }: { view: WeaponPopularityView }) {
   return (
     <TooltipLabel
       delay={0}
-      side="bottom"
-      align="end"
-      contentClassName="grid max-w-72 gap-1.5 text-xs"
+      contentProps={{ side: "bottom", align: "end", className: "grid max-w-72 gap-1.5 text-xs" }}
       label={() => (
         <>
           <p>
@@ -277,8 +276,7 @@ function HowPopularityWorks({ view }: { view: WeaponPopularityView }) {
 
 function PerkIcon({ perk }: { perk: PerkRef | undefined }) {
   return perk?.icon ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={`https://www.bungie.net${perk.icon}`} alt="" width={32} height={32} loading="lazy" decoding="async" className="size-8" />
+    <BungieImg path={perk.icon} size={32} className="size-8" />
   ) : (
     <span className="size-8 bg-foreground/10" />
   );

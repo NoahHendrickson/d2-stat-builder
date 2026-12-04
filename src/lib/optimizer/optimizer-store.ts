@@ -98,30 +98,22 @@ export interface OptimizerStore {
   retry(): void;
 }
 
-const slotsKeyCache = new WeakMap<OptimizerInput["slots"], string>();
-const inputKeyCache = new WeakMap<OptimizerInput, string>();
+const slotsJson = new WeakMap<OptimizerInput["slots"], string>();
 
 /**
  * A query's serialized identity: two inputs with the same key are the same search. The
- * store keys runs and shown results on it. `slots` (hundreds of pieces) is cached by
- * identity so editing targets/mods/sets never re-stringifies the armor pool.
+ * store keys runs and shown results on it. It is built from content, not identity: a
+ * re-mounted builder rebuilds equal slot arrays and must find its search still running.
+ * The armor pool (hundreds of pieces) is stringified once per `slots` array, so editing
+ * targets, mods or sets doesn't re-serialize it.
  */
 export const queryKey = (input: OptimizerInput): string => {
-  let cached = inputKeyCache.get(input);
-  if (cached !== undefined) return cached;
-  let slotsJson = slotsKeyCache.get(input.slots);
-  if (slotsJson === undefined) {
-    slotsJson = JSON.stringify(input.slots);
-    slotsKeyCache.set(input.slots, slotsJson);
+  let slots = slotsJson.get(input.slots);
+  if (slots === undefined) {
+    slots = JSON.stringify(input.slots);
+    slotsJson.set(input.slots, slots);
   }
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(input)) {
-    if (v === undefined) continue;
-    parts.push(`${JSON.stringify(k)}:${k === "slots" ? slotsJson : JSON.stringify(v)}`);
-  }
-  cached = `{${parts.join(",")}}`;
-  inputKeyCache.set(input, cached);
-  return cached;
+  return `${slots}\n${JSON.stringify({ ...input, slots: undefined })}`;
 };
 
 /**

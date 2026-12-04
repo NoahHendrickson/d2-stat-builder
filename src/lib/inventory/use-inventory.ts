@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { useProfile } from "@/lib/armory/use-profile";
-import { useManifestQuery, type ManifestStatus } from "@/lib/manifest/use-manifest";
+import { manifestStatusOf, useManifestQuery } from "@/lib/manifest/use-manifest";
 import { useStoreValue } from "@/lib/value-store";
 import { deriveInventory, type ManagerInventory } from "./build";
 import { applyLocks, lockOps, settledLocks } from "./lock-queue";
@@ -23,19 +23,10 @@ const REFRESH_MS = 30_000;
  */
 export function useInventory() {
   const { query: profile, membershipId } = useProfile({ refreshMs: REFRESH_MS });
-  // Subscribe to manifest data/error only — avoid re-rendering on download progress ticks.
+  // Data and error only: a status without progress, so download ticks don't re-render this.
   const manifestQuery = useManifestQuery();
   const manifest = manifestQuery.data;
-  const manifestStatus = useMemo<ManifestStatus>(() => {
-    if (manifest) return { state: "ready", manifest, updating: false };
-    if (manifestQuery.isError) {
-      return {
-        state: "error",
-        message: manifestQuery.error instanceof Error ? manifestQuery.error.message : "Failed to load game data",
-      };
-    }
-    return { state: "idle" };
-  }, [manifest, manifestQuery.isError, manifestQuery.error]);
+  const manifestStatus = manifestStatusOf(manifestQuery);
   const base = useMemo<ManagerInventory | undefined>(
     () => (profile.data && manifest ? deriveInventory(profile.data, manifest) : undefined),
     [profile.data, manifest],

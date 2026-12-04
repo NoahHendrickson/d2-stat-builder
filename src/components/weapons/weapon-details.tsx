@@ -50,6 +50,7 @@ import {
 } from "@/lib/weapons/weapon-dps";
 import { weaponTypeIcon } from "@/lib/weapons/weapon-type-icon-paths";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 type RevealRow = {
   /** The chip whose name is open, by label, and that name's full width. */
@@ -249,22 +250,16 @@ function WeaponHeaderChips({
         </RevealChip>
         {framePerk?.icon && (
           <TooltipLabel
-            side="bottom"
-            align="start"
-            contentClassName="max-w-sm"
+            contentProps={{ side: "bottom", align: "start", className: "max-w-sm" }}
             label={() => <PerkTooltip perk={framePerk} insight={clarityLines(clarity, framePerk)} />}
           >
             <span className="inline-flex shrink-0">
               <RevealChip label={frameName}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <BungieImg
+                  path={framePerk.icon}
+                  size={20}
                   className="shrink-0"
-                  src={`https://www.bungie.net${framePerk.icon}`}
                   alt={frameName}
-                  width={20}
-                  height={20}
-                  loading="lazy"
-                  decoding="async"
                 />
               </RevealChip>
             </span>
@@ -395,8 +390,7 @@ export const WeaponDetails = memo(function WeaponDetails({
       <TooltipLabel
         key="empty"
         delay={0}
-        side="right"
-        align="start"
+        contentProps={{ side: "right", align: "start" }}
         label={slot.kind === "mod" ? "Empty mod socket" : "No masterwork"}
       >
         <button
@@ -414,14 +408,9 @@ export const WeaponDetails = memo(function WeaponDetails({
             !empty && "opacity-40 hover:opacity-100",
           )}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={`https://www.bungie.net${EMPTY_SOCKET_ICON}`}
-            alt=""
-            width={44}
-            height={44}
-            loading="lazy"
-            decoding="async"
+          <BungieImg
+            path={EMPTY_SOCKET_ICON}
+            size={44}
           />
         </button>
       </TooltipLabel>
@@ -450,9 +439,7 @@ export const WeaponDetails = memo(function WeaponDetails({
       <TooltipLabel
         key={index}
         delay={0}
-        side="right"
-        align="start"
-        contentClassName="max-w-sm"
+        contentProps={{ side: "right", align: "start", className: "max-w-sm" }}
         label={() => (
           <PerkTooltip perk={perk} insight={clarityLines(clarity, perk)} craftedOnly={craftedOnly} />
         )}
@@ -484,14 +471,9 @@ export const WeaponDetails = memo(function WeaponDetails({
           )}
         >
           {perk.icon && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`https://www.bungie.net${perk.icon}`}
-              alt=""
-              width={iconSize}
-              height={iconSize}
-              loading="lazy"
-              decoding="async"
+            <BungieImg
+              path={perk.icon}
+              size={iconSize}
             />
           )}
           {perk.alternateHashes?.length ? (

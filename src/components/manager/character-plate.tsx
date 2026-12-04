@@ -26,7 +26,7 @@ import type { InventoryItem, ManagerCharacter, ManagerInventory } from "@/lib/in
 import { iconTint } from "@/lib/inventory/emblem-tint";
 import type { Manifest } from "@/lib/manifest/load";
 import { statIconsFromManifest } from "@/lib/manifest/stat-icons";
-import { useManifestData } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { cn } from "@/lib/utils";
 import { useStoreValue } from "@/lib/value-store";
 import { SetBonusChip } from "@/components/loadouts/loadout-row-details";
@@ -53,7 +53,7 @@ export function useCharacterSetup(inventory: ManagerInventory): {
   compare: (a: InventoryItem, b: InventoryItem) => number;
   postmasterCapacity: number;
 } {
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const statIcons = useMemo(() => statIconsFromManifest(manifest), [manifest]);
   const compare = useItemComparator();
   return {

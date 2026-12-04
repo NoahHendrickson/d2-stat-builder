@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Search01Icon } from "@hugeicons/core-free-icons";
@@ -22,8 +22,9 @@ import { DEFAULT_SET_SORT, sortSets, type SetSortKey } from "@/lib/armory/set-so
 import type { ArmorSetInfo } from "@/lib/armory/sets";
 import type { StatIconMap } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
+import { useLazyDialog } from "@/lib/lazy-dialog";
 
-// The roll grid is opened by few sessions; keep it out of the builder's initial bundle.
+// Opened by few sessions: a lazy dialog (see lib/lazy-dialog.ts).
 const SetGridDialog = dynamic(
   () => import("@/components/builder/set-grid-dialog").then((m) => m.SetGridDialog),
   { ssr: false },
@@ -112,28 +113,22 @@ export const SetBonusesSection = memo(function SetBonusesSection({
   const [raidsToggled, setRaidsOpen] = useState<boolean | null>(null);
   const raidsOpen = raidsToggled ?? Object.keys(raidReqs).length > 0;
 
-  // One grid modal for the whole list, rendered closed from mount so the dynamic chunk
-  // resolves in the background instead of stalling ~300ms on the first click (Base UI's
-  // DialogPortal keeps SetGridBody unmounted while closed).
-  const [grid, setGrid] = useState<{ open: boolean; setHash: number } | null>(null);
-  const openGrid = useCallback((setHash: number) => setGrid({ open: true, setHash }), []);
-  const onGridOpenChange = useCallback(
-    (open: boolean) => setGrid((g) => (g ? { ...g, open } : g)),
-    [],
-  );
+  // One grid modal for the whole list, opened on a row's set (see lib/lazy-dialog.ts).
+  const grid = useLazyDialog<number>();
+  const openGrid = grid.show;
 
   // The grid's set pickers follow the list's order — pinned first, each group in the
   // chosen sort — but ignore its search and filters, so every set stays reachable.
-  // Skip sorting while the dialog has never been opened or is closed.
-  const gridOpen = grid?.open ?? false;
+  // Not sorted until the dialog is first opened.
+  const gridUsed = grid.data !== null;
   const gridSets = useMemo(() => {
-    if (!gridOpen) return [];
+    if (!gridUsed) return [];
     const sorted = sortSets(sets, sort);
     return [
       ...sorted.filter((s) => pinned.has(s.setHash)),
       ...sorted.filter((s) => !pinned.has(s.setHash)),
     ];
-  }, [gridOpen, sets, sort, pinned]);
+  }, [gridUsed, sets, sort, pinned]);
   const archetypes = useMemo(() => (manifest ? getArchetypes(manifest) : []), [manifest]);
   const getSlotIcons = useSetSlotIcons(manifest, classType);
 
@@ -219,9 +214,9 @@ export const SetBonusesSection = memo(function SetBonusesSection({
         />
       )}
       <SetGridDialog
-        open={grid?.open ?? false}
-        onOpenChange={onGridOpenChange}
-        initialSetHash={grid?.setHash ?? 0}
+        open={grid.open}
+        onOpenChange={grid.onOpenChange}
+        initialSetHash={grid.data}
         sets={gridSets}
         pieces={pieces}
         archetypes={archetypes}

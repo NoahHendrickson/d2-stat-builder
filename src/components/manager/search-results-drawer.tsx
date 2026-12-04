@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { ArrowDown01Icon, Cancel01Icon } from "@hugeicons/core-free-icons";
@@ -24,8 +24,6 @@ import { useItemComparator } from "./view-menu";
 
 /** Matches the `gap-2` (8px) spacing between tiles in the results grid. */
 const RESULT_GAP_PX = 8;
-/** Below this count, rendering directly avoids ResizeObserver/virtualizer overhead for tiny result sets. */
-const VIRTUALIZE_THRESHOLD = 48;
 
 /**
  * Every item the search matches in one flat list, wherever it lives, in the View
@@ -123,31 +121,29 @@ function Results({
   );
 }
 
+/**
+ * The matches in rows of tiles, only the rows near the view mounted. The grid's width
+ * is read before the first paint, so nothing is drawn until the tiles per row are known
+ * and a broad search never mounts every tile at once.
+ */
 function ResultsGrid({ items }: { items: readonly InventoryItem[] }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const tiles = useTileMetrics();
   const [width, setWidth] = useState(0);
-  const shouldVirtualize = items.length > VIRTUALIZE_THRESHOLD;
 
   useLayoutEffect(() => {
-    if (!shouldVirtualize || !gridRef.current) return;
-    setWidth(gridRef.current.clientWidth);
-  }, [shouldVirtualize]);
-
-  useEffect(() => {
-    if (!shouldVirtualize || !gridRef.current || typeof ResizeObserver === "undefined") return;
     const el = gridRef.current;
-    const ro = new ResizeObserver((entries) => {
-      const next = Math.floor(entries[0]?.contentRect.width ?? el.clientWidth);
-      setWidth((prev) => (prev === next ? prev : next));
-    });
+    if (!el) return;
+    const update = () => setWidth(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [shouldVirtualize]);
+  }, []);
 
   const perRow = width > 0 ? Math.max(1, Math.floor((width + RESULT_GAP_PX) / (tiles.tile + RESULT_GAP_PX))) : 0;
-  const rowCount = shouldVirtualize && perRow > 0 ? Math.ceil(items.length / perRow) : 0;
+  const rowCount = perRow > 0 ? Math.ceil(items.length / perRow) : 0;
   const rowStride = tiles.height + RESULT_GAP_PX;
 
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -160,37 +156,28 @@ function ResultsGrid({ items }: { items: readonly InventoryItem[] }) {
 
   return (
     <div ref={scrollRef} className="d2-scroll min-h-0 flex-1 overflow-auto px-4 py-3">
-      {items.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing matches.</p>
-      ) : !shouldVirtualize || perRow === 0 ? (
-        <div ref={gridRef} className="flex flex-wrap gap-2">
-          {items.map((item) => (
-            <ItemTile key={item.key} item={item} />
-          ))}
-        </div>
-      ) : (
-        <div
-          ref={gridRef}
-          className="relative w-full"
-          style={{ height: Math.max(0, virtualizer.getTotalSize() - RESULT_GAP_PX) }}
-        >
-          {virtualizer.getVirtualItems().map((row) => {
-            const start = row.index * perRow;
-            const end = Math.min(items.length, start + perRow);
-            return (
-              <div
-                key={row.index}
-                className="absolute top-0 left-0 flex w-full gap-2"
-                style={{ transform: `translate3d(0, ${row.start}px, 0)` }}
-              >
-                {items.slice(start, end).map((item) => (
-                  <ItemTile key={item.key} item={item} />
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {items.length === 0 && <p className="text-muted-foreground text-sm">Nothing matches.</p>}
+      <div
+        ref={gridRef}
+        className="relative w-full"
+        style={{ height: Math.max(0, virtualizer.getTotalSize() - RESULT_GAP_PX) }}
+      >
+        {virtualizer.getVirtualItems().map((row) => {
+          const start = row.index * perRow;
+          const end = Math.min(items.length, start + perRow);
+          return (
+            <div
+              key={row.index}
+              className="absolute top-0 left-0 flex w-full gap-2"
+              style={{ transform: `translate3d(0, ${row.start}px, 0)` }}
+            >
+              {items.slice(start, end).map((item) => (
+                <ItemTile key={item.key} item={item} />
+              ))}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

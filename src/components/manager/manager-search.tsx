@@ -37,7 +37,7 @@ import { characterName, type Landing, type Place } from "@/lib/inventory/moves";
 import { NO_PERKS, createPerkLookup } from "@/lib/inventory/perk-index";
 import { dupeHashes, forEachItem, matchItems, parseSearch } from "@/lib/inventory/search";
 import { applySuggestion, suggestSearch, vocabList, type SearchVocab, type Suggestion } from "@/lib/inventory/search-suggest";
-import { useManifestData } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { useStoreValue } from "@/lib/value-store";
@@ -98,7 +98,7 @@ export const ManagerSearch = memo(function ManagerSearch({
   const parsed = useMemo(() => parseSearch(deferred), [deferred]);
   const annotations = useStoreValue(annotationsStore);
   const { query: profile } = useProfile();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const perks = useMemo(
     () => (profile.data && manifest ? createPerkLookup(profile.data, manifest) : NO_PERKS),
     [profile.data, manifest],
@@ -478,22 +478,48 @@ function SearchHelp() {
 /** Tag, lock, or move every item the search matches. */
 const MemoBulkActions = memo(BulkActions);
 
+const itemCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? "item" : "items"}`;
+
 function BulkActions({ inventory, matches }: { inventory: ManagerInventory; matches: ReadonlySet<string> }) {
+  const count = itemCount(matches.size);
+  return (
+    <DropdownMenu>
+      <TooltipLabel label={`Act on ${count}`}>
+        <DropdownMenuTrigger aria-label={`Act on ${count}`} className={TOOLBAR_ICON_BUTTON}>
+          <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden />
+        </DropdownMenuTrigger>
+      </TooltipLabel>
+      <DropdownMenuContent align="start" className="w-52">
+        <BulkActionsMenu inventory={inventory} matches={matches} count={count} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * The bulk menu's items: inside the menu, so the scan of the whole inventory for the
+ * matching items runs only while it's mounted, and holds through the close animation.
+ */
+function BulkActionsMenu({
+  inventory,
+  matches,
+  count,
+}: {
+  inventory: ManagerInventory;
+  matches: ReadonlySet<string>;
+  /** The trigger's "N items", so both say the same. */
+  count: string;
+}) {
   const actions = useManagerActions();
-  const [open, setOpen] = useState(false);
-  // Only scan the whole inventory for matching items once the player opens the bulk menu.
   const found = useMemo(() => {
-    if (!open) return [];
     const out: { item: InventoryItem; place: Place }[] = [];
     forEachItem(inventory, (item, place) => {
       if (matches.has(item.key)) out.push({ item, place });
     });
     return out;
-  }, [open, inventory, matches]);
-  const instanced = open ? found.filter((f) => f.item.instanceId) : [];
-  const ids = open ? instanced.map((f) => f.item.instanceId!) : [];
-  const plural = (n: number) => `${n.toLocaleString()} ${n === 1 ? "item" : "items"}`;
-  const count = plural(open ? found.length : matches.size);
+  }, [inventory, matches]);
+  const instanced = found.filter((f) => f.item.instanceId);
+  const ids = instanced.map((f) => f.item.instanceId!);
 
   const moveMatches = (to: Landing) => {
     if (actions) moveAll(actions, found.map((f) => f.item), to);
@@ -505,55 +531,46 @@ function BulkActions({ inventory, matches }: { inventory: ManagerInventory; matc
   };
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <TooltipLabel label={`Act on ${count}`}>
-        <DropdownMenuTrigger aria-label={`Act on ${count}`} className={TOOLBAR_ICON_BUTTON}>
-          <HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden />
-        </DropdownMenuTrigger>
-      </TooltipLabel>
-      <DropdownMenuContent align="start" className="w-52">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>{count}</DropdownMenuLabel>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger disabled={ids.length === 0}>Tag as</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent className="w-44">
-              {ITEM_TAGS.map((t) => (
-                <DropdownMenuItem key={t} onClick={() => tag(t)}>
-                  <HugeiconsIcon icon={TAG_ICONS[t]} aria-hidden />
-                  {TAG_LABELS[t]}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => tag(undefined)}>
-                <HugeiconsIcon icon={Cancel01Icon} aria-hidden />
-                Clear tag
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuItem
-            disabled={instanced.length === 0}
-            onClick={() => actions?.lock(instanced.map((f) => f.item), true)}
-          >
-            <HugeiconsIcon icon={SquareLock02Icon} aria-hidden />
-            Lock
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={instanced.length === 0}
-            onClick={() => actions?.lock(instanced.map((f) => f.item), false)}
-          >
-            <HugeiconsIcon icon={SquareUnlock02Icon} aria-hidden />
-            Unlock
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuLabel>Move to</DropdownMenuLabel>
-          {inventory.characters.map((c) => (
-            <DropdownMenuItem key={c.id} onClick={() => moveMatches({ kind: "character", characterId: c.id })}>
-              {characterName(c)}
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>{count}</DropdownMenuLabel>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger disabled={ids.length === 0}>Tag as</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="w-44">
+          {ITEM_TAGS.map((t) => (
+            <DropdownMenuItem key={t} onClick={() => tag(t)}>
+              <HugeiconsIcon icon={TAG_ICONS[t]} aria-hidden />
+              {TAG_LABELS[t]}
             </DropdownMenuItem>
           ))}
-          <DropdownMenuItem onClick={() => moveMatches({ kind: "vault" })}>Vault</DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => tag(undefined)}>
+            <HugeiconsIcon icon={Cancel01Icon} aria-hidden />
+            Clear tag
+          </DropdownMenuItem>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem
+        disabled={instanced.length === 0}
+        onClick={() => actions?.lock(instanced.map((f) => f.item), true)}
+      >
+        <HugeiconsIcon icon={SquareLock02Icon} aria-hidden />
+        Lock
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={instanced.length === 0}
+        onClick={() => actions?.lock(instanced.map((f) => f.item), false)}
+      >
+        <HugeiconsIcon icon={SquareUnlock02Icon} aria-hidden />
+        Unlock
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuLabel>Move to</DropdownMenuLabel>
+      {inventory.characters.map((c) => (
+        <DropdownMenuItem key={c.id} onClick={() => moveMatches({ kind: "character", characterId: c.id })}>
+          {characterName(c)}
+        </DropdownMenuItem>
+      ))}
+      <DropdownMenuItem onClick={() => moveMatches({ kind: "vault" })}>Vault</DropdownMenuItem>
+    </DropdownMenuGroup>
   );
 }

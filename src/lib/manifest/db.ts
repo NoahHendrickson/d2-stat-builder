@@ -1,6 +1,6 @@
 import { openDB, type IDBPDatabase } from "idb";
 import { CACHE_DB, keysFor, stampPrefix } from "./cache-layout";
-import type { ManifestTableName } from "./tables";
+import { MANIFEST_TABLES, type ManifestTableName, type ManifestTables } from "./tables";
 
 /**
  * IndexedDB cache for the Destiny manifest, laid out as cache-layout.ts says. A download
@@ -31,34 +31,34 @@ export async function getCachedVersion(): Promise<string | undefined> {
   return (await getDb()).get(META_STORE, VERSION_KEY);
 }
 
+/** One table's shards under `stamp`, merged; undefined when any shard is missing. */
+async function readTable<T>(
+  store: { get(key: string): Promise<unknown> },
+  stamp: string,
+  table: ManifestTableName,
+): Promise<Record<number, T> | undefined> {
+  const records = (await Promise.all(keysFor(stamp, table).map((key) => store.get(key)))) as
+    (Record<number, T> | undefined)[];
+  if (!records.every((r) => r)) return undefined;
+  return records.length === 1 ? records[0] : Object.assign({}, ...records);
+}
+
 export async function getCachedTable<T>(
   stamp: string,
   table: ManifestTableName,
 ): Promise<Record<number, T> | undefined> {
-  const keys = keysFor(stamp, table);
-  const tx = (await getDb()).transaction(TABLES_STORE, "readonly");
-  const records = await Promise.all(keys.map((key) => tx.store.get(key)));
-  if (!records.every((r) => r)) return undefined;
-  if (records.length === 1) return records[0];
-  return Object.assign({}, ...records);
+  return readTable<T>((await getDb()).transaction(TABLES_STORE, "readonly").store, stamp, table);
 }
 
-/** Read every table in one readonly transaction (fallback path when early-fetch missed). */
-export async function getCachedTables(
-  stamp: string,
-  tables: readonly ManifestTableName[],
-): Promise<Record<string, Record<number, unknown>> | undefined> {
-  const tx = (await getDb()).transaction(TABLES_STORE, "readonly");
-  const groups = await Promise.all(
-    tables.map((table) => Promise.all(keysFor(stamp, table).map((key) => tx.store.get(key)))),
-  );
-  const out: Record<string, Record<number, unknown>> = {};
-  for (let i = 0; i < tables.length; i++) {
-    const records = groups[i];
-    if (!records.every((r) => r)) return undefined;
-    out[tables[i]] = records.length === 1 ? records[0] : Object.assign({}, ...records);
-  }
-  return out;
+/**
+ * Every manifest table under `stamp`, read in one readonly transaction (the fallback when
+ * the early fetch missed); undefined when any of them is incomplete.
+ */
+export async function getCachedTables(stamp: string): Promise<ManifestTables | undefined> {
+  const { store } = (await getDb()).transaction(TABLES_STORE, "readonly");
+  const read = await Promise.all(MANIFEST_TABLES.map((table) => readTable(store, stamp, table)));
+  if (!read.every((t) => t)) return undefined;
+  return Object.fromEntries(MANIFEST_TABLES.map((table, i) => [table, read[i]])) as unknown as ManifestTables;
 }
 
 export async function setCachedTable<T>(

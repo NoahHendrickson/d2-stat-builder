@@ -11,7 +11,7 @@ import {
 import dynamic from "next/dynamic";
 import { useSession } from "@/lib/auth/use-session";
 import { useArmory } from "@/lib/armory/use-armory";
-import { useManifestData } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { useOptimizer } from "@/lib/optimizer/use-optimizer";
 import { useSmoothedProgress } from "@/lib/use-smoothed-progress";
 import { availableSets, makeableSetReqs, toggleSetReq } from "@/lib/armory/sets";
@@ -138,11 +138,9 @@ import type { OverMaxFix } from "@/components/builder/empty-builds";
 import { useOptimizerWarmup } from "@/lib/optimizer/use-optimizer-warmup";
 import { MAX_SET_BONUSES, type BuilderSnapshot, type QueryOrigin } from "@/lib/loadouts/types";
 import { togglePinnedSet, usePinnedSets } from "@/lib/settings/pinned-sets";
+import { useLatest } from "@/lib/use-latest";
 
-// The Dream build modal is opened by few sessions, so keep it out of the initial bundle.
-// It's still rendered (closed) from the start: a lazy component suspends on its first
-// render and React holds that reveal for ~300 ms, so mounting it on the click delayed
-// the first open by that much.
+// The Dream build modal is opened by few sessions: a lazy dialog (see lib/lazy-dialog.ts).
 const DreamBuildDialog = dynamic(
   () => import("@/components/builder/dream-build-dialog").then((m) => m.DreamBuildDialog),
   { ssr: false },
@@ -155,7 +153,7 @@ export function BuilderPanel({
 }) {
   const session = useSession();
   const armoryQuery = useArmory();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const {
     run,
     cancel,
@@ -1019,27 +1017,19 @@ export function BuilderPanel({
   // recreate `getTheoryInputs` -> `savedTheoryBuilds` -> `buildsProps` on every frame.
   const theoryResolvedExotic = theoryResolved.exoticOption?.name ?? null;
   const theorySetMap = theory.setMap;
-  const theoryInputsRef = useRef({
+  const theoryInputsRef = useLatest({
     classType,
     theoretical: tabs.theoretical,
     exotic: theoryResolvedExotic,
     setMap: theorySetMap,
   });
-  useEffect(() => {
-    theoryInputsRef.current = {
-      classType,
-      theoretical: tabs.theoretical,
-      exotic: theoryResolvedExotic,
-      setMap: theorySetMap,
-    };
-  }, [classType, tabs.theoretical, theoryResolvedExotic, theorySetMap]);
   const getTheoryInputs = useCallback(() => {
     const { classType: c, theoretical: t, exotic, setMap: sm } = theoryInputsRef.current;
     const setReqs = Object.fromEntries(
       Object.entries(t.setReqs).filter(([hash]) => sm.has(Number(hash))),
     ) as Record<number, 2 | 4>;
     return { classType: c, builder: theorySnapshot({ ...t, setReqs }, exotic) };
-  }, []);
+  }, [theoryInputsRef]);
   const loadTheoryBuild = useCallback(
     (build: SavedTheoryBuild) => {
       if (!armory || !manifest || classType === null) return;

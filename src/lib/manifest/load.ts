@@ -91,9 +91,8 @@ async function readCache(): Promise<
   if (early && versionOf(early.stamp) !== undefined) return early;
   const stamp = await getCachedVersion();
   if (!stamp || versionOf(stamp) === undefined) return undefined;
-  const tables = await getCachedTables(stamp, MANIFEST_TABLES);
-  if (!tables) return undefined;
-  return { stamp, tables: tables as unknown as ManifestTables };
+  const tables = await getCachedTables(stamp);
+  return tables && { stamp, tables };
 }
 
 /**

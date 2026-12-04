@@ -50,6 +50,7 @@ import { useItemComparator } from "./view-menu";
 import { PINNED_PLATE, dragStore, usePhoneLayout, useTileMetrics } from "./manager-context";
 import { PLATE_HEIGHT, STRIP_HEIGHT } from "./character-plate";
 import { DropZone } from "./manager-drop-zone";
+import { createScrollMeasures } from "@/lib/scroll-measures";
 
 /** Above and below a slot's tiles: the slot rows' drop zones are padded this much. */
 const SLOT_PAD_PX = 4;
@@ -343,79 +344,8 @@ const VAULT_OVERSCAN_PX = 400;
 /** The mounted stretch moves in steps this size: a scroll re-renders once a step, not once a frame. */
 const VAULT_STEP_PX = 200;
 
-/**
- * Shared scroll/resize scheduler for all mounted `VaultLines` (up to 12 in AlignedVault):
- * one passive capture listener instead of 12 synchronous listeners, ignoring scroll events
- * from unrelated popovers/drawers and batching all `getBoundingClientRect()` reads into a
- * single animation frame.
- */
-const vaultMeasureEntries = new Map<HTMLElement, () => void>();
-let vaultMeasureRaf = 0;
-let vaultDirtyAll = false;
-const vaultDirtyElements = new Set<HTMLElement>();
-
-function flushVaultMeasures() {
-  vaultMeasureRaf = 0;
-  if (vaultDirtyAll) {
-    vaultDirtyAll = false;
-    vaultDirtyElements.clear();
-    for (const measure of vaultMeasureEntries.values()) measure();
-    return;
-  }
-  const batch = [...vaultDirtyElements];
-  vaultDirtyElements.clear();
-  for (const el of batch) vaultMeasureEntries.get(el)?.();
-}
-
-function scheduleVaultFlush() {
-  if (vaultMeasureRaf === 0) {
-    vaultMeasureRaf = requestAnimationFrame(flushVaultMeasures);
-  }
-}
-
-function onVaultScroll(e: Event) {
-  const target = e.target;
-  if (target === document || target === window) {
-    vaultDirtyAll = true;
-    scheduleVaultFlush();
-    return;
-  }
-  if (!(target instanceof Node)) return;
-  let matched = false;
-  for (const el of vaultMeasureEntries.keys()) {
-    if (target.contains(el) || el.contains(target)) {
-      vaultDirtyElements.add(el);
-      matched = true;
-    }
-  }
-  if (matched) scheduleVaultFlush();
-}
-
-function onVaultResize() {
-  vaultDirtyAll = true;
-  scheduleVaultFlush();
-}
-
-function registerVaultLines(el: HTMLElement, measure: () => void): () => void {
-  if (vaultMeasureEntries.size === 0) {
-    document.addEventListener("scroll", onVaultScroll, { capture: true, passive: true });
-    window.addEventListener("resize", onVaultResize, { passive: true });
-  }
-  vaultMeasureEntries.set(el, measure);
-  return () => {
-    vaultMeasureEntries.delete(el);
-    vaultDirtyElements.delete(el);
-    if (vaultMeasureEntries.size === 0) {
-      document.removeEventListener("scroll", onVaultScroll, { capture: true });
-      window.removeEventListener("resize", onVaultResize);
-      if (vaultMeasureRaf !== 0) {
-        cancelAnimationFrame(vaultMeasureRaf);
-        vaultMeasureRaf = 0;
-      }
-      vaultDirtyAll = false;
-    }
-  };
-}
+/** One scroll/resize listener and one frame of measuring for every mounted `VaultLines` (up to 12). */
+const registerVaultLines = createScrollMeasures();
 
 /**
  * The vault's headings and tiles, with only the lines near the viewport mounted. Every

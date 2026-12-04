@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type ReactElement, type ReactNode } from "react";
-import dynamic from "next/dynamic";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Copy01Icon,
@@ -13,7 +12,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { toast, type PendingToast } from "@/lib/toast";
+import { toast } from "@/lib/toast";
 import { FavoriteHeart } from "@/components/favorite-heart";
 import type { BuildFavorites } from "@/components/builder/build-favorites";
 import { cn } from "@/lib/utils";
@@ -26,15 +25,12 @@ import type { StatModHashes } from "@/lib/dim/mod-hashes";
 import {
   buildDimLoadout,
   buildDimLoadoutUrl,
-  buildTuningPlacement,
   defaultLoadoutName,
   type DimLoadout,
 } from "@/lib/dim/loadout-link";
-import type { LoadoutDetailsValues } from "@/components/loadouts/loadout-editor-drawer";
-import { useLoadoutMutations, type LoadoutsApiError } from "@/lib/loadouts/use-loadouts";
-import { commitLoadout } from "@/lib/loadouts/commit";
 import { mergeBuildIntoLoadout, updateLookups } from "@/lib/loadouts/update-from-build";
 import type { SaveTarget } from "@/components/builder/save-loadout-drawer";
+import type { BuildSaveRequest } from "@/components/builder/build-save-drawer";
 import {
   LOADOUT_SCHEMA_VERSION,
   type DimSubclassInput,
@@ -75,118 +71,6 @@ export interface BuildActionProps {
   onDream?: (loadout: OptimizerLoadout) => void;
   /** The linked saved loadout this build can update (Optimize on /loadouts), if any. */
   updateTarget?: SavedLoadout;
-}
-
-const SaveLoadoutDrawer = dynamic(
-  () =>
-    import("@/components/builder/save-loadout-drawer").then(
-      (m) => m.SaveLoadoutDrawer,
-    ),
-  { ssr: false },
-);
-
-export interface BuildSaveRequest {
-  loadout: OptimizerLoadout;
-  pieces: (ArmorPiece | undefined)[];
-  livePieces: ArmorPiece[];
-  buildClass: number | undefined;
-  defaultName: string;
-  subclassItemHash?: number;
-  artifacts?: ArmoryCharacter["artifacts"];
-  target: SaveTarget;
-  makeDimLoadout: (name: string, notes: string | undefined, target: SaveTarget) => DimLoadout;
-  savedData: (dim: DimLoadout) => SavedLoadoutData;
-}
-
-const NOOP_MAKE_DIM = (): DimLoadout => {
-  throw new Error("SaveLoadoutDrawer opened without a save request");
-};
-const EMPTY_PIECES: ArmorPiece[] = [];
-const DEFAULT_TARGET: SaveTarget = { kind: "new" };
-
-/**
- * One shared Save drawer + mutation observer for the whole build list (instead of 50×
- * per-card copies). Mounted closed from the start so the dynamic chunk loads off the
- * first-click path instead of hitting React's ~300ms Suspense reveal throttle.
- */
-export function BuildSaveDrawerHost({
-  request,
-  session,
-  open,
-  onOpenChange,
-  manifest,
-  insertablePlugs,
-  tuningPlugHashes,
-}: {
-  request: BuildSaveRequest | null;
-  session: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  manifest?: Manifest;
-  insertablePlugs?: ReadonlySet<number>;
-  tuningPlugHashes: Map<string, number> | null;
-}) {
-  const { create: createLoadout, update: updateLoadout } = useLoadoutMutations();
-
-  if (!manifest) return null;
-
-  const saveError = (pending: PendingToast) => (err: LoadoutsApiError) =>
-    pending.error(
-      err.notConfigured
-        ? "Saving needs loadout storage — set DATABASE_URL (see .env.example)"
-        : err.message,
-    );
-
-  const persist = (dim: DimLoadout, values: LoadoutDetailsValues, target: SaveTarget) => {
-    if (!request) return;
-    const data = commitLoadout(request.savedData(dim), manifest, values);
-    if (target.kind === "update") {
-      const pending = toast.loading("Updating loadout");
-      updateLoadout.mutate(
-        { id: target.loadout.id, data },
-        {
-          onSuccess: (saved) => {
-            onOpenChange(false);
-            pending.success("Loadout updated", `${saved.loadout.name} has this build's armor now`);
-          },
-          onError: saveError(pending),
-        },
-      );
-      return;
-    }
-    const pending = toast.loading("Saving loadout");
-    createLoadout.mutate(data, {
-      onSuccess: () => {
-        onOpenChange(false);
-        pending.success("Loadout saved", "Find it under the Loadouts tab");
-      },
-      onError: saveError(pending),
-    });
-  };
-
-  return (
-    <SaveLoadoutDrawer
-      open={open}
-      onOpenChange={onOpenChange}
-      session={request ? session : 0}
-      pieces={request?.livePieces ?? EMPTY_PIECES}
-      manifest={manifest}
-      insertablePlugs={insertablePlugs}
-      tuningPlacement={
-        request && tuningPlugHashes
-          ? buildTuningPlacement(request.loadout, request.pieces, tuningPlugHashes)
-          : undefined
-      }
-      buildClass={request?.buildClass}
-      defaultName={request?.defaultName ?? ""}
-      subclassItemHash={request?.subclassItemHash}
-      artifacts={request?.artifacts}
-      target={request?.target ?? DEFAULT_TARGET}
-      makeDimLoadout={request?.makeDimLoadout ?? NOOP_MAKE_DIM}
-      pending={updateLoadout.isPending ? "update" : createLoadout.isPending ? "new" : null}
-      onSubmit={persist}
-    />
-  );
 }
 
 /**

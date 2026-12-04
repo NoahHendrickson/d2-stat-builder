@@ -179,19 +179,12 @@ export function parseViewSettings(raw: string | null, newBrowser: boolean): View
 
 export const viewSettings = createValueStore<ViewSettings>(DEFAULT_VIEW);
 
-function sameViewSettings(a: ViewSettings, b: ViewSettings): boolean {
-  return (
-    a.weaponGroup === b.weaponGroup &&
-    a.armorGroup === b.armorGroup &&
-    a.vaultTab === b.vaultTab &&
-    a.layout === b.layout &&
-    a.characterColumns === b.characterColumns &&
-    a.tileSize === b.tileSize &&
-    a.showOrnaments === b.showOrnaments &&
-    a.sort.length === b.sort.length &&
-    a.sort.every((k, i) => k === b.sort[i])
-  );
-}
+/**
+ * What the store was last loaded from: the saved string, or what stood in for it. An
+ * `<Activity>` revisit re-runs the load; when nothing changed it must not hand every
+ * vault and character subscriber a fresh, equal object.
+ */
+let loadedFrom: string | undefined;
 
 /** Read the saved settings (call once the page is in the browser). */
 export function loadViewSettings() {
@@ -200,25 +193,27 @@ export function loadViewSettings() {
     raw = localStorage.getItem(STORAGE_KEY);
   } catch {
     // Blocked storage: no telling whether this browser is new, so it keeps what it had.
-    if (!sameViewSettings(viewSettings.get(), SAVED_VIEW_FALLBACK)) {
-      viewSettings.set(SAVED_VIEW_FALLBACK);
-    }
+    if (loadedFrom === "blocked") return;
+    loadedFrom = "blocked";
+    viewSettings.set(SAVED_VIEW_FALLBACK);
     return;
   }
-  const next = parseViewSettings(raw, !browserPredates(LEGACY_DEFAULT_SINCE));
-  // Guard against <Activity> route revisits re-running useLayoutEffect and notifying
-  // every vault/character subscriber with a fresh structurally-equal object.
-  if (!sameViewSettings(viewSettings.get(), next)) {
-    viewSettings.set(next);
-  }
+  const newBrowser = !browserPredates(LEGACY_DEFAULT_SINCE);
+  const source = raw ?? `unsaved:${newBrowser}`;
+  if (source === loadedFrom) return;
+  loadedFrom = source;
+  viewSettings.set(parseViewSettings(raw, newBrowser));
 }
 
 export function setViewSettings(next: ViewSettings) {
   viewSettings.set(next);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const raw = JSON.stringify(next);
+    localStorage.setItem(STORAGE_KEY, raw);
+    loadedFrom = raw;
   } catch {
     // Blocked storage: the setting holds for this session.
+    loadedFrom = undefined;
   }
 }
 

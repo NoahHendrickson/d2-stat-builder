@@ -161,90 +161,14 @@ void _everyItemDefKeyIsListed;
 export const ITEM_DEF_KEYS: readonly (keyof ItemDef)[] = [...TOP_KEYS, ...BLOCK_KEYS];
 
 /**
- * Reduce a full item definition to the fields in `ItemDef`. Array positions are preserved
- * (socket entries are indexed by live socket index; watermark icons by version number).
- * `collectibleHash` stays absent when absent — its presence marks a mod as non-artifact.
+ * The fields both projections keep: enough to draw, sort and slot an item (name and
+ * icon, bucket and tier, plug category and energy, version watermarks). Array positions
+ * are preserved (watermark icons by version number). `collectibleHash` stays absent when
+ * absent — its presence marks a mod as non-artifact.
  */
-export function projectItemDef(def: DestinyInventoryItemDefinition): ItemDef {
+function projectTileFields(def: DestinyInventoryItemDefinition): Writable<ItemDef> {
   const out: Writable<ItemDef> = {
     ...pick(def, TOP_KEYS),
-    displayProperties: pick(def.displayProperties ?? {}, [
-      "name",
-      "icon",
-      "description",
-    ]) as ItemDef["displayProperties"],
-    investmentStats: (def.investmentStats ?? []).map((s) =>
-      pick(s, ["statTypeHash", "value", "isConditionallyActive"]),
-    ),
-    perks: (def.perks ?? []).map((p) => pick(p, ["perkHash", "perkVisibility"])),
-  };
-  const category = def.plug?.plugCategoryIdentifier ?? "";
-  if (
-    def.tooltipNotifications?.length &&
-    (category.startsWith("enhancements.") || category === ARTIFACT_PERK_CATEGORY)
-  ) {
-    out.tooltipNotifications = def.tooltipNotifications.map((n) => pick(n, ["displayString"]));
-  }
-  if (def.inventory) {
-    out.inventory = pick(def.inventory, ["bucketTypeHash", "tierType", "recipeItemHash"]);
-  }
-  if (def.equippingBlock) {
-    out.equippingBlock = pick(def.equippingBlock, ["equipableItemSetHash", "ammoType"]);
-  }
-  if (def.plug) {
-    const plug: Writable<ItemDefPlug> = {
-      ...pick(def.plug, [
-        "plugCategoryIdentifier",
-        "insertionMaterialRequirementHash",
-        "isDummyPlug",
-      ]),
-      insertionRules: (def.plug.insertionRules ?? []).map((r) =>
-        pick(r, ["failureMessage"]),
-      ),
-    };
-    if (def.plug.energyCost) {
-      plug.energyCost = pick(def.plug.energyCost, ["energyCost"]);
-    }
-    out.plug = plug;
-  }
-  if (def.sockets?.socketEntries) {
-    const keepPlugItems = def.itemType === ITEM_TYPE_SUBCLASS;
-    out.sockets = {
-      socketEntries: def.sockets.socketEntries.map((e) => {
-        const entry: Writable<ItemDefSocketEntry> = pick(e, [
-          "socketTypeHash",
-          "singleInitialItemHash",
-          "reusablePlugSetHash",
-          "randomizedPlugSetHash",
-        ]);
-        if (keepPlugItems && e.reusablePlugItems) {
-          entry.reusablePlugItems = e.reusablePlugItems.map((p) =>
-            pick(p, ["plugItemHash"]),
-          );
-        }
-        return entry;
-      }),
-    };
-  }
-  if (def.quality) {
-    out.quality = pick(def.quality, [
-      "currentVersion",
-      "displayVersionWatermarkIcons",
-    ]);
-  }
-  return out;
-}
-
-/**
- * The inventory manager's projection for items the app otherwise doesn't read
- * (weapons, ghosts, ships, consumables, …): enough to draw and sort a tile. Sockets,
- * stats, perks, and flavor text are dropped — projected directly without first
- * allocating those nested arrays and throwing them away.
- */
-export function projectItemDefLean(def: DestinyInventoryItemDefinition): ItemDef {
-  const out: Writable<ItemDef> = {
-    ...pick(def, TOP_KEYS),
-    flavorText: "",
     displayProperties: pick(def.displayProperties ?? {}, [
       "name",
       "icon",
@@ -282,4 +206,53 @@ export function projectItemDefLean(def: DestinyInventoryItemDefinition): ItemDef
     ]);
   }
   return out;
+}
+
+/**
+ * Reduce a full item definition to the fields in `ItemDef`: the tile fields plus stats,
+ * perks, sockets (indexed by live socket index) and, for enhancement and artifact plugs,
+ * tooltip notifications.
+ */
+export function projectItemDef(def: DestinyInventoryItemDefinition): ItemDef {
+  const out = projectTileFields(def);
+  out.investmentStats = (def.investmentStats ?? []).map((s) =>
+    pick(s, ["statTypeHash", "value", "isConditionallyActive"]),
+  );
+  out.perks = (def.perks ?? []).map((p) => pick(p, ["perkHash", "perkVisibility"]));
+  const category = def.plug?.plugCategoryIdentifier ?? "";
+  if (
+    def.tooltipNotifications?.length &&
+    (category.startsWith("enhancements.") || category === ARTIFACT_PERK_CATEGORY)
+  ) {
+    out.tooltipNotifications = def.tooltipNotifications.map((n) => pick(n, ["displayString"]));
+  }
+  if (def.sockets?.socketEntries) {
+    const keepPlugItems = def.itemType === ITEM_TYPE_SUBCLASS;
+    out.sockets = {
+      socketEntries: def.sockets.socketEntries.map((e) => {
+        const entry: Writable<ItemDefSocketEntry> = pick(e, [
+          "socketTypeHash",
+          "singleInitialItemHash",
+          "reusablePlugSetHash",
+          "randomizedPlugSetHash",
+        ]);
+        if (keepPlugItems && e.reusablePlugItems) {
+          entry.reusablePlugItems = e.reusablePlugItems.map((p) =>
+            pick(p, ["plugItemHash"]),
+          );
+        }
+        return entry;
+      }),
+    };
+  }
+  return out;
+}
+
+/**
+ * The inventory manager's projection for items the app otherwise doesn't read
+ * (weapons, ghosts, ships, consumables, …): the tile fields alone. Sockets, stats,
+ * perks, and flavor text would roughly double the ~5 MB these items add to the cache.
+ */
+export function projectItemDefLean(def: DestinyInventoryItemDefinition): ItemDef {
+  return { ...projectTileFields(def), flavorText: "" };
 }

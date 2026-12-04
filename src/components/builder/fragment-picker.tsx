@@ -170,9 +170,12 @@ export const FragmentPicker = memo(function FragmentPicker({
                       <TooltipLabel
                         label={tooltip}
                         delay={0}
-                        side="top"
-                        align="start"
-                        contentClassName="pointer-events-none max-w-sm px-4 py-3 text-sm leading-relaxed data-open:animate-none data-closed:animate-none"
+                        contentProps={{
+                          side: "top",
+                          align: "start",
+                          className:
+                            "pointer-events-none max-w-sm px-4 py-3 text-sm leading-relaxed data-open:animate-none data-closed:animate-none",
+                        }}
                       >
                         {identity}
                       </TooltipLabel>

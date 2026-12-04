@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { createValueStore, useStoreValue, type ValueStore } from "@/lib/value-store";
+import { createValueStore } from "@/lib/value-store";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { currentCharacter, type InventoryItem, type ManagerInventory } from "@/lib/inventory/build";
 import { requestLock } from "@/lib/inventory/lock-queue";
@@ -235,7 +235,7 @@ export function ManagerView({
           </div>
         </ManagerLayoutContext>
       </div>
-      <ItemDetailsHost
+      <ItemDetails
         store={menuStore}
         inventory={inventory}
         onClose={closeMenu}
@@ -244,59 +244,13 @@ export function ManagerView({
         sheet={phone}
         moves={phone || touch}
       />
-      <CompareDrawerHost
+      <CompareDrawer
         store={comparingStore}
         inventory={inventory}
         onClose={closeCompare}
       />
     </ManagerActionsContext.Provider>
   );
-}
-
-/** Subscribes to `menuStore` so clicking any item tile doesn't re-render ManagerView. */
-function ItemDetailsHost({
-  store,
-  inventory,
-  onClose,
-  onLock,
-  onCompare,
-  sheet,
-  moves,
-}: {
-  store: ValueStore<ItemDetailsTarget | null>;
-  inventory: ManagerInventory;
-  onClose: () => void;
-  onLock: (item: InventoryItem, locked: boolean) => void;
-  onCompare: (item: InventoryItem) => void;
-  sheet: boolean;
-  moves: boolean;
-}) {
-  const target = useStoreValue(store);
-  return (
-    <ItemDetails
-      inventory={inventory}
-      target={target}
-      onClose={onClose}
-      onLock={onLock}
-      onCompare={onCompare}
-      sheet={sheet}
-      moves={moves}
-    />
-  );
-}
-
-/** Subscribes to `comparingStore` so opening Compare doesn't re-render ManagerView. */
-function CompareDrawerHost({
-  store,
-  inventory,
-  onClose,
-}: {
-  store: ValueStore<string | null>;
-  inventory: ManagerInventory;
-  onClose: () => void;
-}) {
-  const name = useStoreValue(store);
-  return <CompareDrawer inventory={inventory} name={name} onClose={onClose} />;
 }
 
 /** The characters and the vault, as `plan` lays them out. */

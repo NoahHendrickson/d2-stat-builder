@@ -61,6 +61,7 @@ import type { WeaponSummary } from "@/lib/weapons/types";
 import { weaponTypeIcon } from "@/lib/weapons/weapon-type-icon-paths";
 import { matchesMinWidth, useMinWidth } from "@/lib/use-min-width";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 const SORT_ITEMS: Record<string, string> = Object.fromEntries(SORTS);
 /** Tailwind `lg`: from here the details sit beside the list instead of in a dialog. */
@@ -192,14 +193,10 @@ const WeaponRow = memo(function WeaponRow({
           <span className="flex size-5 shrink-0">
             {frame && (
               <IconTip label={weapon.frame ?? "Frame"}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`https://www.bungie.net${frame}`}
+                <BungieImg
+                  path={frame}
+                  size={20}
                   alt={weapon.frame ?? ""}
-                  width={20}
-                  height={20}
-                  loading="lazy"
-                  decoding="async"
                 />
               </IconTip>
             )}

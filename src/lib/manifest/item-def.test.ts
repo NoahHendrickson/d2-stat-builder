@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DestinyInventoryItemDefinition } from "bungie-api-ts/destiny2";
-import { ITEM_DEF_KEYS, projectItemDef, type ItemDef } from "./item-def";
+import { ITEM_DEF_KEYS, projectItemDef, projectItemDefLean, type ItemDef } from "./item-def";
 
 const armor = {
   hash: 111,
@@ -77,6 +77,14 @@ describe("projectItemDef", () => {
     // type's key set, so a field added to ItemDef but not to projectItemDef is caught.
     const full = { ...armor, collectibleHash: 42, breakerTypeHash: 485622768, tooltipNotifications: [{ displayString: "n", displayStyle: "s" }], plug: { plugCategoryIdentifier: "enhancements.v2_head", insertionMaterialRequirementHash: 0, isDummyPlug: false, insertionRules: [] } } as unknown as DestinyInventoryItemDefinition;
     expect(Object.keys(projectItemDef(full)).sort()).toEqual([...ITEM_DEF_KEYS].sort());
+  });
+
+  it("lean is the full projection without sockets, stats, perks, notes and flavor text", () => {
+    const full = { ...armor, collectibleHash: 42, breakerTypeHash: 485622768, tooltipNotifications: [{ displayString: "n", displayStyle: "s" }], plug: { plugCategoryIdentifier: "enhancements.v2_head", insertionMaterialRequirementHash: 0, isDummyPlug: false, insertionRules: [{ failureMessage: "x" }], energyCost: { energyCost: 3 } } } as unknown as DestinyInventoryItemDefinition;
+    const { sockets: _s, tooltipNotifications: _n, ...rest } = projectItemDef(full);
+    void _s;
+    void _n;
+    expect(projectItemDefLean(full)).toEqual({ ...rest, flavorText: "", investmentStats: [], perks: [] });
   });
 
   it("keeps tooltip notes on armor mods and artifact perks only", () => {

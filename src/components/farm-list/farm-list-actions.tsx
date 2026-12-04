@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, use, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { isFarmDone, type FarmEntry, type FarmPatch } from "@/lib/farm-list/types";
 import { useFarmListMutations } from "@/lib/farm-list/use-farm-list";
@@ -27,81 +27,55 @@ export function FarmListMutationsProvider({
   return <FarmListMutationsContext value={runners}>{children}</FarmListMutationsContext>;
 }
 
-function RemoveButtonInner({
-  entry,
-  label,
-  remove,
-}: {
-  entry: FarmEntry;
-  label: string;
-  remove: FarmListActionRunners["remove"];
-}) {
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const pending = pendingId === entry.id;
-  const run = () => {
+/**
+ * The page's shared mutations and one card's pending flag: `run` ignores clicks while its
+ * request is out and toasts `errorTitle` if it fails.
+ */
+function useFarmEntryAction() {
+  const runners = use(FarmListMutationsContext);
+  if (!runners) throw new Error("Farm list actions need a FarmListMutationsProvider");
+  const [pending, setPending] = useState(false);
+  const run = (request: (r: FarmListActionRunners) => Promise<unknown>, errorTitle: string) => {
     if (pending) return;
-    const { id } = entry;
-    setPendingId(id);
-    void remove(id)
-      .catch((err: unknown) =>
-        toast.error("Couldn't remove it from your Farm list", err instanceof Error ? err.message : undefined),
-      )
-      .finally(() => setPendingId((cur) => (cur === id ? null : cur)));
+    setPending(true);
+    void request(runners)
+      .catch((err: unknown) => toast.error(errorTitle, err instanceof Error ? err.message : undefined))
+      .finally(() => setPending(false));
   };
+  return { pending, run };
+}
+
+export function RemoveButton({ entry, label }: { entry: FarmEntry; label: string }) {
+  const { pending, run } = useFarmEntryAction();
   return (
-    <Button variant="outline" disabled={pending} onClick={run}>
+    <Button
+      variant="outline"
+      disabled={pending}
+      onClick={() => run((r) => r.remove(entry.id), "Couldn't remove it from your Farm list")}
+    >
       {label}
     </Button>
   );
 }
 
-function StandaloneRemoveButton({ entry, label }: { entry: FarmEntry; label: string }) {
-  const { remove } = useFarmListMutations();
-  return <RemoveButtonInner entry={entry} label={label} remove={remove.mutateAsync} />;
-}
-
-export function RemoveButton({ entry, label }: { entry: FarmEntry; label: string }) {
-  const shared = useContext(FarmListMutationsContext);
-  if (shared) return <RemoveButtonInner entry={entry} label={label} remove={shared.remove} />;
-  return <StandaloneRemoveButton entry={entry} label={label} />;
-}
-
-function ObtainedActionsInner({
-  entry,
-  patch,
-}: {
-  entry: FarmEntry;
-  patch: FarmListActionRunners["patch"];
-}) {
-  const [pendingId, setPendingId] = useState<string | null>(null);
-  const pending = pendingId === entry.id;
-  const run = (body: FarmPatch, errorTitle: string) => {
-    if (pending) return;
-    const { id } = entry;
-    setPendingId(id);
-    void patch({ id, patch: body })
-      .catch((err: unknown) => toast.error(errorTitle, err instanceof Error ? err.message : undefined))
-      .finally(() => setPendingId((cur) => (cur === id ? null : cur)));
-  };
+function KeepOrRejectButtons({ entry }: { entry: FarmEntry }) {
+  const { pending, run } = useFarmEntryAction();
+  const patch = (body: FarmPatch, errorTitle: string) =>
+    run((r) => r.patch({ id: entry.id, patch: body }), errorTitle);
   return (
     <>
       <Button
         variant="outline"
         disabled={pending}
-        onClick={() => run({ reject: true }, "Couldn't put it back on your Farm list")}
+        onClick={() => patch({ reject: true }, "Couldn't put it back on your Farm list")}
       >
         Not this one
       </Button>
-      <Button variant="outline" disabled={pending} onClick={() => run({ done: true }, "Couldn't mark it done")}>
+      <Button variant="outline" disabled={pending} onClick={() => patch({ done: true }, "Couldn't mark it done")}>
         Done
       </Button>
     </>
   );
-}
-
-function StandaloneObtainedActions({ entry }: { entry: FarmEntry }) {
-  const { patch } = useFarmListMutations();
-  return <ObtainedActionsInner entry={entry} patch={patch.mutateAsync} />;
 }
 
 /**
@@ -109,8 +83,6 @@ function StandaloneObtainedActions({ entry }: { entry: FarmEntry }) {
  * waiting (Not this one). A record can only be cleared.
  */
 export function ObtainedActions({ entry }: { entry: FarmEntry }) {
-  const shared = useContext(FarmListMutationsContext);
   if (isFarmDone(entry)) return <RemoveButton entry={entry} label="Remove" />;
-  if (shared) return <ObtainedActionsInner entry={entry} patch={shared.patch} />;
-  return <StandaloneObtainedActions entry={entry} />;
+  return <KeepOrRejectButtons entry={entry} />;
 }

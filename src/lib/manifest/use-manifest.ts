@@ -4,6 +4,7 @@ import {
   skipToken,
   useQuery,
   useQueryClient,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 import { useSession } from "@/lib/auth/use-session";
 import { loadManifest, type Manifest } from "./load";
@@ -28,7 +29,12 @@ export const MANIFEST_KEY = ["manifest"];
 const PROGRESS_KEY = ["manifest-progress"];
 const UPDATING_KEY = ["manifest-updating"];
 
-/** Shared query options for the immutable session manifest (no progress/updating subscriptions). */
+/**
+ * The session's manifest query: the one hook for reading game data. It doesn't subscribe
+ * to download progress or the background-update flag, so readers of `.data` don't
+ * re-render on every progress tick during a cold load (`useManifest` adds those).
+ * Gated on an authenticated session: signed-out visitors never fetch game data.
+ */
 export function useManifestQuery() {
   const session = useSession();
   const enabled = Boolean(session.data?.authenticated);
@@ -65,53 +71,49 @@ export function useManifestQuery() {
 }
 
 /**
- * Data-only subscriber for the loaded Destiny manifest. Unlike `useManifest()`, this does
- * not subscribe to download progress or background-revalidation flags, so consumers don't
- * re-render on every progress tick during cold loads.
+ * The status a manifest query is in, for screens that say what game data is doing. Pure, so
+ * every reader words it the same way; `extras` carries the progress and background-update
+ * flag for the ones that subscribe to them (`useManifest`).
  */
-export function useManifestData(): Manifest | undefined {
-  return useManifestQuery().data;
+export function manifestStatusOf(
+  query: Pick<UseQueryResult<Manifest>, "data" | "isError" | "error" | "isFetching">,
+  extras: { progress?: ManifestProgress; updating?: boolean } = {},
+): ManifestStatus {
+  if (query.data) {
+    return { state: "ready", manifest: query.data, updating: extras.updating ?? false };
+  }
+  if (query.isError) {
+    const err = query.error;
+    return { state: "error", message: err instanceof Error ? err.message : String(err) };
+  }
+  if (query.isFetching) {
+    return {
+      state: "loading",
+      message: extras.progress?.message ?? "Loading manifest…",
+      progress: extras.progress?.progress ?? 0,
+    };
+  }
+  return { state: "idle" };
 }
 
 /**
- * Loads the Destiny manifest once per page session via the shared query cache,
- * so every subscriber sees the same status and download progress. Gated on an
- * authenticated session: signed-out visitors never fetch game data.
+ * The manifest's status with its download progress and background-update flag: for the
+ * loader and the game-data status, which show them. Everything else reads
+ * `useManifestQuery().data`.
  */
 export function useManifest(): ManifestStatus {
-  // Subscribe-only view of download progress; written from the query function.
+  // Subscribe-only views of download progress and the update flag; written from the query function.
   const progress = useQuery<ManifestProgress>({
     queryKey: PROGRESS_KEY,
     queryFn: skipToken,
     staleTime: Infinity,
     gcTime: Infinity,
   });
-
   const updating = useQuery<boolean>({
     queryKey: UPDATING_KEY,
     queryFn: skipToken,
     staleTime: Infinity,
     gcTime: Infinity,
   });
-
-  const manifest = useManifestQuery();
-
-  if (manifest.data) {
-    return { state: "ready", manifest: manifest.data, updating: updating.data ?? false };
-  }
-  if (manifest.isError) {
-    const err = manifest.error;
-    return {
-      state: "error",
-      message: err instanceof Error ? err.message : String(err),
-    };
-  }
-  if (manifest.isFetching) {
-    return {
-      state: "loading",
-      message: progress.data?.message ?? "Loading manifest…",
-      progress: progress.data?.progress ?? 0,
-    };
-  }
-  return { state: "idle" };
+  return manifestStatusOf(useManifestQuery(), { progress: progress.data, updating: updating.data });
 }

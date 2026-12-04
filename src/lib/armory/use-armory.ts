@@ -5,7 +5,7 @@ import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from 
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { SessionState } from "@/lib/auth/use-session";
 import type { Manifest } from "@/lib/manifest/load";
-import { MANIFEST_KEY, useManifestData } from "@/lib/manifest/use-manifest";
+import { MANIFEST_KEY, useManifestQuery } from "@/lib/manifest/use-manifest";
 import { persistArmoryWhenIdle, readArmoryCache, type ArmoryCacheEntry } from "./armory-cache";
 import { deriveArmory, type Armory } from "./fetch";
 import { ARMORY_KEY, armoryCacheKey, armoryKey } from "./keys";
@@ -58,7 +58,7 @@ const persisted = new WeakSet<Armory>();
 export function useArmory(): ArmoryQuery {
   const { query: profile, membershipId } = useProfile();
   const queryClient = useQueryClient();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const version = manifest?.version;
 
   const cached = useQuery<ArmoryCacheEntry | null>({

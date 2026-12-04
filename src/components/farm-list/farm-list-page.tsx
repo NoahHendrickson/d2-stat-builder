@@ -14,13 +14,14 @@ import { Button } from "@/components/ui/button";
 import { useProfile } from "@/lib/armory/use-profile";
 import { finderPerkColumns } from "@/lib/inventory/perk-finder";
 import { weaponRoll } from "@/lib/inventory/weapon-details";
-import { useManifestData } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import type { Manifest } from "@/lib/manifest/load";
 import { copyHasPick, ownedCopies, placeLabel, type MasterworkStats, type OwnedCopy } from "@/lib/farm-list/match";
 import type { ArmorFarmEntry, FarmColumn, FarmPerk, WeaponFarmEntry } from "@/lib/farm-list/types";
 import { useFarmList, useFarmListMutations, useMasterworkStats } from "@/lib/farm-list/use-farm-list";
 import { weaponSearchHref } from "@/lib/weapons/search-state";
 import { cn } from "@/lib/utils";
+import { BungieImg } from "@/components/bungie-img";
 
 /** The perks, in the game's order. */
 const COLUMNS = ["frame", "barrel", "magazine", "left", "right", "other", "origin", "masterwork"] as const;
@@ -69,7 +70,7 @@ export function FarmListPage() {
     () => (profile ? new Map(ownedCopies(profile).map((c) => [c.instanceId, c])) : undefined),
     [profile],
   );
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const masterworks = useMasterworkStats();
   const weapons = useMemo(
     () => entries?.filter((e): e is WeaponFarmEntry => e.kind === "weapon") ?? [],
@@ -181,14 +182,9 @@ const WeaponCard = memo(function WeaponCard({
       id={entry.id}
       thumb={
         entry.weaponIcon ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={`https://www.bungie.net${entry.weaponIcon}`}
-            alt=""
-            width={48}
-            height={48}
-            loading="lazy"
-            decoding="async"
+          <BungieImg
+            path={entry.weaponIcon}
+            size={48}
             className="size-12 shrink-0 outline-1 -outline-offset-1 outline-foreground/24"
           />
         ) : (
@@ -251,14 +247,9 @@ function PerkCell({ perk, match }: { perk: FarmPerk; match: boolean | undefined 
               square && match !== undefined && "p-0.5 [&>img]:size-full",
             )}
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`https://www.bungie.net${perk.icon}`}
-              alt=""
-              width={square ? 28 : 22}
-              height={square ? 28 : 22}
-              loading="lazy"
-              decoding="async"
+            <BungieImg
+              path={perk.icon}
+              size={square ? 28 : 22}
             />
           </span>
         </span>

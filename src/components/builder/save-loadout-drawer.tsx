@@ -22,16 +22,12 @@ import type { Manifest } from "@/lib/manifest/load";
 /** Where a Save writes: a new loadout, or over the linked one (Update loadout). */
 export type SaveTarget = { kind: "new" } | { kind: "update"; loadout: SavedLoadout };
 
-export interface SaveLoadoutDrawerProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+/** One Save click: the build and where it saves, as they were at the click. */
+export interface SaveLoadoutRequest {
   /** Bumped on every Save click: the picker is rebuilt from the inputs as they are then. */
   session: number;
   /** The build's pieces, every one resolved against the live armory. */
   pieces: ArmorPiece[];
-  manifest: Manifest;
-  /** Plugs the player can socket now — picks which copy of a mod the picker shows. */
-  insertablePlugs?: ReadonlySet<number>;
   /** The build's tuning, each on the piece the optimizer chose (see `buildTuningPlacement`). */
   tuningPlacement?: ModPlacement;
   buildClass?: number;
@@ -48,10 +44,23 @@ export interface SaveLoadoutDrawerProps {
   target: SaveTarget;
   /** The DIM loadout to save as `target` (an update merges the build into it). */
   makeDimLoadout: (name: string, notes: string | undefined, target: SaveTarget) => DimLoadout;
+}
+
+interface SaveLoadoutDrawerShared {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  manifest: Manifest;
+  /** Plugs the player can socket now — picks which copy of a mod the picker shows. */
+  insertablePlugs?: ReadonlySet<number>;
   /** The save in flight, if any: its button gets the spinner, and both are disabled. */
   pending: SaveTarget["kind"] | null;
   /** The DIM loadout with the picker's mods applied, the rest of the form, and where to. */
   onSubmit: (dim: DimLoadout, values: LoadoutDetailsValues, target: SaveTarget) => void;
+}
+
+export interface SaveLoadoutDrawerProps extends SaveLoadoutDrawerShared {
+  /** The last Save click; null before the first, when the drawer renders nothing. */
+  request: SaveLoadoutRequest | null;
 }
 
 const NEW: SaveTarget = { kind: "new" };
@@ -78,13 +87,11 @@ interface Picker {
  * and other mods; the build's own mods are seated first, so the stat mods that reach
  * its targets get the energy and the kept mods fit around them.
  */
-export function SaveLoadoutDrawer(props: SaveLoadoutDrawerProps) {
-  // Mounted closed with session === 0 so the dynamic chunk resolves before the first
-  // Save click without building the picker until a build is actually opened.
-  if (props.session === 0) return null;
+export function SaveLoadoutDrawer({ request, ...shared }: SaveLoadoutDrawerProps) {
+  if (!request) return null;
   // Keying remounts the picker for each Save click so it is built from the inputs as
   // they are then — no setState-during-render when `session` changes.
-  return <SaveLoadoutDrawerSession key={props.session} {...props} />;
+  return <SaveLoadoutDrawerSession key={request.session} {...shared} {...request} />;
 }
 
 function SaveLoadoutDrawerSession({
@@ -103,7 +110,7 @@ function SaveLoadoutDrawerSession({
   makeDimLoadout,
   pending,
   onSubmit,
-}: SaveLoadoutDrawerProps) {
+}: SaveLoadoutDrawerShared & SaveLoadoutRequest) {
   const updating = target.kind === "update" ? target.loadout : undefined;
   const [picker] = useState((): Picker => {
     const dim = makeDimLoadout(defaultName, undefined, target);

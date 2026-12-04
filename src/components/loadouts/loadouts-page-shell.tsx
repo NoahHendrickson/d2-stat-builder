@@ -6,7 +6,7 @@ import type { LoadoutsPage } from "@/components/loadouts/loadouts-page";
 import { loadLoadoutsPage, loadedLoadoutsPage } from "@/components/loadouts/loadouts-page-chunk";
 import { useSession } from "@/lib/auth/use-session";
 import { useArmory } from "@/lib/armory/use-armory";
-import { useManifestData } from "@/lib/manifest/use-manifest";
+import { useManifestQuery } from "@/lib/manifest/use-manifest";
 
 /** Stand-in for the page while its chunk loads: the same pending copy it shows. */
 function LoadoutsPagePlaceholder() {
@@ -41,7 +41,7 @@ function ReadyLoadoutsPage(props: ComponentProps<typeof LoadoutsPage>) {
 export function LoadoutsPageShell() {
   const session = useSession();
   const armory = useArmory();
-  const manifest = useManifestData();
+  const manifest = useManifestQuery().data;
   const authed = session.data?.authenticated ?? false;
 
   // Start fetching the page's chunk while the armory and manifest are still loading

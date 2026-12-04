@@ -10,7 +10,8 @@ import {
 } from "@/lib/armory/stats";
 import { statLabel } from "@/lib/armor-table/sort";
 import { Badge } from "@/components/ui/badge";
-import { ArmorRowActions } from "@/components/armor-table/armor-row-actions";
+import { ArmorRowButtons, ArmorRowMenu } from "@/components/armor-table/armor-row-actions";
+import { usePhoneWidth } from "@/lib/use-min-width";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
 import { useAnnotation } from "@/lib/inventory/annotations";
@@ -87,7 +88,6 @@ export const ArmorRow = memo(function ArmorRow({
   dataIndex,
   measureRef,
   provisional = false,
-  phone,
   group,
 }: {
   row: Row;
@@ -96,12 +96,12 @@ export const ArmorRow = memo(function ArmorRow({
   dataIndex: number;
   /** Last visit's gear is on screen; row actions wait for the live profile. */
   provisional?: boolean;
-  phone?: boolean;
   measureRef: (el: HTMLTableRowElement | null) => void;
   /** Its duplicate group, when the table shows duplicates: tinted by `DUPLICATE_GROUP_TINTS`. */
   group?: { index: number; first: boolean };
 }) {
   const { piece } = row;
+  const RowActions = usePhoneWidth() ? ArmorRowMenu : ArmorRowButtons;
   const tag = useAnnotation(piece.instanceId)?.tag;
   const junk = tag === "junk";
   const tint = group && DUPLICATE_GROUP_TINTS[group.index % DUPLICATE_GROUP_TINTS.length];
@@ -145,12 +145,11 @@ export const ArmorRow = memo(function ArmorRow({
               </Badge>
             )}
           </div>
-          <ArmorRowActions
+          <RowActions
             piece={piece}
             characters={characters}
             onDone={onRefresh}
             provisional={provisional}
-            phone={phone}
             tag={tag}
           />
         </div>

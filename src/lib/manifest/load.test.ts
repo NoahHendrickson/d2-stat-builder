@@ -6,9 +6,9 @@ const store = { version: undefined as string | undefined, tables: new Map<string
 vi.mock("./db", () => ({
   getCachedVersion: vi.fn(async () => store.version),
   getCachedTable: vi.fn(async (stamp: string, t: string) => store.tables.get(`${stamp}/${t}`)),
-  getCachedTables: vi.fn(async (stamp: string, tables: readonly string[]) => {
+  getCachedTables: vi.fn(async (stamp: string) => {
     const out: Record<string, unknown> = {};
-    for (const t of tables) {
+    for (const t of MANIFEST_TABLES) {
       const value = store.tables.get(`${stamp}/${t}`);
       if (!value) return undefined;
       out[t] = value;

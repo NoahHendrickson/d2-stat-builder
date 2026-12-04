@@ -5,10 +5,8 @@ import dynamic from "next/dynamic";
 import { Button } from "@/components/ui/button";
 import type { Manifest } from "@/lib/manifest/load";
 
-// Opened by few sessions; keep it and its snapshot out of the builder's initial load.
-// Rendered closed from mount so the dynamic chunk resolves before the first click instead
-// of hitting React's ~300ms Suspense reveal throttle (Base UI keeps PopularityBody
-// unmounted while closed).
+// Opened by few sessions: a lazy dialog (see lib/lazy-dialog.ts). Its snapshot loads
+// with its body, which Base UI mounts only while it's open.
 const SetPopularityDialog = dynamic(
   () => import("@/components/builder/set-popularity-dialog").then((m) => m.SetPopularityDialog),
   { ssr: false },

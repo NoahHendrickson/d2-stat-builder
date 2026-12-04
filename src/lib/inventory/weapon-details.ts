@@ -103,44 +103,44 @@ function masterworkStat(
   return name ? { hash: best.statTypeHash, name } : undefined;
 }
 
+type LiveSocket = NonNullable<
+  NonNullable<NonNullable<DestinyProfileResponse["itemComponents"]>["sockets"]["data"]>[string]["sockets"]
+>[number];
+type LivePlugs = { plugItemHash: number }[] | undefined;
+
 /**
- * Hash-only perk columns for a weapon (same socket filtering as `weaponRoll`, without
- * building UI `DetailPlug` objects, running regexes, or resolving frames/mods/masterworks).
+ * A perk column's plugs, by hash: the socket's current plug and what it can roll (the
+ * reusable plugs the manifest knows), with the current one first when it isn't among
+ * them. Undefined for a socket that isn't a visible perk column. The one rule both
+ * `weaponRoll` (the details panel) and `weaponPerkColumns` (the armory) read columns by.
+ */
+function perkColumnHashes(
+  manifest: Manifest,
+  socket: LiveSocket,
+  rolled: LivePlugs,
+): { current: number; options: number[] } | undefined {
+  const current = socket.plugHash;
+  if (!current || socket.isVisible === false) return undefined;
+  const def = manifest.def("DestinyInventoryItemDefinition", current);
+  if (!def || !PERK_CATEGORIES.has(def.plug?.plugCategoryIdentifier ?? "")) return undefined;
+  const options = (rolled ?? [])
+    .map((p) => p.plugItemHash)
+    .filter((hash) => manifest.def("DestinyInventoryItemDefinition", hash) !== undefined);
+  return { current, options: options.includes(current) ? options : [current, ...options] };
+}
+
+/**
+ * A weapon's perk columns by hash, for the armory: `weaponRoll`'s columns without
+ * building a `DetailPlug` (name, icon, enhanced check) for every option.
  */
 export function weaponPerkColumns(
   profile: DestinyProfileResponse,
   manifest: Manifest,
   instanceId: string,
 ): { current: number; options: number[] }[] {
-  const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets;
-  if (!sockets) return [];
+  const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets ?? [];
   const reusable = profile.itemComponents?.reusablePlugs?.data?.[instanceId]?.plugs;
-  const columns: { current: number; options: number[] }[] = [];
-
-  for (let socketIndex = 0; socketIndex < sockets.length; socketIndex++) {
-    const socket = sockets[socketIndex];
-    const currentHash = socket.plugHash;
-    if (!currentHash || socket.isVisible === false) continue;
-    const def = manifest.def("DestinyInventoryItemDefinition", currentHash);
-    if (!def) continue;
-    const category = def.plug?.plugCategoryIdentifier ?? "";
-    if (!PERK_CATEGORIES.has(category)) continue;
-
-    const options: number[] = [];
-    let hasCurrent = false;
-    const list = reusable?.[socketIndex];
-    if (list) {
-      for (let i = 0; i < list.length; i++) {
-        const hash = list[i].plugItemHash;
-        if (!manifest.def("DestinyInventoryItemDefinition", hash)) continue;
-        options.push(hash);
-        if (hash === currentHash) hasCurrent = true;
-      }
-    }
-    if (!hasCurrent) options.unshift(currentHash);
-    columns.push({ current: currentHash, options });
-  }
-  return columns;
+  return sockets.flatMap((socket, i) => perkColumnHashes(manifest, socket, reusable?.[i]) ?? []);
 }
 
 /** The weapon's frame, perk columns, and mods, from its live sockets. */
@@ -164,11 +164,9 @@ export function weaponRoll(
       roll.frame ??= current;
       return;
     }
-    if (PERK_CATEGORIES.has(category)) {
-      const rolled = (reusable[socketIndex] ?? [])
-        .map((p) => plugInfo(manifest, p.plugItemHash))
-        .filter((p): p is DetailPlug => p !== undefined);
-      const options = rolled.some((p) => p.hash === current.hash) ? rolled : [current, ...rolled];
+    const column = perkColumnHashes(manifest, socket, reusable[socketIndex]);
+    if (column) {
+      const options = column.options.map((hash) => plugInfo(manifest, hash)!);
       const typeName = (def?.itemTypeDisplayName ?? "").replace(/^enhanced\s+/i, "");
       roll.columns.push({ socketIndex, current, options, origin: category === "origins", category, typeName });
       return;
