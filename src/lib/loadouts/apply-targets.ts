@@ -1,6 +1,7 @@
 // The socket half of the apply-loadout contract. The client sends the state each item
-// should END in (its targets); the route reads every targeted item's live sockets right
-// before inserting and works out the inserts from those (`planFromLive`).
+// should END in (its targets); the route reads every targeted item's live sockets
+// overlapping staging (re-reading any missing item after equips) and works out the
+// inserts from those (`planFromLive`).
 //
 // The client used to send the inserts themselves, diffed against the profile the page
 // held, which can be minutes old. A socket that profile showed as already right was

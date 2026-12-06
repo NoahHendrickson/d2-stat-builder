@@ -52,6 +52,29 @@ export interface SlotIdentifiers {
   colorHash: number;
 }
 
+/** Which in-game slot to save into, and what to label it. */
+export interface InGameSlotChoice extends SlotIdentifiers {
+  loadoutIndex: number;
+}
+
+/** Result of one in-game loadout slot mutation (snapshot, relabel, clear, equip). */
+export type SlotActionResult = { ok: true } | { ok: false; error: string; reauth: boolean };
+
+export const LOADOUT_REAUTH_MESSAGE = "Bungie needs you to sign in again";
+
+/** Every piece equipped and every planned plug socketed — safe to snapshot into a slot. */
+export function isFullyApplied({
+  equip,
+  plugs,
+  cancelled,
+}: {
+  equip: readonly { ok: boolean }[];
+  plugs: readonly { ok: boolean }[];
+  cancelled?: boolean;
+}): boolean {
+  return !cancelled && equip.every((r) => r.ok) && plugs.every((r) => r.ok);
+}
+
 /** Which slot on which character an action targets. */
 export interface SlotRequest {
   characterId: string;

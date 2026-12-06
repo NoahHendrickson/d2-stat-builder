@@ -2,7 +2,6 @@
 // /api/bungie/apply-loadout. Everything here runs with the user's own OAuth token, so
 // Bungie enforces ownership; our job is sequencing, spacing, and readable errors.
 import type { HttpClient } from "bungie-api-ts/http";
-import { sleep } from "../sleep";
 import {
   equipItems,
   getCharacter,
@@ -15,8 +14,10 @@ import {
   type DestinyItemComponent,
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
+import type { SlotActionResult } from "./ingame-loadouts";
 import {
   THROTTLED_MESSAGE,
+  createPacer,
   isThrottled,
   withThrottleRetry,
 } from "./throttle";
@@ -30,7 +31,7 @@ import {
   type SpareItems,
   type TransferAction,
 } from "./equip-plan";
-import type { PlannedPlug } from "../loadouts/apply-targets";
+import type { LiveItem, PlannedPlug } from "../loadouts/apply-targets";
 
 /** Bungie asks for ≥100ms start-to-start between item actions; stay slightly above it. */
 export const ACTION_SPACING_MS = 110;
@@ -143,16 +144,6 @@ export interface ApplyResponse {
   plugs: PlugResult[];
 }
 
-/** Live sockets + energy of one item after an apply finishes, for client state updates. */
-export interface LiveItemSnapshot {
-  /** Socket index → live plug hash (empty / hidden sockets omitted). */
-  sockets: Record<number, number>;
-  energy?: { capacity: number; used: number };
-}
-
-/** Result of an optional server-side SnapshotLoadout at the end of an apply. */
-export type SnapshotOutcome = { ok: true } | { ok: false; error: string; reauth?: boolean };
-
 /** One line of the apply-loadout NDJSON stream. */
 export type ApplyStreamEvent =
   | { type: "item-start"; itemInstanceId: string }
@@ -169,9 +160,9 @@ export type ApplyStreamEvent =
       equip: ItemResult[];
       plugs: PlugResult[];
       /** Final live sockets/energy per targeted item, so multi-slot runs stay in sync without re-reading the profile. */
-      items?: Record<string, LiveItemSnapshot>;
+      items?: Record<string, LiveItem>;
       /** Present when the request asked the server to snapshot the slot once the apply landed. */
-      snapshot?: SnapshotOutcome;
+      snapshot?: SlotActionResult;
     }
   /** The user stopped the apply; nothing after this event ran. */
   | { type: "cancelled" }
@@ -265,6 +256,7 @@ export async function stageAndEquip({
   alreadyWorn,
   onProgress,
   shouldStop,
+  confirmStop,
 }: {
   http: HttpClient;
   membershipType: BungieMembershipType;
@@ -277,12 +269,15 @@ export async function stageAndEquip({
   mode?: "move" | "equip";
   /**
    * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads).
-   * Resolved right before `EquipItems`; untransferred items in this set skip re-equipping.
+   * Resolved right before `EquipItems`; items that both the client and Bungie show as
+   * already equipped on this character skip re-equipping.
    */
   alreadyWorn?: () => Promise<ReadonlySet<string>>;
   onProgress?: (event: EquipProgressEvent) => void;
-  /** Checked before each item's first hop and before equipping, never mid-item. */
+  /** Checked before each item's first hop, never mid-item. */
   shouldStop?: StopCheck;
+  /** Awaited cancel check right before `EquipItems` (defaults to `shouldStop`). */
+  confirmStop?: StopCheck;
 }): Promise<ItemResult[]> {
   const failed = new Map<string, string>();
   /** Staged item → spares vaulted to make room for it. */
@@ -315,15 +310,9 @@ export async function stageAndEquip({
     characterId,
   );
   const transferredIds = new Set(actions.map((a) => a.itemId));
-  let lastActionStart = -Infinity;
-  const paceAction = async () => {
-    const wait = lastActionStart + ACTION_SPACING_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-  };
-  const transfer = async (action: TransferAction) => {
-    await paceAction();
-    return withThrottleRetry(() => {
-      lastActionStart = Date.now();
+  const pacer = createPacer(ACTION_SPACING_MS);
+  const transfer = (action: TransferAction) =>
+    pacer.run(() => {
       const base = {
         itemReferenceHash: action.itemReferenceHash,
         stackSize: 1,
@@ -335,7 +324,6 @@ export async function stageAndEquip({
         ? pullFromPostmaster(http, base)
         : transferItem(http, { ...base, transferToVault: action.transferToVault });
     });
-  };
   const isNoRoom = (err: unknown) => err instanceof BungieHttpError && err.code === NO_ROOM;
 
   const slotOf = new Map(items.map((i) => [i.itemInstanceId, i.slot]));
@@ -451,11 +439,14 @@ export async function stageAndEquip({
       emitResult(result);
     }
   } else if (stagedIds.length > 0) {
-    await checkpoint(shouldStop);
+    await checkpoint(confirmStop ?? shouldStop);
     const worn = alreadyWorn ? await alreadyWorn() : undefined;
+    const itemById = new Map(items.map((i) => [i.itemInstanceId, i]));
     const toEquip: string[] = [];
     for (const id of stagedIds) {
-      if (worn?.has(id) && !transferredIds.has(id)) {
+      const item = itemById.get(id);
+      const clientSaysWorn = item?.location === "equipped" && item.characterId === characterId;
+      if (clientSaysWorn && worn?.has(id) && !transferredIds.has(id)) {
         start(id);
         const result = withVaulted({ itemInstanceId: id, ok: true });
         results.push(result);
@@ -466,14 +457,10 @@ export async function stageAndEquip({
     }
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
-      await paceAction();
       for (const id of ids) start(id);
       let res;
       try {
-        res = await withThrottleRetry(() => {
-          lastActionStart = Date.now();
-          return equipItems(http, { itemIds: ids, characterId, membershipType });
-        });
+        res = await pacer.run(() => equipItems(http, { itemIds: ids, characterId, membershipType }));
       } catch (err) {
         // A batch-level error (a throttle that outlasted the retries, an activity
         // lock) fails each piece in it, keeping the spares already vaulted for them.
@@ -554,14 +541,11 @@ export type PlugAttempt =
 export function plugInserter({ http, membershipType, characterId, shouldStop, deadline }: PlugInserterOptions) {
   /** Set once the rest can't run (in an activity, out of time): their failure message. */
   let skipMessage: string | undefined;
-  /** When the last attempt (including a throttle retry) went out, and when it answered. */
-  let lastStart = -Infinity;
-  let lastEnd = -Infinity;
+  const pacer = createPacer(PLUG_SPACING_MS);
   let restMs = PLUG_REST_MS;
   return async (plug: PlugRequest, onStart?: () => void): Promise<PlugAttempt> => {
     if (!skipMessage) {
-      const wait = Math.max(lastStart + PLUG_SPACING_MS, lastEnd + restMs) - Date.now();
-      if (wait > 0) await sleep(wait);
+      await pacer.wait(restMs);
       if (deadline !== undefined && Date.now() >= deadline) skipMessage = OUT_OF_TIME_MESSAGE;
     }
     if (skipMessage) {
@@ -574,7 +558,7 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
       let tries = 0;
       const res = await withThrottleRetry(() => {
         if (tries++ > 0) restMs = PLUG_THROTTLED_REST_MS;
-        lastStart = Date.now();
+        pacer.stamp();
         return insertSocketPlugFree(http, {
           plug: {
             socketIndex: plug.socketIndex,
@@ -601,7 +585,7 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
             (err instanceof Error ? err.message : "Mod insert failed")),
       };
     } finally {
-      lastEnd = Date.now();
+      pacer.markEnd();
     }
   };
 }

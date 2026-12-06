@@ -11,6 +11,7 @@ import { withThrottleRetry } from "@/lib/bungie/throttle";
 import { bungieErrorResponse, notSignedIn } from "@/lib/bungie/equip-route";
 import { isBungieId } from "@/lib/bungie/ids";
 import {
+  LOADOUT_REAUTH_MESSAGE,
   parseSlotRequest,
   parseSnapshotRequest,
   toSlots,
@@ -27,7 +28,7 @@ import { rejectCrossSite } from "@/lib/http/same-origin";
 const COMPONENTS = [206, 102, 201, 205] as DestinyComponentType[];
 
 /** What a Bungie 401 tells the user here: it's not about equipping. */
-const REAUTH_MESSAGE = "Bungie needs you to sign in again";
+const REAUTH_MESSAGE = LOADOUT_REAUTH_MESSAGE;
 
 /** In the game's own order, without the entries Bungie hasn't revealed yet. */
 const visible = <T extends { index: number; redacted?: boolean }>(defs: T[]) =>

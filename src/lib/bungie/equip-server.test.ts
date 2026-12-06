@@ -526,19 +526,38 @@ describe("stageAndEquip spacing and alreadyWorn", () => {
     expect(events).toContain("ok:exo");
   });
 
-  test("never skips EquipItems for an item that had to be transferred", async () => {
+  test("never skips EquipItems for an item that had to be transferred or that client says is in inventory", async () => {
     transferItem.mockResolvedValue({});
+    const inInventory = { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET };
     const results = await run({
       http,
       membershipType: 3,
       membershipId: "m",
       characterId: TARGET,
-      items: [helm],
-      alreadyWorn: async () => new Set(["helm"]),
+      items: [helm, inInventory],
+      alreadyWorn: async () => new Set(["helm", "leg"]),
     });
     expect(equipItems).toHaveBeenCalledTimes(1);
-    expect(equipItems.mock.calls[0][1]).toMatchObject({ itemIds: ["helm"] });
-    expect(results).toEqual([{ itemInstanceId: "helm", ok: true }]);
+    expect(equipItems.mock.calls[0][1]).toMatchObject({ itemIds: ["helm", "leg"] });
+    expect(results).toEqual([
+      { itemInstanceId: "helm", ok: true },
+      { itemInstanceId: "leg", ok: true },
+    ]);
+  });
+
+  test("awaits confirmStop right before EquipItems even when shouldStop is false", async () => {
+    const inInventory = { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET };
+    const p = stageAndEquip({
+      http,
+      membershipType: 3,
+      membershipId: "m",
+      characterId: TARGET,
+      items: [inInventory],
+      shouldStop: async () => false,
+      confirmStop: async () => true,
+    });
+    await expect(p).rejects.toThrow("Apply cancelled");
+    expect(equipItems).not.toHaveBeenCalled();
   });
 });
 

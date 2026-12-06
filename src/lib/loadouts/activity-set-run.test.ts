@@ -7,25 +7,22 @@ import type { SavedLoadout } from "./types";
 
 const applySavedLoadout = vi.fn();
 const fetchInGameLoadouts = vi.fn();
-const snapshotInGame = vi.fn();
-const waitBetweenLoadoutActions = vi.fn();
+const settleSnapshot = vi.fn();
 const handleSessionExpired = vi.fn();
-const signOutForReauth = vi.fn();
 vi.mock("./apply-client", () => ({
   applySavedLoadout: (...args: unknown[]) => applySavedLoadout(...args),
 }));
 vi.mock("./ingame-save", () => ({
   fetchInGameLoadouts: (...args: unknown[]) => fetchInGameLoadouts(...args),
-  fullyApplied: () => true,
-  snapshotInGame: (...args: unknown[]) => snapshotInGame(...args),
-  waitBetweenLoadoutActions: (...args: unknown[]) => waitBetweenLoadoutActions(...args),
+  fullyApplied: (o: { equip?: { ok: boolean }[]; plugs?: { ok: boolean }[] }) =>
+    (o.equip ?? []).every((r) => r.ok) && (o.plugs ?? []).every((r) => r.ok),
+  settleSnapshot: (...args: unknown[]) => settleSnapshot(...args),
   InGameLoadoutsError: class extends Error {},
 }));
 vi.mock("./resolve", () => ({ resolveLoadout: () => ({ actionable: true, armor: [], weapons: [] }) }));
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/auth/sign-out", () => ({
   handleSessionExpired: (...args: unknown[]) => handleSessionExpired(...args),
-  signOutForReauth: (...args: unknown[]) => signOutForReauth(...args),
 }));
 
 const { runActivitySet } = await import("./activity-set-run");
@@ -66,19 +63,16 @@ describe("runActivitySet", () => {
   beforeEach(() => {
     applySavedLoadout.mockReset();
     fetchInGameLoadouts.mockReset();
-    snapshotInGame.mockReset();
-    waitBetweenLoadoutActions.mockReset();
+    settleSnapshot.mockReset();
     handleSessionExpired.mockReset();
-    signOutForReauth.mockReset();
     fetchInGameLoadouts.mockResolvedValue(defaultInGame());
-    snapshotInGame.mockResolvedValue({ ok: true });
-    waitBetweenLoadoutActions.mockResolvedValue(undefined);
+    settleSnapshot.mockImplementation(async (o: { snapshot?: unknown }) => o.snapshot ?? { ok: true });
     applySavedLoadout.mockResolvedValue({
       plan: {},
       equip: [{ itemInstanceId: "boots", ok: true }],
       plugs: [],
       inPlace: [],
-      items: { boots: { sockets: { 0: 99 }, energy: { capacity: 10, used: 3 } } },
+      items: { boots: { sockets: [{ plugHash: 99 }], energy: { capacity: 10, used: 3 } } },
       snapshot: { ok: true },
     });
   });
@@ -104,9 +98,7 @@ describe("runActivitySet", () => {
     expect(pieceAt(1).armorSockets?.[0].plugHash).toBe(99);
     // Once at startup, once at end — never between slots.
     expect(refreshArmory).toHaveBeenCalledTimes(2);
-    // Server handled SnapshotLoadout directly inside apply-loadout.
-    expect(snapshotInGame).not.toHaveBeenCalled();
-    expect(waitBetweenLoadoutActions).not.toHaveBeenCalled();
+    expect(settleSnapshot).toHaveBeenCalledTimes(2);
   });
 
   test("fetches in-game slots and the initial fresh profile in parallel", async () => {
@@ -127,46 +119,67 @@ describe("runActivitySet", () => {
     await running;
   });
 
-  test("falls back to standalone snapshotInGame when the server doesn't return a snapshot outcome", async () => {
-    applySavedLoadout.mockResolvedValue({
+  test("stops immediately when a slot returns unknown (dropped connection) without starting slot 2", async () => {
+    applySavedLoadout.mockResolvedValueOnce({
       plan: {},
-      equip: [{ itemInstanceId: "boots", ok: true }],
+      equip: [],
       plugs: [],
       inPlace: [],
+      unknown: true,
     });
     const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
-    await runActivitySet({
-      set: { ...set, slots: [set.slots[0]] },
-      loadouts,
-      armory: lagging,
-      refreshArmory: refreshArmory as never,
-      manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
-    });
-    expect(waitBetweenLoadoutActions).toHaveBeenCalledTimes(1);
-    expect(snapshotInGame).toHaveBeenCalledTimes(1);
-  });
-
-  test("clears cookies via signOutForReauth when a streamed snapshot reports reauth", async () => {
-    applySavedLoadout.mockResolvedValue({
-      plan: {},
-      equip: [{ itemInstanceId: "boots", ok: true }],
-      plugs: [],
-      inPlace: [],
-      snapshot: { ok: false, error: "Bungie needs you to sign in again", reauth: true },
-    });
-    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
-    const queryClient = {} as QueryClient;
     await runActivitySet({
       set,
       loadouts,
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient,
+      queryClient: {} as QueryClient,
     });
-    expect(signOutForReauth).toHaveBeenCalledWith(queryClient);
-    expect(handleSessionExpired).not.toHaveBeenCalled();
+    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+    expect(settleSnapshot).not.toHaveBeenCalled();
+  });
+
+  test("re-reads freshArmory after a failed slot so later slots don't plan from stale local tracking", async () => {
+    const recovered = {
+      ...lagging,
+      pieces: [{ ...lagging.pieces[0], location: "inventory", characterId: CHAR }],
+    };
+    const refreshArmory = vi
+      .fn()
+      .mockResolvedValueOnce({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null })
+      .mockResolvedValueOnce({ data: recovered, mintedAt: Date.now(), isSuccess: true, error: null })
+      .mockResolvedValueOnce({ data: recovered, mintedAt: Date.now(), isSuccess: true, error: null });
+    applySavedLoadout.mockResolvedValueOnce(null);
+    await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+    });
+    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+    expect((applySavedLoadout.mock.calls[1][0] as { armory: Armory["pieces"] }).armory[0]).toMatchObject({
+      location: "inventory",
+    });
+  });
+
+  test("stops the run when settleSnapshot reports reauth", async () => {
+    settleSnapshot.mockResolvedValueOnce({
+      ok: false,
+      error: "Bungie needs you to sign in again",
+      reauth: true,
+    });
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+    });
     expect(applySavedLoadout).toHaveBeenCalledTimes(1);
   });
 
