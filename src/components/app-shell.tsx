@@ -23,7 +23,6 @@ import { SettingsSync } from "@/components/settings-sync";
 import { BuildUsageRecorder } from "@/components/build-usage-recorder";
 import { AnnotationsSync } from "@/components/annotations-sync";
 import { FarmListWatcher } from "@/components/farm-list/farm-list-watcher";
-import { SiteIconSync } from "@/components/site-icon-sync";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useSession } from "@/lib/auth/use-session";
 import { stampFirstSeen } from "@/lib/browser-since";
@@ -247,7 +246,6 @@ function AppShellFrame({ pathname, children }: { pathname: string; children: Rea
         <ApplyProgressSection />
       </div>
       <LoadoutsPreloader />
-      <SiteIconSync />
       <SettingsSync />
       {!BUILD_USAGE_PAUSED && <BuildUsageRecorder />}
       <AnnotationsSync />

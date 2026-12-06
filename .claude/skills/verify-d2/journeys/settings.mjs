@@ -1,4 +1,4 @@
-// Settings (/settings) and synced preferences: theme and site icon (this device only), clearing
+// Settings (/settings) and synced preferences: theme (this device only), clearing
 // usage history, and a sidebar link that syncs to the account. See features/settings.md.
 export const meta = { fixture: "small" };
 
@@ -23,12 +23,6 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await app.open("/settings");
     expect((await theme()) === "normal", "Normal survives a reload");
     await shot("theme-normal");
-  });
-
-  await step("set-icon: a site icon swaps the favicon", async () => {
-    await page.click({ role: "radio", name: "Icon 3" }, { within: { role: "radiogroup", name: "Site icon" } });
-    const href = await page.waitFor(async () => { const h = await page.evalJs(`document.querySelector('link[rel~="icon"]')?.getAttribute("href")`); return /icon-3/.test(h ?? "") && h; });
-    expect(href, `favicon is ${href}`);
   });
 
   await step("set-usage: the usage history section stays hidden while usage is paused", async () => {
