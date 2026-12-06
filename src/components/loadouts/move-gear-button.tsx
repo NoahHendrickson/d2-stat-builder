@@ -1,7 +1,7 @@
 "use client";
 
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Backpack02Icon, Loading03Icon } from "@hugeicons/core-free-icons";
+import { ArrowShrinkIcon, Loading03Icon } from "@hugeicons/core-free-icons";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { Button } from "@/components/ui/button";
 import { TooltipLabel } from "@/components/ui/tooltip";
@@ -27,7 +27,7 @@ export function MoveGearButton({
     <TooltipLabel label="Moves every weapon and armor piece without equipping them">
       <Button size={size} className={className} onClick={onClick} disabled={disabled}>
         <HugeiconsIcon
-          icon={moving ? Loading03Icon : Backpack02Icon}
+          icon={moving ? Loading03Icon : ArrowShrinkIcon}
           className={cn(moving && "animate-spin")}
           aria-hidden
         />
