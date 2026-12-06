@@ -1,3 +1,4 @@
+import { NOT_TRANSFERRABLE } from "./item-state";
 import type { ArmorLocation } from "@/lib/armory/normalize";
 import { ARMOR_SLOTS, SLOT_BUCKETS, type ArmorSlot } from "@/lib/armory/stats";
 import { WEAPON_SLOTS, WEAPON_SLOT_BUCKETS, type WeaponSlot } from "@/lib/armory/weapons";
@@ -205,7 +206,6 @@ interface LiveItem {
 /** ItemState.Locked */
 const ITEM_LOCKED = 1;
 /** TransferStatuses.NotTransferrable */
-const NOT_TRANSFERRABLE = 2;
 
 /**
  * Make-room candidates from the character's live (unequipped) inventory, for when the

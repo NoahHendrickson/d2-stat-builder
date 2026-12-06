@@ -11,6 +11,7 @@
 //   perk: exactperk: origin: name: exactname: notes: type: element: breaker: class: ammo:
 //   perkcombo:a+b      a weapon that rolled perk a in one trait column and b in the other
 // Terms are ANDed; "or" between terms ORs them; "-term" negates; ( ) group.
+import { ITEM_TYPE_ARMOR, ITEM_TYPE_WEAPON } from "../bungie/item-state";
 import type { Annotations, ItemTag } from "./annotations";
 import { ITEM_TAGS } from "./annotations";
 import { BUCKETS } from "./buckets";
@@ -57,8 +58,6 @@ export type ParsedSearch =
   | { ok: true; predicate: Predicate; usesPerks: boolean }
   | { ok: false; error: string };
 
-const ITEM_TYPE_ARMOR = 2;
-const ITEM_TYPE_WEAPON = 3;
 /** Each shared word (search-vocabulary.ts) as the manifest number it stands for. */
 const numbered = <K extends string, V extends string>(
   words: Readonly<Record<K, V>>,

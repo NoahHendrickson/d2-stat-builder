@@ -20,6 +20,7 @@ import { useProfile } from "@/lib/armory/use-profile";
 import { applyPerks, type PerkChange } from "@/lib/inventory/apply-perks";
 import { armorDetails } from "@/lib/inventory/armor-details";
 import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
+import { ITEM_TYPE_ARMOR, ITEM_TYPE_WEAPON } from "@/lib/bungie/item-state";
 import { BREAKER_NAMES, type InventoryItem, type ManagerInventory } from "@/lib/inventory/build";
 import { locate, moveOptions, type Place } from "@/lib/inventory/moves";
 import { weaponCopies } from "@/lib/inventory/search";
@@ -45,8 +46,6 @@ import { useStoreValue, type ValueStore } from "@/lib/value-store";
 import { TAG_BUTTON, TAG_BUTTON_IDLE, TagButtons } from "./tag-buttons";
 import { useManagerActions } from "./manager-context";
 
-const ITEM_TYPE_ARMOR = 2;
-const ITEM_TYPE_WEAPON = 3;
 
 /** Header plate per TierType, like the game's item header. */
 const TIER_HEADER: Record<number, string> = {

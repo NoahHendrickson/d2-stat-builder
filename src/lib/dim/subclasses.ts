@@ -104,6 +104,8 @@ export const FRAGMENT_SOCKET_START: Record<Subclass, number> = {
 
 export const ASPECT_SOCKET_COUNT = 2;
 export const FRAGMENT_SOCKET_COUNT = 6;
+/** Placeholder instance ID DIM writes on subclass entries in share links. */
+export const SUBCLASS_FAKE_ID = "12345";
 
 export function aspectSocketStart(subclass: Subclass): number {
   return FRAGMENT_SOCKET_START[subclass] - ASPECT_SOCKET_COUNT;

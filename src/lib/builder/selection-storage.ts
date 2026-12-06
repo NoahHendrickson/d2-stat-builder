@@ -5,7 +5,8 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias, matching
 // the convention in normalize.ts / solve.ts.
-import { SUBCLASSES, type Subclass } from "../armory/fragments";
+import { browserStorage as storage } from "../browser-storage";
+import { isSubclass, SUBCLASSES, type Subclass } from "../armory/fragments";
 import { parseRaidReqs, type RaidReqs } from "../armory/legacy-raids";
 import {
   DEFAULT_SET_FILTERS,
@@ -173,17 +174,6 @@ export function resolveExoticIndex(
 
 // --- storage I/O ---
 
-function storage(): Storage | undefined {
-  try {
-    return (globalThis as { localStorage?: Storage }).localStorage;
-  } catch {
-    // Reading `localStorage` itself can throw in sandboxed / privacy contexts.
-    return undefined;
-  }
-}
-
-const SUBCLASS_SET = new Set<string>(SUBCLASSES);
-
 function parseSetFilters(v: unknown): SetFilters {
   if (typeof v !== "object" || v === null) return DEFAULT_SET_FILTERS;
   const raw = v as Record<string, unknown>;
@@ -251,7 +241,7 @@ function parse(raw: string | null): PersistedSelections | null {
   const exoticPerks = parseExoticPerks(o.exoticPerks);
   // Optional (added after v1 shipped) — older stored blobs won't have it. Default OFF.
   const powerRange = parsePowerRange(o.powerRange);
-  if (typeof o.activeSubclass !== "string" || !SUBCLASS_SET.has(o.activeSubclass))
+  if (!isSubclass(o.activeSubclass))
     return null;
   if (typeof o.fragSel !== "object" || o.fragSel === null) return null;
 

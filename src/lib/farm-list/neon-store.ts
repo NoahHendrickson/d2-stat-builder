@@ -4,7 +4,7 @@
 // race a whole-row write. Lazy schema and a cached list, as in src/lib/loadouts/neon-store.ts.
 import { cacheLife, cacheTag } from "next/cache";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
-import { fromDatabaseUrl, lazySchema } from "../db/neon";
+import { fromDatabaseUrl, lazySchema, toMs } from "../db/neon";
 import { ACCOUNT_READ_LIFE, expiring, fromCache, loggedRead } from "../read-cache";
 import {
   MAX_IGNORED_COPIES,
@@ -24,8 +24,6 @@ interface Row {
   seen_at: string | Date | null;
   done_at: string | Date | null;
 }
-
-const toMs = (v: string | Date) => (v instanceof Date ? v.getTime() : Date.parse(v));
 
 function rowToEntry(row: Row): FarmEntry | null {
   const data = parseFarmEntryData(row.data);

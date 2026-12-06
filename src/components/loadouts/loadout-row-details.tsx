@@ -6,7 +6,7 @@ import type { ArmoryCharacter } from "@/lib/armory/fetch";
 import { ManifestIcon, PlugIcon } from "@/components/loadouts/loadout-icons";
 import type { Manifest } from "@/lib/manifest/load";
 import {
-  STAT_DISPLAY_ORDER,
+  STAT_COLS,
   STAT_LABELS,
   STAT_ORDER,
   type StatIconMap,
@@ -20,10 +20,6 @@ import { isFullyMasterworked } from "@/lib/armory/masterwork";
 import { cn } from "@/lib/utils";
 import { armorPipTier } from "@/lib/armory/normalize";
 
-const STAT_COLS = STAT_DISPLAY_ORDER.map((key) => ({
-  key,
-  i: STAT_ORDER.indexOf(key),
-}));
 /** Name column takes the slack; the six stat columns and Tuned stay fixed. */
 const DETAIL_COLS = "minmax(0,1fr) repeat(6, 2.25rem) 3rem";
 

@@ -12,6 +12,7 @@
  *
  * Pure — no DOM/React deps, so it runs in a Web Worker and in Node tests.
  */
+import { NUM_SLOTS, NUM_STATS, popcount } from "./floors";
 import { solve } from "./solve";
 import { isSyntheticSetHash } from "./synthetic-set";
 import { t5Rolls } from "../armory/t5-rolls";
@@ -22,9 +23,6 @@ import type {
   OptimizerLoadout,
   OptimizerPiece,
 } from "./types";
-
-const NUM_SLOTS = 5;
-const NUM_STATS = 6;
 
 /** Whole dream search wall clock; each solve gets what's left (capped per solve). */
 const DREAM_BUDGET_MS = 15000;
@@ -261,12 +259,6 @@ function toOptimizerPiece(d: DreamPiece, input: DreamInput): OptimizerPiece {
       : { tuned: d.primary, offStats, directional: false as const };
   const hash = d.exotic && input.exotic.kind === "specific" ? input.exotic.hash : undefined;
   return { id: d.id, stats: d.stats, exotic: d.exotic, hash, setHash: d.setHash, tuning };
-}
-
-function popcount(mask: number): number {
-  let n = 0;
-  for (let m = mask; m; m &= m - 1) n++;
-  return n;
 }
 
 /**

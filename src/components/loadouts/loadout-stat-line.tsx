@@ -1,19 +1,13 @@
 "use client";
 
 import {
-  STAT_DISPLAY_ORDER,
+  STAT_COLS,
   STAT_LABELS,
-  STAT_ORDER,
   type StatIconMap,
 } from "@/lib/armory/stats";
 import type { SavedLoadoutData } from "@/lib/loadouts/types";
 import { StatGlyph } from "@/components/stat-glyph";
 import { cn } from "@/lib/utils";
-
-const STAT_COLS = STAT_DISPLAY_ORDER.map((key) => ({
-  key,
-  i: STAT_ORDER.indexOf(key),
-}));
 
 /** A loadout's total and its stats, each with its glyph. Fragments, for a flex parent. */
 export function LoadoutStatLine({

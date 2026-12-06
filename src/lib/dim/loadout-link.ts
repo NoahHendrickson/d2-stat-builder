@@ -2,6 +2,7 @@ import type { ArmorPiece } from "@/lib/armory/normalize";
 import type { ModPlacement } from "@/lib/loadouts/types";
 import type { AppliedTuning, OptimizerLoadout } from "@/lib/optimizer/types";
 import type { StatModHashes } from "./mod-hashes";
+import { SUBCLASS_FAKE_ID } from "./subclasses";
 import { isDreamersBondId } from "../armory/dreamers-bond";
 import {
   BALANCED_TUNING_PLUG_HASH,
@@ -16,9 +17,6 @@ import {
  * entirely client-side by DIM; no API key. The user must be signed into DIM.
  */
 const DIM_LOADOUT_URL = "https://app.destinyitemmanager.com/loadouts?loadout=";
-
-/** Synthetic instance id for the fragments-carrier subclass entry (D2ArmorPicker convention). */
-const SUBCLASS_FAKE_ID = "12345";
 
 /** dim-api AssumeArmorMasterwork.All — matches this app's assumed-MW5 stat model. */
 export const ASSUME_MASTERWORK_ALL = 3;

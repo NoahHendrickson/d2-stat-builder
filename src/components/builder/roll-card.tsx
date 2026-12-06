@@ -3,10 +3,10 @@
 import type { ReactNode } from "react";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { StatGlyph } from "@/components/stat-glyph";
-import { BUILD_CARD_LIFT_CLASS, STAT_COLS } from "@/components/builder/build-results";
+import { BUILD_CARD_LIFT_CLASS } from "@/components/builder/build-results";
 import { armorPipTier, type ArmorPiece } from "@/lib/armory/normalize";
 import { isFullyMasterworked } from "@/lib/armory/masterwork";
-import { STAT_LABELS, STAT_ORDER, type StatIconMap } from "@/lib/armory/stats";
+import { STAT_COLS, STAT_LABELS, STAT_ORDER, type StatIconMap } from "@/lib/armory/stats";
 import { cn } from "@/lib/utils";
 
 /**

@@ -4,6 +4,7 @@
 // contract must stay identical across the two routes.
 import { NextResponse } from "next/server";
 import { BungieHttpError } from "./http";
+import { isBungieId, isUint32 as isHash } from "./ids";
 import { clearSession } from "./session";
 import {
   EQUIP_SLOTS,
@@ -20,9 +21,7 @@ import type {
   SubclassGroupTarget,
 } from "../loadouts/apply-targets";
 
-/** Bungie instance / character ids: decimal int64s, sent as strings. */
-export const isBungieId = (v: unknown): v is string =>
-  typeof v === "string" && /^\d{1,20}$/.test(v);
+export { isBungieId };
 
 /** Validate a client-supplied item list; null if malformed or outside `min`–`max` items. */
 export function parseEquipItems(
@@ -95,8 +94,6 @@ const MAX_PLUG_COSTS = 4000;
 /** Highest armor energy cost a plug can have (pieces top out at 11). */
 const MAX_PLUG_COST = 20;
 
-const isHash = (v: unknown): v is number =>
-  Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffffffff;
 const isIndex = (v: unknown): v is number =>
   Number.isInteger(v) && (v as number) >= 0 && (v as number) < 256;
 const optional = (v: unknown, check: (v: unknown) => boolean) => v === undefined || check(v);

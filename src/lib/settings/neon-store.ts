@@ -3,7 +3,7 @@
 // approach as the loadouts store (see src/lib/loadouts/neon-store.ts).
 import { cacheLife, cacheTag } from "next/cache";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
-import { fromDatabaseUrl, lazySchema } from "../db/neon";
+import { fromDatabaseUrl, lazySchema, toMs } from "../db/neon";
 import { ACCOUNT_READ_LIFE, expiring, fromCache, loggedRead } from "../read-cache";
 import {
   isSettingKey,
@@ -19,8 +19,6 @@ interface Row {
   value: unknown;
   updated_at: string | Date;
 }
-
-const toMs = (v: string | Date) => (v instanceof Date ? v.getTime() : Date.parse(v));
 
 export class NeonSettingsStore {
   private readonly sql: NeonQueryFunction<false, false>;

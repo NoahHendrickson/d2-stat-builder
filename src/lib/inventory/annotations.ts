@@ -25,9 +25,9 @@ export interface Annotation {
 export type Annotations = Readonly<Record<string, Annotation>>;
 
 const KEY_PREFIX = "stat-builder:item-annotations:v1:";
-const EMPTY: Annotations = {};
+export const EMPTY_ANNOTATIONS: Annotations = {};
 
-export const annotationsStore = createValueStore<Annotations>(EMPTY);
+export const annotationsStore = createValueStore<Annotations>(EMPTY_ANNOTATIONS);
 let membership: string | undefined;
 
 export function isItemTag(v: unknown): v is ItemTag {
@@ -36,14 +36,14 @@ export function isItemTag(v: unknown): v is ItemTag {
 
 /** Keep only well-formed entries; anything else in storage is dropped. */
 export function parseAnnotations(raw: string | null): Annotations {
-  if (!raw) return EMPTY;
+  if (!raw) return EMPTY_ANNOTATIONS;
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return EMPTY;
+    return EMPTY_ANNOTATIONS;
   }
-  if (!data || typeof data !== "object" || Array.isArray(data)) return EMPTY;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return EMPTY_ANNOTATIONS;
   const out: Record<string, Annotation> = {};
   for (const [id, value] of Object.entries(data as Record<string, unknown>)) {
     const v = value as Partial<Record<keyof Annotation, unknown>> | null;
@@ -60,7 +60,7 @@ function read(id: string): Annotations {
   try {
     return parseAnnotations(localStorage.getItem(KEY_PREFIX + id));
   } catch {
-    return EMPTY;
+    return EMPTY_ANNOTATIONS;
   }
 }
 
@@ -77,7 +77,7 @@ function write(next: Annotations) {
 /** Point the store at an account's annotations (and follow other tabs' edits to them). */
 export function loadAnnotations(membershipId: string | undefined): () => void {
   membership = membershipId;
-  annotationsStore.set(membershipId ? read(membershipId) : EMPTY);
+  annotationsStore.set(membershipId ? read(membershipId) : EMPTY_ANNOTATIONS);
   if (!membershipId) return () => {};
   const onStorage = (e: StorageEvent) => {
     if (e.key === KEY_PREFIX + membershipId) annotationsStore.set(parseAnnotations(e.newValue));

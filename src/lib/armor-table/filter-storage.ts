@@ -3,6 +3,7 @@
 // no backend, malformed or stale data falls back to defaults, I/O never throws).
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias.
+import { browserStorage as storage } from "../browser-storage";
 import {
   ARMOR_VERSIONS,
   CUSTOM_ORDER_COLUMNS,
@@ -34,15 +35,6 @@ export interface PersistedTableState {
   version: number;
   filters: TableFilters;
   sort: SortState;
-}
-
-function storage(): Storage | undefined {
-  try {
-    return (globalThis as { localStorage?: Storage }).localStorage;
-  } catch {
-    // Reading `localStorage` itself can throw in sandboxed / privacy contexts.
-    return undefined;
-  }
 }
 
 /** A stored list's valid entries, each once (anything else in it is dropped). */

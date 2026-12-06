@@ -233,6 +233,18 @@ export const SLOT_LABELS: Record<ArmorSlot, string> = {
   classItem: "Class Item",
 };
 
+/** Display-order stat columns paired with their `STAT_ORDER` index. */
+export const STAT_COLS: readonly { key: StatKey; i: number }[] = STAT_DISPLAY_ORDER.map((key) => ({
+  key,
+  i: STAT_ORDER.indexOf(key),
+}));
+
+/** Display label for a stat by its `STAT_ORDER` index. */
+export const statLabel = (index: number): string => STAT_LABELS[STAT_ORDER[index]];
+
+/** Lost Items (Postmaster) inventory bucket hash. */
+export const POSTMASTER_BUCKET = 215593132;
+
 export const RACE_NAMES: Record<number, string> = {
   0: "Human",
   1: "Awoken",

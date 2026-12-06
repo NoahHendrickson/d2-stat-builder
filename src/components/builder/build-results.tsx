@@ -32,7 +32,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { ArmorSetInfo } from "@/lib/armory/sets";
 import { armorGroupOf, type ArmorGroup } from "@/lib/armory/legacy-raids";
 import {
-  STAT_DISPLAY_ORDER,
+  STAT_COLS,
   STAT_LABELS,
   STAT_ORDER,
   type StatIconMap,
@@ -78,12 +78,6 @@ export const BUILD_CARD_LIFT_CLASS =
 
 /** Stack of build cards — no well; they sit on the main column. */
 export const BUILD_LIST_WELL_CLASS = "flex flex-col gap-3";
-
-/** Display stat columns paired with their STAT_ORDER index. */
-export const STAT_COLS = STAT_DISPLAY_ORDER.map((key) => ({
-  key,
-  i: STAT_ORDER.indexOf(key),
-}));
 
 /** A card header's total and six stats. */
 export function StatsHeader({

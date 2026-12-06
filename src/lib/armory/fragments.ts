@@ -16,6 +16,11 @@ export const SUBCLASSES: Subclass[] = [
   "Prismatic",
 ];
 
+const SUBCLASS_SET: ReadonlySet<string> = new Set(SUBCLASSES);
+
+export const isSubclass = (v: unknown): v is Subclass =>
+  typeof v === "string" && SUBCLASS_SET.has(v);
+
 /** CSS `var(--subclass-*)` for a 1px element frame on aspects / fragments. */
 export const SUBCLASS_LINE: Record<Subclass, string> = {
   Arc: "var(--subclass-arc)",

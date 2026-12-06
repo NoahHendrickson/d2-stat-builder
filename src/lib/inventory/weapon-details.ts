@@ -69,7 +69,7 @@ const PERK_CATEGORIES = new Set([
   "rails",
   "bolts",
 ]);
-const INTRINSIC_CATEGORY = "intrinsics";
+export const INTRINSIC_CATEGORY = "intrinsics";
 
 function modKind(category: string): ModKind | undefined {
   if (category.includes("masterworks.stat")) return "masterwork";
@@ -79,7 +79,7 @@ function modKind(category: string): ModKind | undefined {
   return undefined;
 }
 
-function plugInfo(manifest: Manifest, hash: number): DetailPlug | undefined {
+export function basePlugInfo(manifest: Manifest, hash: number): DetailPlug | undefined {
   const def = manifest.def("DestinyInventoryItemDefinition", hash);
   if (!def) return undefined;
   return {
@@ -87,8 +87,14 @@ function plugInfo(manifest: Manifest, hash: number): DetailPlug | undefined {
     name: def.displayProperties?.name || "Unknown",
     ...(def.displayProperties?.icon ? { icon: def.displayProperties.icon } : {}),
     ...(def.displayProperties?.description ? { description: def.displayProperties.description } : {}),
-    ...(/\benhanced\b/i.test(def.itemTypeDisplayName ?? "") ? { enhanced: true } : {}),
   };
+}
+
+function plugInfo(manifest: Manifest, hash: number): DetailPlug | undefined {
+  const base = basePlugInfo(manifest, hash);
+  if (!base) return undefined;
+  const def = manifest.def("DestinyInventoryItemDefinition", hash);
+  return /\benhanced\b/i.test(def?.itemTypeDisplayName ?? "") ? { ...base, enhanced: true } : base;
 }
 
 /** The stat a masterwork plug raises the most (catalysts can raise several). */

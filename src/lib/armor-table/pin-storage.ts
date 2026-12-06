@@ -5,6 +5,7 @@
 // over, and written back empty.
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias.
+import { browserStorage as storage } from "../browser-storage";
 
 export const TABLE_PINS_KEY = "stat-builder:armor-table-pins";
 export const PINS_SCHEMA_VERSION = 1;
@@ -15,15 +16,6 @@ export interface PersistedTablePins {
   sets: number[];
   /** Archetype names pinned in the Archetypes filter, in pin order. */
   archetypes: string[];
-}
-
-function storage(): Storage | undefined {
-  try {
-    return (globalThis as { localStorage?: Storage }).localStorage;
-  } catch {
-    // Reading `localStorage` itself can throw in sandboxed / privacy contexts.
-    return undefined;
-  }
 }
 
 const numbers = (v: unknown): number[] =>

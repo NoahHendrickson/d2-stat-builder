@@ -8,7 +8,7 @@ import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK } from "../bungie/item-state";
 import type { Manifest } from "../manifest/load";
 import { weaponPerkColumns } from "../inventory/weapon-details";
 import { itemWatermark, type ArmorLocation } from "./normalize";
-import { TIER_EXOTIC, WEAPON_BUCKETS, type WeaponSlot } from "./stats";
+import { POSTMASTER_BUCKET, TIER_EXOTIC, WEAPON_BUCKETS, type WeaponSlot } from "./stats";
 
 // The slots and their buckets live with the armor ones in stats.ts, which has no imports
 // (the popularity crawl reads them without this module's).
@@ -53,7 +53,6 @@ export interface LoadoutWeapon {
   perks?: WeaponPerks;
 }
 
-const POSTMASTER_BUCKET = 215593132;
 
 /** The slot a weapon definition equips in; undefined for anything that isn't a weapon. */
 export function weaponSlotOfHash(

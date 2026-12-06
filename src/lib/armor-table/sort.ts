@@ -9,6 +9,7 @@ import {
   CLASS_NAMES,
   STAT_LABELS,
   STAT_ORDER,
+  statLabel,
 } from "../armory/stats";
 import type { PieceUsageCounts } from "../build-usage/buckets";
 import {
@@ -223,9 +224,6 @@ export function moveOrderItem(
 ): string[] {
   return moveItem(order, from, to);
 }
-
-/** Display label for a STAT_ORDER index. */
-export const statLabel = (index: number) => STAT_LABELS[STAT_ORDER[index]];
 
 /** The row fields the sort reads (structural subset of the table's Row). */
 export interface SortableRow {

@@ -21,6 +21,10 @@ export function lazySchema(create: () => Promise<unknown>): () => Promise<void> 
   };
 }
 
+/** Convert a Postgres `timestamptz` value (string or Date) to epoch milliseconds. */
+export const toMs = (v: string | Date): number =>
+  v instanceof Date ? v.getTime() : Date.parse(v);
+
 /** A per-process store built from `DATABASE_URL` on first call, or null when it isn't set. */
 export function fromDatabaseUrl<T>(create: (url: string) => T): () => T | null {
   let store: T | null | undefined;

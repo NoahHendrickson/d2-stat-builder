@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TooltipLabel } from "@/components/ui/tooltip";
-import { annotationsStore, type Annotations } from "@/lib/inventory/annotations";
+import { EMPTY_ANNOTATIONS, annotationsStore } from "@/lib/inventory/annotations";
 import type { InventoryItem } from "@/lib/inventory/build";
 import {
   ARMOR_GROUP_KEYS,
@@ -36,7 +36,6 @@ import { moveItem } from "@/lib/move-item";
 import { cn } from "@/lib/utils";
 import { TOOLBAR_ICON_BUTTON } from "./toolbar-icon";
 
-const NO_ANNOTATIONS: Annotations = {};
 
 /**
  * The comparator for the saved sort. Follows tag edits only while sorting by tag, so a
@@ -47,8 +46,8 @@ export function useItemComparator(): (a: InventoryItem, b: InventoryItem) => num
   const byTag = sort.includes("tag");
   const annotations = useSyncExternalStore(
     annotationsStore.subscribe,
-    () => (byTag ? annotationsStore.get() : NO_ANNOTATIONS),
-    () => NO_ANNOTATIONS,
+    () => (byTag ? annotationsStore.get() : EMPTY_ANNOTATIONS),
+    () => EMPTY_ANNOTATIONS,
   );
   return useMemo(() => itemComparator(sort, annotations), [sort, annotations]);
 }

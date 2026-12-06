@@ -21,7 +21,4 @@ export function storageError(err: unknown, what = "Loadout") {
   return NextResponse.json({ error: `${what} storage failed — try again` }, { status: 502 });
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Loadout row ids are UUIDs; anything else is refused before it reaches the database. */
-export const isLoadoutId = (id: unknown): id is string => typeof id === "string" && UUID.test(id);
+export { isLoadoutId } from "./types";

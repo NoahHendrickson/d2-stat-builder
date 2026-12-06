@@ -12,6 +12,7 @@
 //   - unpushed edits: push them (last write wins);
 //   - account copy newer than `syncedAt`: adopt it.
 import { useSyncExternalStore } from "react";
+import { browserStorage as storage } from "../browser-storage";
 import { SELECTIONS_KEY } from "../builder/selection-storage";
 import {
   SETTING_KEYS,
@@ -41,14 +42,6 @@ interface SyncMeta {
 }
 
 const EMPTY: never[] = [];
-
-function storage(): Storage | undefined {
-  try {
-    return (globalThis as { localStorage?: Storage }).localStorage;
-  } catch {
-    return undefined;
-  }
-}
 
 function readJson(key: string): unknown {
   const raw = storage()?.getItem(key);

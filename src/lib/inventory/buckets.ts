@@ -1,3 +1,4 @@
+import { POSTMASTER_BUCKET } from "../armory/stats";
 import type { VaultTab } from "./view-settings";
 
 /** Inventory bucket hashes the manager lays out (DestinyInventoryBucketDefinition). */
@@ -18,7 +19,7 @@ export const BUCKETS = {
   consumables: 1469714392,
   modifications: 3313201758,
   /** Lost Items: character-scoped, but its items can be anything. */
-  postmaster: 215593132,
+  postmaster: POSTMASTER_BUCKET,
   /** The vault ("General"): every vault item reports this live bucket. */
   vault: 138197802,
 } as const;

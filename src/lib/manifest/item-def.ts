@@ -14,6 +14,8 @@ import type {
   DestinyPlugRuleDefinition,
 } from "bungie-api-ts/destiny2";
 
+import { ITEM_TYPE_SUBCLASS } from "../bungie/item-state";
+
 /**
  * The slice of `DestinyInventoryItemDefinition` the app reads. The full item table is
  * ~200 MB of JSON and even the armor/plug subset is 90 MB; this projection is ~22 MB, so
@@ -103,7 +105,6 @@ export interface ItemDefSocketEntry
 }
 
 /** DestinyItemType.Subclass */
-const ITEM_TYPE_SUBCLASS = 16;
 /** Seasonal artifact perks' plug category. */
 const ARTIFACT_PERK_CATEGORY = "artifact_perks";
 

@@ -10,7 +10,7 @@ import {
   parsePowerRange,
   type PersistedSelections,
 } from "../builder/selection-storage";
-import { SUBCLASSES, type Subclass } from "../armory/fragments";
+import { isSubclass, type Subclass } from "../armory/fragments";
 import { parseRaidReqs } from "../armory/legacy-raids";
 import { parseModsByBucket } from "./fashion";
 
@@ -110,6 +110,12 @@ export function newerSavedLoadout(
 
 // --- primitives ---
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Loadout / farm-list row ids are UUIDs; anything else is refused before it reaches the database. */
+export const isLoadoutId = (id: unknown): id is string =>
+  typeof id === "string" && UUID.test(id);
+
 export const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 export const isInt = (v: unknown): v is number => Number.isInteger(v);
@@ -143,8 +149,6 @@ function intKeyedRecord(
   }
   return out;
 }
-
-const SUBCLASS_SET = new Set<string>(SUBCLASSES);
 
 // --- DimLoadout ---
 
@@ -322,7 +326,7 @@ export function parseBuilderSnapshot(v: unknown): BuilderSnapshot | null {
     typeof v.legacyExotics !== "boolean"
   )
     return null;
-  if (typeof v.activeSubclass !== "string" || !SUBCLASS_SET.has(v.activeSubclass)) return null;
+  if (!isSubclass(v.activeSubclass)) return null;
   const fragmentHashes = intArray(v.fragmentHashes ?? [], MAX_SOCKET_OVERRIDES);
   if (!fragmentHashes) return null;
   return {

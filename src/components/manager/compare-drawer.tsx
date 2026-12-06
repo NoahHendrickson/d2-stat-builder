@@ -9,7 +9,7 @@ import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { useStoreValue, type ValueStore } from "@/lib/value-store";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { useProfile } from "@/lib/armory/use-profile";
-import { annotationsStore, setTag, type Annotations } from "@/lib/inventory/annotations";
+import { EMPTY_ANNOTATIONS, annotationsStore, setTag } from "@/lib/inventory/annotations";
 import type { InventoryItem, ManagerInventory } from "@/lib/inventory/build";
 import type { Place } from "@/lib/inventory/moves";
 import {
@@ -39,7 +39,6 @@ import { BungieImg } from "@/components/bungie-img";
 
 /** Stats where less is better (DIM highlights the lowest). */
 const LOWER_IS_BETTER = new Set(["Charge Time", "Draw Time"]);
-const NO_ANNOTATIONS: Annotations = {};
 const NO_RESULT = findPerkFinderResult([], [], "strict");
 
 /**
@@ -120,7 +119,7 @@ export function CompareView({
   copies: Copy[];
   onClose: () => void;
 }) {
-  const annotations = useSyncExternalStore(annotationsStore.subscribe, annotationsStore.get, () => NO_ANNOTATIONS);
+  const annotations = useSyncExternalStore(annotationsStore.subscribe, annotationsStore.get, () => EMPTY_ANNOTATIONS);
 
   const [statSort, setStatSort] = useState<StatSort | null>(null);
   const [showFinder, setShowFinder] = useState(false);
