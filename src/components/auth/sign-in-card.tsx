@@ -5,7 +5,7 @@ import { toast } from "@/lib/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "@/lib/auth/use-session";
 import { Button } from "@/components/ui/button";
-import { PixelDissolve } from "@/components/loading/pixel-dissolve";
+import { ConfluxStreams } from "@/components/loading/conflux-streams";
 
 /**
  * Surface the result of the OAuth round trip (the callback redirects with ?auth=...).
@@ -32,7 +32,7 @@ export function useAuthResultToast() {
 }
 
 /**
- * The signed-out screen: the loader's dissolving loading icons over the sign-in button,
+ * The signed-out screen: the loader's flowing Conflux mark over the sign-in button,
  * so signing in and the load that follows read as one sequence.
  */
 export function SignInCard() {
@@ -40,7 +40,7 @@ export function SignInCard() {
 
   return (
     <div className="flex w-full flex-col items-center gap-8 text-center">
-      <PixelDissolve className="size-36" />
+      <ConfluxStreams className="size-54" />
       <div className="flex flex-col gap-2">
         <h1 className="d2-heading text-lg">D2 Conflux</h1>
         <p className="text-muted-foreground text-sm">

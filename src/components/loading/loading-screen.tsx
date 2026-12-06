@@ -6,7 +6,7 @@ import { useSession } from "@/lib/auth/use-session";
 import { useManifest } from "@/lib/manifest/use-manifest";
 import { useArmory } from "@/lib/armory/use-armory";
 import { loadingView } from "@/lib/loading/progress";
-import { PixelDissolve } from "@/components/loading/pixel-dissolve";
+import { ConfluxStreams } from "@/components/loading/conflux-streams";
 import { cn } from "@/lib/utils";
 
 /**
@@ -166,7 +166,7 @@ function ActiveLoadingScreen({
   return <LoadingScreenView progress={progress} message={message} fading={done} />;
 }
 
-/** Presentational overlay: the loading icons dissolving into one another on the slate gradient, over the progress bar. */
+/** Presentational overlay: the Conflux mark streaming light on the slate gradient, over the progress bar. */
 export function LoadingScreenView({
   progress,
   message,
@@ -191,7 +191,7 @@ export function LoadingScreenView({
       style={{ backgroundImage: "var(--slate-gradient)", transitionDuration: `${FADE_MS}ms` }}
     >
       <div className="flex h-full flex-col items-center justify-center gap-10 px-6">
-        <PixelDissolve className="size-36" />
+        <ConfluxStreams className="size-54" />
         <div className="flex w-full max-w-sm flex-col gap-3">
           <h1 className="d2-heading text-lg">Loading your armor</h1>
           {/* Drawn like the stat slider's track (ui/slider.tsx): a 10px well

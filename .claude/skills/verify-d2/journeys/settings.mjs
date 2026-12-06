@@ -1,4 +1,4 @@
-// Settings (/settings) and synced preferences: theme and loading icon (this device only), clearing
+// Settings (/settings) and synced preferences: theme (this device only), clearing
 // usage history, and a sidebar link that syncs to the account. See features/settings.md.
 export const meta = { fixture: "small" };
 
@@ -23,15 +23,6 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await app.open("/settings");
     expect((await theme()) === "normal", "Normal survives a reload");
     await shot("theme-normal");
-  });
-
-  await step("set-icon: a loading icon is picked and saved, and the tab icon stays the Conflux mark", async () => {
-    const group = { role: "radiogroup", name: "Loading icon" };
-    await page.click({ role: "radio", name: "Icon 3" }, { within: group });
-    await page.waitFor(async () => (await page.attr({ role: "radio", name: "Icon 3" }, "aria-checked", { within: group })) === "true");
-    expect((await page.evalJs(`localStorage.getItem("stat-builder:site-icon")`)) === "icon-3", "icon-3 saved");
-    const hrefs = await page.evalJs(`[...document.querySelectorAll('link[rel~="icon"]')].map((l) => l.getAttribute("href"))`);
-    expect(hrefs.length > 0 && hrefs.every((h) => /^\/(icon\.svg|favicon\.ico)(\?|$)/.test(h)), `tab icons are ${hrefs.join(", ")}`);
   });
 
   await step("set-usage: the usage history section stays hidden while usage is paused", async () => {

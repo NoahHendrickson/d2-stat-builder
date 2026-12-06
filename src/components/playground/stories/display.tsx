@@ -13,7 +13,7 @@ import {
 import { ClassGlyph } from "@/components/class-glyph";
 import { EnhancedArrow } from "@/components/enhanced-arrow";
 import { FavoriteHeart } from "@/components/favorite-heart";
-import { PixelDissolve } from "@/components/loading/pixel-dissolve";
+import { ConfluxStreams } from "@/components/loading/conflux-streams";
 import { PowerValue } from "@/components/power-value";
 import { SectionHeading } from "@/components/section-heading";
 import { defineStory, jsx, unlessDefault } from "@/components/playground/story";
@@ -251,23 +251,23 @@ const favoriteHeart = defineStory({
     }),
 });
 
-const pixelDissolve = defineStory({
-  id: "pixel-dissolve",
-  name: "Pixel dissolve",
+const confluxStreams = defineStory({
+  id: "conflux-streams",
+  name: "Conflux streams",
   group: "Destiny",
   description:
-    "The loader: each loading icon dissolves into the next one random pixel at a time, kept crisp at any size.",
-  source: "src/components/loading/pixel-dissolve.tsx",
-  args: { size: 144 },
+    "The loader: the Conflux mark stays whole while beams of light stream out of it without end. Crisp at multiples of 36px.",
+  source: "src/components/loading/conflux-streams.tsx",
+  args: { size: 216 },
   controls: {
-    size: { type: "number", min: 48, max: 288, step: 24 },
+    size: { type: "number", min: 36, max: 288, step: 36 },
   },
   render: (a) => (
     <div style={{ width: a.size, height: a.size }}>
-      <PixelDissolve className="size-full" />
+      <ConfluxStreams className="size-full" />
     </div>
   ),
-  code: (a) => jsx("PixelDissolve", { className: a.size === 144 ? "size-36" : `size-[${a.size}px]` }),
+  code: (a) => jsx("ConfluxStreams", { className: a.size === 216 ? "size-54" : `size-[${a.size}px]` }),
 });
 
 export const DISPLAY_STORIES = [
@@ -278,5 +278,5 @@ export const DISPLAY_STORIES = [
   classGlyph,
   enhancedArrow,
   favoriteHeart,
-  pixelDissolve,
+  confluxStreams,
 ];

@@ -18,7 +18,7 @@ export const APP_THEMES = [
 
 export type AppThemeId = (typeof APP_THEMES)[number]["id"];
 
-// Same module-store shape as loading-icon: the server and the hydrating render see the
+// Same module-store shape as use-links: the server and the hydrating render see the
 // default, then the client snapshot reads localStorage; other tabs follow via `storage`.
 let themeValue: AppThemeId | null = null;
 const listeners = new Set<() => void>();
