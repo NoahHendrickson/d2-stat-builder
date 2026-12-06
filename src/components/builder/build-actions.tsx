@@ -28,6 +28,7 @@ import {
   defaultLoadoutName,
   type DimLoadout,
 } from "@/lib/dim/loadout-link";
+import { runGearJob, useGearBlocked } from "@/lib/loadouts/gear-job";
 import { mergeBuildIntoLoadout, updateLookups } from "@/lib/loadouts/update-from-build";
 import type { SaveTarget } from "@/components/builder/save-loadout-drawer";
 import type { BuildSaveRequest } from "@/components/builder/build-save-drawer";
@@ -106,6 +107,7 @@ export function BuildActions({
 } & BuildActionProps) {
   const queryClient = useQueryClient();
   const [equipping, setEquipping] = useState(false);
+  const busyLabel = useGearBlocked();
 
   const resolved = pieces.filter((p): p is ArmorPiece => p !== undefined);
   const complete = resolved.length === loadout.pieceIds.length;
@@ -236,8 +238,9 @@ export function BuildActions({
     }
   };
 
+  const canEquip = canActOnItems && !!targetCharacter && !busyLabel;
   const equip = async () => {
-    if (!canActOnItems || !targetCharacter || equipping) return;
+    if (!canActOnItems || !targetCharacter) return;
     setEquipping(true);
     const where = `your ${CLASS_NAMES[buildClass ?? -1] ?? "character"}`;
     const pending = toast.loading(`Equipping build on ${where}`);
@@ -319,15 +322,15 @@ export function BuildActions({
           label={
             missingTitle ??
             (targetCharacter
-              ? undefined
+              ? busyLabel
               : `No ${CLASS_NAMES[buildClass ?? -1] ?? "matching"} character`)
           }
-          disabled={!canActOnItems || !targetCharacter || equipping}
+          disabled={!canEquip}
         >
           <Button
             variant="outline"
-            onClick={equip}
-            disabled={!canActOnItems || !targetCharacter || equipping}
+            onClick={() => void runGearJob({ kind: "equip" }, equip)}
+            disabled={!canEquip}
             className="gap-0 px-2"
           >
             <HugeiconsIcon

@@ -79,8 +79,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useActivitySetRun } from "@/lib/loadouts/activity-set-run";
-import { useGearMove } from "@/lib/loadouts/gear-move";
+import { useGearBlocked, useGearJob } from "@/lib/loadouts/gear-job";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
 import { InGameDeleteDialog } from "@/components/loadouts/ingame-delete-dialog";
 import { InGameImportDialog } from "@/components/loadouts/ingame-import-dialog";
@@ -144,8 +143,8 @@ export function LoadoutsList({
   const queryClient = useQueryClient();
   const loadouts = useLoadouts();
   const { create, update, remove, removeMany, setTag } = useLoadoutMutations();
-  const setRun = useActivitySetRun();
-  const movingGear = useGearMove() !== null;
+  const setRun = useGearJob("set-run");
+  const busyLabel = useGearBlocked();
 
   const [query, setQuery] = useState("");
   // The filter pass runs on the deferred value so typing never waits on it.
@@ -525,7 +524,6 @@ export function LoadoutsList({
 
   // What every row shares, built once so each memoized LoadoutRow skips renders the
   // list makes for other reasons.
-  const setRunning = setRun !== null;
   const rowProps = useMemo<LoadoutRowShared>(
     () => ({
       onToggle: toggleExpanded,
@@ -534,8 +532,7 @@ export function LoadoutsList({
       weapons: armory.weapons,
       fashionUnlocks: armory.fashionUnlocks,
       provisional,
-      setRunning,
-      movingGear,
+      busyLabel,
       manifest,
       characters: armory.characters,
       statIcons,
@@ -558,8 +555,7 @@ export function LoadoutsList({
       armory.weapons,
       armory.fashionUnlocks,
       provisional,
-      setRunning,
-      movingGear,
+      busyLabel,
       manifest,
       armory.characters,
       statIcons,

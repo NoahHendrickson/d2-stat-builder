@@ -167,7 +167,6 @@ export function ActivitySetFooter({
   onDiscard,
   onRun,
   onStop,
-  movingGear,
   onMoveGear,
 }: {
   /** The working copy; its name may still be blank. */
@@ -181,8 +180,6 @@ export function ActivitySetFooter({
   onDiscard: () => void;
   onRun: (set: ActivitySet) => void;
   onStop: () => void;
-  /** This set's gear is being moved to its character. */
-  movingGear: boolean;
   onMoveGear: (set: ActivitySet) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -232,8 +229,8 @@ export function ActivitySetFooter({
             Apply in-game
           </Button>
           <MoveGearButton
+            target={{ kind: "set", setId: set.id }}
             classType={set.classType}
-            moving={movingGear}
             className="w-full gap-1.5"
             onClick={() => onMoveGear(set)}
             disabled={!status.canApply}

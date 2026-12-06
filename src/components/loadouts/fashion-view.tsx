@@ -13,6 +13,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import { toast } from "@/lib/toast";
 import { useUnsavedChangesGuard } from "@/lib/navigation/unsaved-changes";
 import { applyOutfit } from "@/lib/loadouts/apply-client";
+import { runGearJob, useGearBlocked } from "@/lib/loadouts/gear-job";
 import {
   fashionFromEquipped,
   importedOutfitDraft,
@@ -116,6 +117,7 @@ export function FashionView({
   const [saving, setSaving] = useState(false);
   // The outfit being applied, by id.
   const [applying, setApplying] = useState<string | null>(null);
+  const gearBlocked = useGearBlocked();
   // The shader picker's "Apply to all slots": stays checked between openings, on every card.
   const [shaderToAll, setShaderToAll] = useState(false);
 
@@ -245,26 +247,24 @@ export function FashionView({
   const apply = useCallback(
     (outfit: SavedLoadoutData | null, key: string) => {
       if (!outfit || !character) return;
-      setApplying(key);
-      void applyOutfit({
-        outfit,
-        characterId: character.id,
-        armory,
-        refreshArmory,
-        manifest,
-        queryClient,
-      })
-        .then(
-          (outcome) => {
-            if (outcome) onArmoryChanged();
-          },
-          () => {
-            toast.error("Apply failed — check your connection and try again");
-          },
-        )
-        .finally(() => {
+      void runGearJob({ kind: "equip" }, async () => {
+        setApplying(key);
+        try {
+          const outcome = await applyOutfit({
+            outfit,
+            characterId: character.id,
+            armory,
+            refreshArmory,
+            manifest,
+            queryClient,
+          });
+          if (outcome) onArmoryChanged();
+        } catch {
+          toast.error("Apply failed — check your connection and try again");
+        } finally {
           setApplying(null);
-        });
+        }
+      });
     },
     [armory, character, manifest, onArmoryChanged, queryClient, refreshArmory],
   );
@@ -323,7 +323,7 @@ export function FashionView({
         ? "No character on this account"
         : outfitClass !== ANY_CLASS && character.classType !== outfitClass
           ? `Pick your ${classLabel(outfitClass)} above to apply this outfit`
-          : undefined;
+          : gearBlocked;
   const shaderAll = useMemo<ShaderToAll>(
     () => ({ checked: shaderToAll, onCheckedChange: setShaderToAll }),
     [shaderToAll],
@@ -421,7 +421,6 @@ export function FashionView({
                 shaderToAll={shaderAll}
                 hasCharacter={character !== undefined}
                 applying={applying === outfit.id}
-                busy={applying !== null}
                 blocked={blocked}
                 onCommit={commit}
                 onCopyFromEquipped={copyFromEquippedToSaved}

@@ -27,6 +27,7 @@ import { CLASS_NAMES, type StatIconMap } from "@/lib/armory/stats";
 import { lastPlayedCharacter } from "@/lib/bungie/equip-client";
 import { buildDimLoadoutUrl } from "@/lib/dim/loadout-link";
 import { applySavedLoadout } from "@/lib/loadouts/apply-client";
+import { runGearJob } from "@/lib/loadouts/gear-job";
 import { saveLoadoutInGame, type InGameSlotChoice } from "@/lib/loadouts/ingame-save";
 import { formatRelativeTime } from "@/lib/armor-table/relative-time";
 import { resolveLoadout } from "@/lib/loadouts/resolve";
@@ -69,8 +70,7 @@ export const LoadoutRow = memo(function LoadoutRow({
   weapons,
   fashionUnlocks,
   provisional = false,
-  setRunning = false,
-  movingGear = false,
+  busyLabel,
   manifest,
   characters,
   statIcons,
@@ -98,10 +98,8 @@ export const LoadoutRow = memo(function LoadoutRow({
   fashionUnlocks?: ReadonlySet<number>;
   /** The pieces are last visit's copy; Equip waits for the live profile. */
   provisional?: boolean;
-  /** An activity set is equipping gear; another apply now would fight it. */
-  setRunning?: boolean;
-  /** A set's or slot's gear is being moved; an apply now would fight that too. */
-  movingGear?: boolean;
+  /** What's already equipping or moving gear, as a tooltip (useGearBlocked). */
+  busyLabel?: string;
   manifest: Manifest;
   characters: ArmoryCharacter[];
   statIcons: StatIconMap;
@@ -140,15 +138,8 @@ export const LoadoutRow = memo(function LoadoutRow({
       ? resolved.armor[0]?.piece?.classType
       : loadout.classType,
   );
-  const canApply =
-    resolved.actionable && !!targetCharacter && !applying && !provisional && !setRunning && !movingGear;
-  const blockedLabel = provisional
-    ? "Refreshing your gear from Bungie…"
-    : setRunning
-      ? "Wait for the activity set to finish"
-      : movingGear
-        ? "Wait for your gear to finish moving"
-        : undefined;
+  const blockedLabel = provisional ? "Refreshing your gear from Bungie…" : busyLabel;
+  const canApply = resolved.actionable && !!targetCharacter && !blockedLabel;
 
   /** Equip the loadout; with a slot `choice`, also save it into that in-game slot. */
   const applyLoadout = async (choice?: InGameSlotChoice) => {
@@ -165,9 +156,9 @@ export const LoadoutRow = memo(function LoadoutRow({
         manifest,
         queryClient,
       };
-      const outcome = choice
-        ? await saveLoadoutInGame({ ...request, choice })
-        : await applySavedLoadout(request);
+      const outcome = await runGearJob({ kind: "equip" }, () =>
+        choice ? saveLoadoutInGame({ ...request, choice }) : applySavedLoadout(request),
+      );
       if (outcome) onArmoryChanged();
     } catch {
       toast.error("Apply failed — check your connection and try again");

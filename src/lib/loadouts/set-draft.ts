@@ -2,7 +2,7 @@
 // holds gear kept only for this set, by the temporary loadout id its slots use for it.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { SlotIdentifiers } from "../bungie/ingame-loadouts";
-import type { ActivitySetRunState } from "./activity-set-run";
+import type { SetRunJob } from "./gear-job";
 import { withSlotAssignment, withSlotLabels, type ActivitySet } from "./activity-sets";
 import { transientLoadout, type SavedLoadout, type SavedLoadoutData } from "./types";
 
@@ -137,7 +137,7 @@ export function setFooterStatus({
   saving: boolean;
   hasCharacter: boolean;
   /** The run in progress, whichever set it's for. */
-  run: ActivitySetRunState | null;
+  run: SetRunJob | null;
   /** False while gear is still provisional or the loadouts aren't in. */
   canRun: boolean;
 }): SetFooterStatus {

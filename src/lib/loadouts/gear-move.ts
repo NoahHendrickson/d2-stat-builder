@@ -1,74 +1,61 @@
 "use client";
 
 import type { QueryClient } from "@tanstack/react-query";
-import { createStore, useStore } from "@/lib/create-store";
-import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
-import { freshArmory } from "@/lib/armory/fresh-armory";
+import type { ArmoryCharacter } from "@/lib/armory/fetch";
+import { rereadProfile } from "@/lib/armory/fresh-armory";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { vaultedNote } from "@/lib/bungie/equip-client";
 import { annotationsStore } from "@/lib/inventory/annotations";
 import { recentlyMoved, requestMoves } from "@/lib/inventory/move-queue";
 import type { MoveStep } from "@/lib/inventory/smart-moves";
-import { peekInventory } from "@/lib/inventory/use-inventory";
+import { peekInventory, settleMoves } from "@/lib/inventory/use-inventory";
 import { toast } from "@/lib/toast";
 import {
   beginApplyProgress,
+  cancelApplyProgress,
   finishApplyProgress,
   getApplyProgress,
   itemStepId,
   patchApplyProgress,
 } from "./apply-progress";
+import { runGearJob, type GearMoveJob, type GearMoveTarget } from "./gear-job";
 import { leftNotes, planGearMoves, roomNotes, type GearLeft, type WantedGear } from "./gear-move-plan";
 
 // Moving a loadout's or an activity set's gear onto its character, through the Items page's
 // move queue. Like an activity set run, it lives in this module so it carries on if the
 // player leaves the page, and shows on the apply progress card.
 
-const busyStore = createStore<string | null>(null);
-
-/** Which set or slot is having its gear moved, as the `id` it was started with. */
-export function useGearMove(): string | null {
-  return useStore(busyStore, null);
-}
-
-/**
- * Move `gear` into `character`'s inventory, equipping nothing (see planGearMoves). The
- * card lists what stayed behind and why; with nothing to move, a toast says so.
- */
-export async function moveGear(request: {
-  id: string;
+export interface GearMoveRequest {
+  /** Whose gear it is, so its own button can show the move and stop it. */
+  target: GearMoveTarget;
   /** The set's or loadout's name. */
   name: string;
   gear: readonly WantedGear[];
   /** Shown with what was left behind, such as a set's deleted loadouts. */
   notes?: readonly string[];
   character: ArmoryCharacter;
-  armory: Armory;
   /** Re-reads the profile from Bungie (useArmory's refetch). */
   refreshArmory: () => Promise<RefreshResult>;
   queryClient: QueryClient;
-}): Promise<void> {
-  if (busyStore.get() !== null) return;
-  busyStore.set(request.id);
-  try {
-    await run(request);
-  } finally {
-    busyStore.set(null);
-  }
 }
 
-async function run({
-  name,
-  gear,
-  notes = [],
-  character,
-  armory,
-  refreshArmory,
-  queryClient,
-}: Parameters<typeof moveGear>[0]): Promise<void> {
+/**
+ * Move `gear` into `character`'s inventory, equipping nothing (see planGearMoves). The
+ * card lists what stayed behind and why; with nothing to move, a toast says so.
+ */
+export async function moveGear(request: GearMoveRequest): Promise<void> {
+  const job: GearMoveJob = { kind: "move", target: request.target };
+  await runGearJob(job, (update) => run(request, update));
+}
+
+async function run(
+  { name, gear, notes = [], character, refreshArmory, queryClient }: GearMoveRequest,
+  update: (patch: Partial<GearMoveJob>) => void,
+): Promise<void> {
   // The page's copy can be minutes old, and what fits depends on what's there now.
-  await freshArmory(refreshArmory, 0, armory);
+  await rereadProfile(refreshArmory, 0);
+  settleMoves(queryClient);
   const account = peekInventory(queryClient);
   if (!account) {
     toast.error(`Couldn't move ${name} gear`, "Your inventory hasn't loaded, refresh and try again");
@@ -87,6 +74,10 @@ async function run({
   }
 
   let stopped = false;
+  const halt = async () => {
+    stopped = true;
+    update({ stopping: true });
+  };
   const session = beginApplyProgress(
     {
       name: `${name} gear`,
@@ -100,12 +91,13 @@ async function run({
         masterworked: item.masterworked,
         status: "pending",
       })),
-      skipped: [],
+      notes: [],
     },
-    async () => {
-      stopped = true;
-    },
+    halt,
   );
+  const onCard = () => getApplyProgress()?.session === session;
+  // Through the card while it's up, so it shows the stop too.
+  update({ stop: () => void (onCard() ? cancelApplyProgress() : halt()) });
 
   const failed: GearLeft[] = [];
   /** Everything that was moved out of the way, for gear that then failed too. */
@@ -134,13 +126,14 @@ async function run({
     if (signedOut) break;
   }
 
+  update({ stop: undefined });
   const cancelled = stopped && ran < moves.length;
   if (ran < moves.length) patchApplyProgress(session, { type: "cancelled" });
   const moved = ran - failed.length;
   const complete = failed.length + left.length + notes.length === 0;
   const finished = cancelled ? "cancelled" : complete ? "ok" : moved > 0 ? "partial" : "fail";
   const summary = [...leftNotes([...left, ...failed]), ...notes, ...roomNotes(madeRoom)];
-  if (getApplyProgress()?.session === session) {
+  if (onCard()) {
     finishApplyProgress(session, finished, summary);
   } else {
     // The card was dismissed, or another apply took it over.
@@ -151,7 +144,6 @@ async function run({
 
   if (signedOut) return;
   // Hold the page until it knows where things are now: equipping from the old spots fails.
-  await freshArmory(refreshArmory, Date.now(), armory);
-  // Forgets the finished moves that profile shows, as the Items page would.
-  peekInventory(queryClient);
+  await rereadProfile(refreshArmory, Date.now());
+  settleMoves(queryClient);
 }

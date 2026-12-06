@@ -19,6 +19,7 @@ import {
   type SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
+import type { GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { inGameSlotAsLoadout } from "@/lib/loadouts/ingame-import";
 import { resolveLoadout } from "@/lib/loadouts/resolve";
 import type { SavedLoadout } from "@/lib/loadouts/types";
@@ -121,7 +122,7 @@ export function CurrentSlotDetail({
   onCustomize,
   onReplace,
   onCopy,
-  movingGear,
+  moveTarget,
   onMoveGear,
   onDelete,
   ...lookups
@@ -135,8 +136,7 @@ export function CurrentSlotDetail({
   onCustomize: () => void;
   onReplace: () => void;
   onCopy: () => void;
-  /** This slot's gear is being moved to the character. */
-  movingGear: boolean;
+  moveTarget: GearMoveTarget;
   onMoveGear: () => void;
   onDelete: () => void;
 }) {
@@ -201,8 +201,8 @@ export function CurrentSlotDetail({
             Copy to Conflux
           </Button>
           <MoveGearButton
+            target={moveTarget}
             classType={classType}
-            moving={movingGear}
             size="xs"
             className={ACTION_CLASS}
             onClick={onMoveGear}

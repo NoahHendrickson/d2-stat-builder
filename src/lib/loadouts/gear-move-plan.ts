@@ -2,10 +2,11 @@
 // equipping nothing. Works out which moves to make and what has to stay behind, with the
 // Items page's smart moves. Pure — the run is in gear-move.ts.
 import { listAnd } from "../format-list";
+import { planMoves, type PlannedMove } from "../inventory/batch-moves";
 import { ANY_CLASS, ARMOR_ROWS, WEAPON_ROWS } from "../inventory/buckets";
 import type { InventoryItem, ManagerInventory } from "../inventory/build";
-import { CHARACTER_SLOTS, applyMoves, characterName, locate } from "../inventory/moves";
-import { planSmartMove, type MoveStep, type SmartContext } from "../inventory/smart-moves";
+import { CHARACTER_SLOTS, characterName, locate } from "../inventory/moves";
+import type { MoveStep, SmartContext } from "../inventory/smart-moves";
 import type { Manifest } from "../manifest/load";
 
 const GEAR_BUCKETS: ReadonlySet<number> = new Set([...WEAPON_ROWS, ...ARMOR_ROWS].map((r) => r.hash));
@@ -36,12 +37,6 @@ export function wantedGear(
   return [...out.values()];
 }
 
-export interface GearMove {
-  item: InventoryItem;
-  /** What makes room for it, then its own move. */
-  steps: MoveStep[];
-}
-
 /** An item that isn't moved, and why. */
 export interface GearLeft {
   name?: string;
@@ -49,7 +44,7 @@ export interface GearLeft {
 }
 
 export interface GearMovePlan {
-  moves: GearMove[];
+  moves: PlannedMove[];
   left: GearLeft[];
 }
 
@@ -66,12 +61,7 @@ export function planGearMoves(
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map((g) => ({ name: g.name, reason: "Their character is gone" })) };
-  const to = { kind: "character", characterId } as const;
   const pinned = new Set(gear.flatMap((g) => g.instanceId ?? []));
-  // A full vault is eased onto the other characters, so the room here goes to the gear.
-  const context: SmartContext = { ...ctx, pinned, spare: characterId };
-
-  const moves: GearMove[] = [];
   const left: GearLeft[] = [];
   const queue: InventoryItem[] = [];
   for (const { instanceId, name } of gear) {
@@ -93,39 +83,26 @@ export function planGearMoves(
     }
   }
 
-  let sim = inventory;
-  const plan = (item: InventoryItem) => planSmartMove(sim, item, locate(sim, item.key)!.place, to, context);
-  const add = (item: InventoryItem, steps: MoveStep[]) => {
-    moves.push({ item, steps });
-    sim = applyMoves(
-      sim,
-      steps.map((s) => ({ id: -1, itemKey: s.item.key, to: s.to, status: "pending" as const, at: 0 })),
-    );
-  };
-  // What needs no room made goes first: each item leaving a full vault opens a space there
-  // for the spares the rest push out.
-  const needRoom = queue.filter((item) => {
-    const direct = plan(item);
-    if (!direct.ok || direct.steps.length > 1) return true;
-    add(item, direct.steps);
-    return false;
-  });
-  for (const item of needRoom) {
-    const smart = plan(item);
-    if (smart.ok) {
-      add(item, smart.steps);
-      continue;
-    }
-    const slot = sim.characters.find((c) => c.id === characterId)!.inventory[item.bucketHash] ?? [];
+  const plan = planMoves(
+    inventory,
+    queue,
+    { kind: "character", characterId },
+    // A full vault is eased onto the other characters, so the room here goes to the gear.
+    { ...ctx, pinned, spare: characterId },
+    { easyFirst: true },
+  );
+  const carried = plan.after.characters.find((c) => c.id === characterId)!.inventory;
+  for (const { item, problem } of plan.left) {
+    const slot = carried[item.bucketHash] ?? [];
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every((i) => pinned.has(i.key));
     left.push({
       name: item.name,
       reason: crowdedOut
         ? `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`
-        : smart.problem,
+        : problem,
     });
   }
-  return { moves, left };
+  return { moves: plan.moves, left };
 }
 
 /** Names past this many are counted, so a big set's notes stay readable. */

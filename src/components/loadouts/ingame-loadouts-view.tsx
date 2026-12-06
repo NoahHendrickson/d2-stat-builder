@@ -8,12 +8,9 @@ import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import type { Manifest } from "@/lib/manifest/load";
 import { MAX_ACTIVITY_SETS, type ActivitySet } from "@/lib/loadouts/activity-sets";
-import {
-  runActivitySet,
-  stopActivitySet,
-  useActivitySetRun,
-} from "@/lib/loadouts/activity-set-run";
-import { moveGear, useGearMove } from "@/lib/loadouts/gear-move";
+import { runActivitySet } from "@/lib/loadouts/activity-set-run";
+import { useGearBlocked, useGearJob, type GearMoveTarget } from "@/lib/loadouts/gear-job";
+import { moveGear } from "@/lib/loadouts/gear-move";
 import { wantedGear } from "@/lib/loadouts/gear-move-plan";
 import { rereadInGameSlots, useSlotsSettling } from "@/lib/loadouts/ingame-save";
 import type { InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
@@ -54,8 +51,8 @@ export function InGameLoadoutsView({
   refreshArmory: () => Promise<RefreshResult>;
 }) {
   const queryClient = useQueryClient();
-  const setRun = useActivitySetRun();
-  const movingGearId = useGearMove();
+  const setRun = useGearJob("set-run");
+  const gearBusy = useGearBlocked() !== undefined;
   // Nothing is fetched until the tab is first opened; after that it stays up to date.
   const [opened, setOpened] = useState(active);
   if (active && !opened) setOpened(true);
@@ -73,7 +70,6 @@ export function InGameLoadoutsView({
     weaponMap: sets.weaponMap,
     manifest,
     provisional,
-    blocked: setRun !== null || movingGearId !== null,
     onArmoryChanged,
   });
   const editor = useSlotEditor({ sets, armory, manifest, saveToSlot: slotActions.saveToSlot });
@@ -81,7 +77,7 @@ export function InGameLoadoutsView({
   const [dialog, setDialog] = useState<SlotDialog>({ kind: "none" });
   const [peek, setPeek] = useState(false);
 
-  const gearLocked = provisional || slotActions.applying || movingGearId !== null;
+  const gearLocked = provisional || gearBusy;
   /** Copying a slot now could store gear it no longer holds, or lose its mods. */
   const copyLocked = provisional || settling;
   const atSetLimit = sets.allSets.length >= MAX_ACTIVITY_SETS;
@@ -115,30 +111,29 @@ export function InGameLoadoutsView({
     const assigned = set.slots.map((s) => sets.all.find((l) => l.id === s.loadoutId));
     const deleted = assigned.filter((l) => !l).length;
     void moveGear({
-      id: set.id,
+      target: { kind: "set", setId: set.id },
       name: set.name,
       gear: wantedGear(assigned.flatMap((l) => l?.loadout.equipped ?? []), manifest),
       notes: deleted > 0 ? [`Deleted from Conflux: ${deleted} ${deleted === 1 ? "loadout" : "loadouts"}`] : [],
       character: setCharacter,
-      armory,
       refreshArmory,
       queryClient,
     });
   };
 
-  const slotMoveId = (slot: InGameLoadoutSlot) => `${character?.id}:${slot.index}`;
-  const moveSlotGear = (slot: InGameLoadoutSlot) => {
+  const moveSlotGear = (slot: InGameLoadoutSlot, target: GearMoveTarget) => {
     if (!character || !inGame) return;
     void moveGear({
-      id: slotMoveId(slot),
+      target,
       name: inGameSlotName(slot, inGame.identifiers),
       gear: wantedGear(slot.items.map((i) => ({ id: i.itemInstanceId, hash: i.itemHash })), manifest),
       character,
-      armory,
       refreshArmory,
       queryClient,
     });
   };
+  const slotMoveTarget: GearMoveTarget | undefined =
+    character && selectedSlot && { kind: "slot", characterId: character.id, index: selectedSlot.index };
 
   // Drawn inside whichever entry on the left is open.
   const slotGrid =
@@ -247,8 +242,6 @@ export function InGameLoadoutsView({
             run={setRun}
             canRun={!gearLocked && sets.loadoutsLoaded}
             onRun={runSet}
-            onStop={stopActivitySet}
-            movingGearId={movingGearId}
             onMoveGear={moveSetGear}
             onDelete={(set) => setDialog({ kind: "delete-set", set })}
           />
@@ -256,7 +249,7 @@ export function InGameLoadoutsView({
 
         <div className="d2-scroll flex min-w-0 flex-1 flex-col gap-3 lg:-m-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1">
           <div className="min-w-0 shrink-0">
-            {inGame && selectedSlot && character && (!activeSet || activeSetCharacter) &&
+            {inGame && selectedSlot && character && slotMoveTarget && (!activeSet || activeSetCharacter) &&
               (activeSet ? (
                 <SetSlotDetail
                   key={`${activeSet.id}-${selectedSlot.index}`}
@@ -290,13 +283,13 @@ export function InGameLoadoutsView({
                   pieceMap={sets.pieceMap}
                   weaponMap={sets.weaponMap}
                   manifest={manifest}
-                  disabled={gearLocked || settling || setRun !== null}
+                  disabled={gearLocked || settling}
                   onEdit={() => editor.editSlot(selectedSlot)}
                   onCustomize={() => setDialog({ kind: "customize", slot: selectedSlot })}
                   onReplace={() => setDialog({ kind: "pick", slot: selectedSlot })}
                   onCopy={() => editor.copySlot(selectedSlot)}
-                  movingGear={movingGearId === slotMoveId(selectedSlot)}
-                  onMoveGear={() => moveSlotGear(selectedSlot)}
+                  moveTarget={slotMoveTarget}
+                  onMoveGear={() => moveSlotGear(selectedSlot, slotMoveTarget)}
                   onDelete={() => setDialog({ kind: "delete", slot: selectedSlot })}
                 />
               ))}

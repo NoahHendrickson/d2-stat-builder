@@ -20,10 +20,24 @@ import { cn } from "@/lib/utils";
 const SUCCESS_DISMISS_MS = 2800;
 
 const WORDS = {
-  apply: { start: "Applying", base: "apply", doing: "applying", done: "applied" },
-  move: { start: "Moving", base: "move", doing: "moving", done: "moved" },
-};
-type Words = (typeof WORDS)["apply"];
+  apply: {
+    start: "Applying",
+    base: "apply",
+    doing: "applying",
+    done: "applied",
+    cancelled: "Steps that already ran stay applied. Dimmed ones never ran.",
+    noteSeparator: " · ",
+  },
+  move: {
+    start: "Moving",
+    base: "move",
+    doing: "moving",
+    done: "moved",
+    cancelled: "Items that already moved stay there. Dimmed ones never moved.",
+    noteSeparator: "\n",
+  },
+} satisfies Record<ApplyProgressState["action"], Record<string, string>>;
+type Words = (typeof WORDS)[ApplyProgressState["action"]];
 
 function Cell({ step, words }: { step: ApplyStep; words: Words }) {
   const state =
@@ -113,15 +127,15 @@ export function ApplyProgressSection() {
   const state = useSyncExternalStore(subscribeApplyProgress, getApplyProgress, () => null);
 
   useEffect(() => {
-    if (state?.finished !== "ok" || state.skipped.length > 0) return;
+    if (state?.finished !== "ok" || state.notes.length > 0) return;
     const t = window.setTimeout(dismissApplyProgress, SUCCESS_DISMISS_MS);
     return () => window.clearTimeout(t);
-  }, [state?.finished, state?.session, state?.skipped.length]);
+  }, [state?.finished, state?.session, state?.notes.length]);
 
   if (!state || state.steps.length === 0) return null;
 
   const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
-  const words = WORDS[state.action ?? "apply"];
+  const words = WORDS[state.action];
   const title = titleFor(state.name, state.finished, words);
 
   return (
@@ -137,11 +151,13 @@ export function ApplyProgressSection() {
         // Pinned to the main column's bottom-left (its contain-layout is the containing
         // block): top-left sat on the Items search and every page's filter row. Sits
         // above whatever publishes --app-bottom-inset (the phone Builds bar).
+        // Capped so a long run's header, Cancel and the toasts above it stay on screen.
+        "max-h-3/5",
         "absolute bottom-[calc(max(var(--app-bottom-inset,0px),env(safe-area-inset-bottom))+0.75rem)] left-3 z-40 lg:bottom-4 lg:left-4",
         "animate-in fade-in-0 slide-in-from-bottom-2 motion-reduce:animate-none",
       )}
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex shrink-0 items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-medium">{title}</h2>
           {state.batch && (
@@ -161,16 +177,28 @@ export function ApplyProgressSection() {
           <HugeiconsIcon icon={Cancel01Icon} aria-hidden />
         </Button>
       </div>
-      <div role="list" className="grid grid-cols-6 gap-1.5">
-        {state.steps.map((step) => (
-          <Cell key={step.id} step={step} words={words} />
-        ))}
+      {/* -m-1 p-1 leaves room for the status badges, which scrolling would clip. */}
+      <div className="d2-scroll -m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">
+        <div role="list" className="grid grid-cols-6 gap-1.5">
+          {state.steps.map((step) => (
+            <Cell key={step.id} step={step} words={words} />
+          ))}
+        </div>
+        {state.finished === "cancelled" && (
+          <p className="text-muted-foreground text-xs">{words.cancelled}</p>
+        )}
+        {state.finished && state.notes.length > 0 && (
+          <p className="text-muted-foreground text-xs whitespace-pre-line">
+            {state.notes.join(words.noteSeparator)}
+          </p>
+        )}
       </div>
       {state.cancellable && !state.finished && (
         <Button
           type="button"
           variant="outline"
           size="sm"
+          className="shrink-0"
           disabled={state.cancelling}
           onClick={() =>
             cancelApplyProgress().catch(() => toast.error("Couldn't cancel — try again"))
@@ -181,18 +209,6 @@ export function ApplyProgressSection() {
           )}
           {state.cancelling ? "Cancelling" : "Cancel"}
         </Button>
-      )}
-      {state.finished === "cancelled" && (
-        <p className="text-muted-foreground text-xs">
-          {state.action === "move"
-            ? "Items that already moved stay there. Dimmed ones never moved."
-            : "Steps that already ran stay applied. Dimmed ones never ran."}
-        </p>
-      )}
-      {state.finished && state.skipped.length > 0 && (
-        <p className="text-muted-foreground text-xs whitespace-pre-line">
-          {state.skipped.join(state.action === "move" ? "\n" : " · ")}
-        </p>
       )}
     </div>
   );

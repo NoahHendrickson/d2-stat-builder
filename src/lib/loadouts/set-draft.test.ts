@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { ActivitySetRunState } from "./activity-set-run";
+import type { SetRunJob } from "./gear-job";
 import type { ActivitySet } from "./activity-sets";
 import {
   draftFromSet,
@@ -80,7 +80,8 @@ describe("setFooterStatus", () => {
     run: null,
     canRun: true,
   };
-  const run = (setId: string): ActivitySetRunState => ({
+  const run = (setId: string): SetRunJob => ({
+    kind: "set-run",
     setId,
     position: 1,
     total: 2,

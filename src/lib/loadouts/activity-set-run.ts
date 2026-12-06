@@ -3,7 +3,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
-import { createStore, useStore } from "@/lib/create-store";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { freshArmory } from "@/lib/armory/fresh-armory";
@@ -11,6 +10,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import { slotLabelsInSet, type InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import type { ActivitySet } from "./activity-sets";
 import { applySavedLoadout } from "./apply-client";
+import { runGearJob, type SetRunJob } from "./gear-job";
 import {
   fetchInGameLoadouts,
   fullyApplied,
@@ -27,27 +27,14 @@ import type { SavedLoadout } from "./types";
 // be fully applied is left as it was and the run moves on. The run lives in this
 // module (not a component) so it carries on if the player leaves the page.
 
-export interface ActivitySetRunState {
-  setId: string;
-  /** 1-based position of the slot being saved now. */
-  position: number;
-  total: number;
-  stopping: boolean;
-}
-
-const runStore = createStore<ActivitySetRunState | null>(null);
-const setState = runStore.set;
-const readState = runStore.get;
-
-/** The set being run right now, if any. Only one runs at a time. */
-export function useActivitySetRun(): ActivitySetRunState | null {
-  return useStore(runStore, null);
-}
-
-/** Finish the slot in progress, then stop. */
-export function stopActivitySet(): void {
-  const state = readState();
-  if (state) setState({ ...state, stopping: true });
+interface SetRunRequest {
+  set: ActivitySet;
+  loadouts: readonly SavedLoadout[];
+  armory: Armory;
+  /** Re-reads the profile from Bungie (useArmory's refetch). */
+  refreshArmory: () => Promise<RefreshResult>;
+  manifest: Manifest;
+  queryClient: QueryClient;
 }
 
 interface SlotResult {
@@ -62,117 +49,112 @@ interface SlotResult {
  * A slot gets the name, icon and colour the set chose for it; without a choice it keeps
  * its own (an empty slot gets the first of each).
  */
-export async function runActivitySet({
-  set,
-  loadouts,
-  armory,
-  refreshArmory,
-  manifest,
-  queryClient,
-}: {
-  set: ActivitySet;
-  loadouts: readonly SavedLoadout[];
-  armory: Armory;
-  /** Re-reads the profile from Bungie (useArmory's refetch). */
-  refreshArmory: () => Promise<RefreshResult>;
-  manifest: Manifest;
-  queryClient: QueryClient;
-}): Promise<void> {
-  if (readState() || set.slots.length === 0) return;
+export async function runActivitySet(request: SetRunRequest): Promise<void> {
+  const { set } = request;
+  if (set.slots.length === 0) return;
+  const job: SetRunJob = { kind: "set-run", setId: set.id, position: 0, total: set.slots.length, stopping: false };
+  await runGearJob(job, (update) => run(request, update));
+}
+
+async function run(
+  { set, loadouts, armory, refreshArmory, manifest, queryClient }: SetRunRequest,
+  update: (patch: Partial<SetRunJob>) => void,
+): Promise<void> {
   const total = set.slots.length;
-  setState({ setId: set.id, position: 0, total, stopping: false });
 
   const results: SlotResult[] = [];
   let current = armory;
   let known: KnownSpots = new Map();
   let signedOut = false;
+  let stopping = false;
+  update({
+    stop: () => {
+      stopping = true;
+      update({ stopping });
+    },
+  });
+
+  let inGame: InGameLoadoutsResponse;
   try {
-    let inGame: InGameLoadoutsResponse;
-    try {
-      inGame = await fetchInGameLoadouts(set.characterId);
-    } catch (err) {
-      toast.error(`Couldn't run ${set.name}`, err instanceof Error ? err.message : undefined);
-      if (err instanceof InGameLoadoutsError && err.reauth) void handleSessionExpired(queryClient);
+    inGame = await fetchInGameLoadouts(set.characterId);
+  } catch (err) {
+    toast.error(`Couldn't run ${set.name}`, err instanceof Error ? err.message : undefined);
+    if (err instanceof InGameLoadoutsError && err.reauth) void handleSessionExpired(queryClient);
+    return;
+  }
+  // The page's copy can be minutes old; the first loadout shouldn't plan from it.
+  current = await freshArmory(refreshArmory, 0, armory);
+
+  for (const [i, assignment] of set.slots.entries()) {
+    if (stopping) break;
+    update({ position: i + 1 });
+    const skip = (reason: string) => results.push({ index: assignment.index, ok: false, reason });
+
+    const saved = loadouts.find((l) => l.id === assignment.loadoutId);
+    if (!saved) {
+      skip("its loadout was deleted");
+      continue;
+    }
+    const slot = inGame.slots.find((s) => s.index === assignment.index);
+    const identifiers = slot && slotLabelsInSet(slot, assignment.labels, inGame.identifiers);
+    if (!slot || !identifiers) {
+      skip("the slot isn't unlocked on this character");
+      continue;
+    }
+    const character = current.characters.find((c) => c.id === set.characterId);
+    if (!character) {
+      toast.error(`Couldn't run ${set.name}`, "Its character is no longer on your account");
       return;
     }
-    // The page's copy can be minutes old; the first loadout shouldn't plan from it.
-    current = await freshArmory(refreshArmory, 0, armory);
+    const pieceMap = new Map(current.pieces.map((p) => [p.instanceId, p]));
+    const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
+    const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
+    if (!resolved.actionable) {
+      skip(`${saved.loadout.name} has armor that isn't in your inventory`);
+      continue;
+    }
 
-    for (const [i, assignment] of set.slots.entries()) {
-      // Read through a call: TypeScript would otherwise keep the null it narrowed to above.
-      const live = readState();
-      if (!live || live.stopping) break;
-      setState({ ...live, position: i + 1 });
-      const skip = (reason: string) => results.push({ index: assignment.index, ok: false, reason });
-
-      const saved = loadouts.find((l) => l.id === assignment.loadoutId);
-      if (!saved) {
-        skip("its loadout was deleted");
-        continue;
-      }
-      const slot = inGame.slots.find((s) => s.index === assignment.index);
-      const identifiers = slot && slotLabelsInSet(slot, assignment.labels, inGame.identifiers);
-      if (!slot || !identifiers) {
-        skip("the slot isn't unlocked on this character");
-        continue;
-      }
-      const character = current.characters.find((c) => c.id === set.characterId);
-      if (!character) {
-        toast.error(`Couldn't run ${set.name}`, "Its character is no longer on your account");
-        return;
-      }
-      const pieceMap = new Map(current.pieces.map((p) => [p.instanceId, p]));
-      const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
-      const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
-      if (!resolved.actionable) {
-        skip(`${saved.loadout.name} has armor that isn't in your inventory`);
-        continue;
-      }
-
-      const outcome = await applySavedLoadout({
-        saved,
-        resolved,
-        character,
-        armory: current.pieces,
-        weapons: current.weapons,
-        fashionUnlocks: current.fashionUnlocks,
-        manifest,
-        queryClient,
-        batch: `${set.name}: slot ${assignment.index + 1} (${i + 1} of ${total})`,
+    const outcome = await applySavedLoadout({
+      saved,
+      resolved,
+      character,
+      armory: current.pieces,
+      weapons: current.weapons,
+      fashionUnlocks: current.fashionUnlocks,
+      manifest,
+      queryClient,
+      batch: `${set.name}: slot ${assignment.index + 1} (${i + 1} of ${total})`,
+    });
+    if (outcome) known = spotsAfterApply(known, current, outcome.equip, set.characterId);
+    // Cancel on the progress card stops the whole run; this slot counts as not run.
+    if (outcome?.cancelled) break;
+    if (!outcome) {
+      skip(`${saved.loadout.name} couldn't be equipped`);
+    } else if (!fullyApplied(outcome)) {
+      skip(`${saved.loadout.name} didn't fully apply`);
+    } else {
+      await waitBetweenLoadoutActions();
+      const snapshot = await snapshotInGame(set.characterId, {
+        loadoutIndex: assignment.index,
+        ...identifiers,
       });
-      if (outcome) known = spotsAfterApply(known, current, outcome.equip, set.characterId);
-      // Cancel on the progress card stops the whole run; this slot counts as not run.
-      if (outcome?.cancelled) break;
-      if (!outcome) {
-        skip(`${saved.loadout.name} couldn't be equipped`);
-      } else if (!fullyApplied(outcome)) {
-        skip(`${saved.loadout.name} didn't fully apply`);
+      if (snapshot.ok) {
+        results.push({ index: assignment.index, ok: true });
       } else {
-        await waitBetweenLoadoutActions();
-        const snapshot = await snapshotInGame(set.characterId, {
-          loadoutIndex: assignment.index,
-          ...identifiers,
-        });
-        if (snapshot.ok) {
-          results.push({ index: assignment.index, ok: true });
-        } else {
-          skip(snapshot.error);
-          if (snapshot.reauth) {
-            signedOut = true;
-            void handleSessionExpired(queryClient);
-            break;
-          }
+        skip(snapshot.error);
+        if (snapshot.reauth) {
+          signedOut = true;
+          void handleSessionExpired(queryClient);
+          break;
         }
       }
-
-      // Gear moved: the next loadout plans its equips from where things are now.
-      const last = i === total - 1;
-      if (outcome && !last) {
-        current = withKnownSpots(await freshArmory(refreshArmory, Date.now(), current), known);
-      }
     }
-  } finally {
-    setState(null);
+
+    // Gear moved: the next loadout plans its equips from where things are now.
+    const last = i === total - 1;
+    if (outcome && !last) {
+      current = withKnownSpots(await freshArmory(refreshArmory, Date.now(), current), known);
+    }
   }
 
   if (signedOut) return;

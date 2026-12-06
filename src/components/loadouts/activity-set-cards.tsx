@@ -7,8 +7,8 @@ import {
   Loading03Icon,
   PencilEdit02Icon,
 } from "@hugeicons/core-free-icons";
-import type { ActivitySetRunState } from "@/lib/loadouts/activity-set-run";
 import { MAX_ACTIVITY_SET_NAME_LENGTH, type ActivitySet } from "@/lib/loadouts/activity-sets";
+import type { SetRunJob } from "@/lib/loadouts/gear-job";
 import { setFooterStatus } from "@/lib/loadouts/set-draft";
 import { ActivitySetFooter } from "@/components/loadouts/activity-set-panel";
 import {
@@ -27,20 +27,15 @@ export function ActivitySetCards({
   run,
   canRun,
   onRun,
-  onStop,
-  movingGearId,
   onMoveGear,
   onDelete,
 }: {
   sets: SetEditor;
   /** Drawn inside the open set. */
   slotGrid: ReactNode;
-  run: ActivitySetRunState | null;
+  run: SetRunJob | null;
   canRun: boolean;
   onRun: (set: ActivitySet) => void;
-  onStop: () => void;
-  /** The set or slot whose gear is being moved (useGearMove). */
-  movingGearId: string | null;
   onMoveGear: (set: ActivitySet) => void;
   onDelete: (set: ActivitySet) => void;
 }) {
@@ -136,8 +131,7 @@ export function ActivitySetCards({
                 onSave={() => void sets.saveDraft()}
                 onDiscard={sets.discardDraft}
                 onRun={onRun}
-                onStop={onStop}
-                movingGear={movingGearId === set.id}
+                onStop={() => run?.stop?.()}
                 onMoveGear={onMoveGear}
               />
             </div>
