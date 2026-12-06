@@ -192,7 +192,7 @@ export function ManagerView({
         comparingStore.set(item.name);
       },
     };
-  }, [queryClient, membershipId, menuStore, comparingStore]);
+  }, [queryClient, membershipId, menuStore, comparingStore, latest]);
 
   const closeMenu = useCallback(() => menuStore.set(null), [menuStore]);
   const closeCompare = useCallback(() => comparingStore.set(null), [comparingStore]);
