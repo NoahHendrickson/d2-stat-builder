@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { readUser } from "@/lib/bungie/session";
-import { isLoadoutId, notConfigured, storageError } from "@/lib/loadouts/api-responses";
+import { notConfigured, storageError } from "@/lib/loadouts/api-responses";
+import { isLoadoutId } from "@/lib/loadouts/types";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 import { getServerFarmListStore } from "@/lib/farm-list/neon-store";
 import { parseFarmPatch } from "@/lib/farm-list/types";

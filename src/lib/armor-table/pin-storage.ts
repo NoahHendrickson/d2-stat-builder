@@ -5,7 +5,7 @@
 // over, and written back empty.
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias.
-import { browserStorage as storage } from "../browser-storage";
+import { browserStorage } from "../browser-storage";
 
 export const TABLE_PINS_KEY = "stat-builder:armor-table-pins";
 export const PINS_SCHEMA_VERSION = 1;
@@ -45,7 +45,7 @@ function parse(raw: string | null): PersistedTablePins | null {
 
 /** Read the stored pins, or null if absent / unreadable / stale / corrupt. */
 export function loadTablePins(): PersistedTablePins | null {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return null;
   try {
     return parse(s.getItem(TABLE_PINS_KEY));
@@ -56,7 +56,7 @@ export function loadTablePins(): PersistedTablePins | null {
 
 /** Persist the pins (best-effort — quota / security errors are swallowed). */
 export function saveTablePins(pins: PersistedTablePins): void {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return;
   try {
     s.setItem(TABLE_PINS_KEY, JSON.stringify(pins));

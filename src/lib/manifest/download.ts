@@ -7,7 +7,7 @@ import type {
 } from "bungie-api-ts/destiny2";
 import { isFestivalMask } from "@/lib/armory/festival-masks";
 import { ARTIFACT_BUCKET } from "@/lib/armory/artifact-items";
-import { POSTMASTER_BUCKET } from "@/lib/armory/stats";
+import { POSTMASTER_BUCKET } from "@/lib/bungie/constants";
 import { ITEM_TYPE_ARMOR, ITEM_TYPE_SUBCLASS } from "@/lib/bungie/item-state";
 import { setCachedTable } from "./db";
 import { projectItemDef, projectItemDefLean, type ItemDef } from "./item-def";

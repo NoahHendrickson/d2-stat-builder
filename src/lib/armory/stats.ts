@@ -242,9 +242,6 @@ export const STAT_COLS: readonly { key: StatKey; i: number }[] = STAT_DISPLAY_OR
 /** Display label for a stat by its `STAT_ORDER` index. */
 export const statLabel = (index: number): string => STAT_LABELS[STAT_ORDER[index]];
 
-/** Lost Items (Postmaster) inventory bucket hash. */
-export const POSTMASTER_BUCKET = 215593132;
-
 export const RACE_NAMES: Record<number, string> = {
   0: "Human",
   1: "Awoken",

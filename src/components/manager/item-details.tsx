@@ -24,10 +24,10 @@ import { ITEM_TYPE_ARMOR, ITEM_TYPE_WEAPON } from "@/lib/bungie/item-state";
 import { BREAKER_NAMES, type InventoryItem, type ManagerInventory } from "@/lib/inventory/build";
 import { locate, moveOptions, type Place } from "@/lib/inventory/moves";
 import { weaponCopies } from "@/lib/inventory/search";
+import type { DetailPlug } from "@/lib/inventory/plug-info";
 import {
   weaponRoll,
   weaponStats,
-  type DetailPlug,
   type ItemStat,
   type PerkColumn,
   type WeaponRoll,

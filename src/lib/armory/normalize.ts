@@ -14,6 +14,7 @@ import { isFestivalMask } from "./festival-masks";
 import { legacyRaidOfDef, type LegacyRaidKey } from "./legacy-raids";
 import { readMasterwork, type MasterworkInfo } from "./masterwork";
 import { cosmeticKind, type CosmeticSockets } from "./cosmetics";
+import { POSTMASTER_BUCKET } from "../bungie/constants";
 import { ITEM_STATE_LOCKED, ITEM_TYPE_ARMOR } from "../bungie/item-state";
 import {
   ARMOR_ARCHETYPE_PLUG_CATEGORY,
@@ -21,7 +22,6 @@ import {
   ARTIFICE_MOD_CATEGORY,
   ARTIFICE_PERK_HASH,
   MASTERWORK_OFF_STAT_BONUS,
-  POSTMASTER_BUCKET,
   STAT_HASHES,
   STAT_HASH_TO_INDEX,
   STAT_ORDER,
@@ -144,9 +144,6 @@ export interface ArmorPiece {
    */
   gearTier?: number;
 }
-
-/** ItemState.Locked */
-/** The postmaster bucket (Lost Items) — items here live in the character inventory list. */
 
 /**
  * Base roll = the instance's current stats (component 304) minus the stat

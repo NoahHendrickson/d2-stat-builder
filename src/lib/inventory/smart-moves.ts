@@ -38,7 +38,6 @@ export interface SmartContext {
   spare?: string;
 }
 
-/** TransferStatuses.NotTransferrable */
 const WEAPON_BUCKETS = new Set<number>([BUCKETS.kinetic, BUCKETS.energy, BUCKETS.power]);
 const ARMOR_BUCKETS = new Set<number>([
   BUCKETS.helmet,

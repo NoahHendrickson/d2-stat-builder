@@ -3,7 +3,7 @@
 // no backend, malformed or stale data falls back to defaults, I/O never throws).
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias.
-import { browserStorage as storage } from "../browser-storage";
+import { browserStorage } from "../browser-storage";
 import {
   ARMOR_VERSIONS,
   CUSTOM_ORDER_COLUMNS,
@@ -170,7 +170,7 @@ function parse(raw: string | null): PersistedTableState | null {
 
 /** Read the stored table state, or null if absent / unreadable / stale / corrupt. */
 export function loadTableState(): PersistedTableState | null {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return null;
   try {
     return parse(s.getItem(TABLE_STATE_KEY));
@@ -181,7 +181,7 @@ export function loadTableState(): PersistedTableState | null {
 
 /** Persist the table state (best-effort — quota / security errors are swallowed). */
 export function saveTableState(state: PersistedTableState): void {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return;
   try {
     s.setItem(TABLE_STATE_KEY, JSON.stringify(state));

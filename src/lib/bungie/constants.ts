@@ -11,3 +11,6 @@ export const BUNGIE_API_KEY = process.env.NEXT_PUBLIC_BUNGIE_API_KEY ?? "";
 
 /** This app's base URL; used to construct the OAuth redirect URI. */
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://localhost:4321";
+
+/** Lost Items (Postmaster) inventory bucket hash. */
+export const POSTMASTER_BUCKET = 215593132;

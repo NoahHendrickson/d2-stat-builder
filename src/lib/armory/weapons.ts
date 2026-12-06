@@ -4,11 +4,12 @@
 //
 // Runtime imports are relative so the module runs under vitest.
 import type { DestinyItemComponent, DestinyProfileResponse } from "bungie-api-ts/destiny2";
+import { POSTMASTER_BUCKET } from "../bungie/constants";
 import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK } from "../bungie/item-state";
 import type { Manifest } from "../manifest/load";
 import { weaponPerkColumns } from "../inventory/weapon-details";
 import { itemWatermark, type ArmorLocation } from "./normalize";
-import { POSTMASTER_BUCKET, TIER_EXOTIC, WEAPON_BUCKETS, type WeaponSlot } from "./stats";
+import { TIER_EXOTIC, WEAPON_BUCKETS, type WeaponSlot } from "./stats";
 
 // The slots and their buckets live with the armor ones in stats.ts, which has no imports
 // (the popularity crawl reads them without this module's).

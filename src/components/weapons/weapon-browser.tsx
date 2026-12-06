@@ -381,6 +381,7 @@ export function WeaponBrowser() {
     if (linked) {
       // Unknown: let go of any earlier pick (the page is kept between visits), so the top result shows.
       setPicked(linked.weapon ?? null);
+      // `data` comes from `useStaticJson` (always undefined during SSR/hydration), so `split` already holds the live client viewport.
       if (linked.weapon) setDialogOpen(!split);
     }
   }

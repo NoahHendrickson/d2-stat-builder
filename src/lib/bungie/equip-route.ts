@@ -4,7 +4,7 @@
 // contract must stay identical across the two routes.
 import { NextResponse } from "next/server";
 import { BungieHttpError } from "./http";
-import { isBungieId, isUint32 as isHash } from "./ids";
+import { isBungieId, isUint32 } from "./ids";
 import { clearSession } from "./session";
 import {
   EQUIP_SLOTS,
@@ -20,8 +20,6 @@ import type {
   ItemTarget,
   SubclassGroupTarget,
 } from "../loadouts/apply-targets";
-
-export { isBungieId };
 
 /** Validate a client-supplied item list; null if malformed or outside `min`–`max` items. */
 export function parseEquipItems(
@@ -103,7 +101,7 @@ function isPlugRecord(v: unknown): v is Record<number, number> {
   const entries = Object.entries(v);
   return (
     entries.length <= MAX_TARGET_SOCKETS &&
-    entries.every(([k, h]) => /^\d{1,3}$/.test(k) && isIndex(Number(k)) && isHash(h))
+    entries.every(([k, h]) => /^\d{1,3}$/.test(k) && isIndex(Number(k)) && isUint32(h))
   );
 }
 
@@ -117,9 +115,9 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
         (t.sockets as Partial<ArmorSocketTarget>[]).every(
           (s) =>
             isIndex(s?.index) &&
-            optional(s.plug, isHash) &&
-            optional(s.empty, isHash) &&
-            optional(s.current, isHash),
+            optional(s.plug, isUint32) &&
+            optional(s.empty, isUint32) &&
+            optional(s.current, isUint32),
         )
       );
     case "cosmetic":
@@ -127,7 +125,7 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
         list(t.sockets) &&
         (t.sockets as Partial<CosmeticSocketTarget>[]).every(
           (s) =>
-            isIndex(s?.index) && isHash(s.plug) && optional(s.current, isHash) && optional(s.protect, isHash),
+            isIndex(s?.index) && isUint32(s.plug) && optional(s.current, isUint32) && optional(s.protect, isUint32),
         )
       );
     case "artifact":
@@ -135,7 +133,7 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
         list(t.sockets) &&
         (t.sockets as Partial<ArtifactSocketTarget>[]).every(
           (s) =>
-            isIndex(s?.index) && isHash(s.empty) && optional(s.plug, isHash) && optional(s.current, isHash),
+            isIndex(s?.index) && isUint32(s.empty) && optional(s.plug, isUint32) && optional(s.current, isUint32),
         )
       );
     case "subclass":
@@ -150,8 +148,8 @@ function isItemTarget(t: Partial<ItemTarget> | null): boolean {
             (g.count as number) <= MAX_TARGET_SOCKETS &&
             Array.isArray(g.desired) &&
             g.desired.length <= MAX_TARGET_SOCKETS &&
-            g.desired.every(isHash) &&
-            optional(g.emptyHash, isHash) &&
+            g.desired.every(isUint32) &&
+            optional(g.emptyHash, isUint32) &&
             optional(g.clearUnused, (v) => typeof v === "boolean") &&
             optional(g.current, isPlugRecord),
         )
@@ -177,7 +175,7 @@ export function parseApplyTargets(v: unknown, { maxItems }: { maxItems: number }
   const entries = Object.entries(costs);
   if (entries.length > MAX_PLUG_COSTS) return null;
   for (const [hash, cost] of entries) {
-    if (!/^\d{1,10}$/.test(hash) || !isHash(Number(hash))) return null;
+    if (!/^\d{1,10}$/.test(hash) || !isUint32(Number(hash))) return null;
     if (!Number.isInteger(cost) || cost < 0 || cost > MAX_PLUG_COST) return null;
   }
   return { items: t.items as ItemTarget[], costs };

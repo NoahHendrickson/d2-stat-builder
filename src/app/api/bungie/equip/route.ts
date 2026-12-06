@@ -5,10 +5,10 @@ import type { EquipItemState, SpareItems } from "@/lib/bungie/equip-plan";
 import { stageAndEquip } from "@/lib/bungie/equip-server";
 import {
   bungieErrorResponse,
-  isBungieId,
   parseEquipItems,
   parseSpares,
 } from "@/lib/bungie/equip-route";
+import { isBungieId } from "@/lib/bungie/ids";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 
 interface EquipRequestBody {

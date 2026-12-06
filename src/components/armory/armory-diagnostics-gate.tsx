@@ -1,18 +1,20 @@
 "use client";
 
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
+import type { ArmoryDiagnosticsProps } from "@/components/armory/armory-diagnostics";
 import { useArmory } from "@/lib/armory/use-armory";
 import { useArmoryDebug } from "@/lib/armory/use-armory-debug";
 
-const ArmoryDiagnosticsPanel = lazy(() =>
-  import("@/components/armory/armory-diagnostics-panel").then((m) => ({
-    default: m.ArmoryDiagnosticsPanel,
-  })),
+const ArmoryDiagnostics = lazy<ComponentType<ArmoryDiagnosticsProps>>(() =>
+  import("@/components/armory/armory-diagnostics")
+    .then((m) => ({ default: m.ArmoryDiagnostics }))
+    // Diagnostics only mount on ?debug or load errors (e.g. offline/stale deploy); never crash AppShell if chunk fetch fails.
+    .catch(() => ({ default: () => null })),
 );
 
 /**
- * Self-contained diagnostics gate: owns visibility policy and lazily loads the
- * diagnostics panel (and its support-only profile count query) only when `?debug`
+ * Self-contained diagnostics gate: owns visibility policy and lazily loads
+ * `ArmoryDiagnostics` (and its support-only profile count query) only when `?debug`
  * is active or armory loading errored / returned empty.
  */
 export function ArmoryDiagnosticsGate() {
@@ -31,11 +33,10 @@ export function ArmoryDiagnosticsGate() {
 
   return (
     <Suspense fallback={null}>
-      <ArmoryDiagnosticsPanel
+      <ArmoryDiagnostics
         characterCount={characterCount}
         normalizedArmor={pieces.length}
-        isLoading={isLoading}
-        isError={isError}
+        armoryReady={!isLoading}
         loadError={
           isError ? ((error as Error)?.message ?? "unknown error") : undefined
         }

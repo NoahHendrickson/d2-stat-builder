@@ -20,5 +20,3 @@ export function storageError(err: unknown, what = "Loadout") {
   if (!(err instanceof LoggedStorageError)) logStorageError(err, what);
   return NextResponse.json({ error: `${what} storage failed — try again` }, { status: 502 });
 }
-
-export { isLoadoutId } from "./types";

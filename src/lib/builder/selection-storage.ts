@@ -5,7 +5,7 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias, matching
 // the convention in normalize.ts / solve.ts.
-import { browserStorage as storage } from "../browser-storage";
+import { browserStorage } from "../browser-storage";
 import { isSubclass, SUBCLASSES, type Subclass } from "../armory/fragments";
 import { parseRaidReqs, type RaidReqs } from "../armory/legacy-raids";
 import {
@@ -347,7 +347,7 @@ function parseExoticPerks(v: unknown): [number | null, number | null] {
 
 /** Read the stored selections, or null if absent / unreadable / stale / corrupt. */
 export function loadSelections(): PersistedSelections | null {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return null;
   try {
     return parse(s.getItem(SELECTIONS_KEY));
@@ -358,7 +358,7 @@ export function loadSelections(): PersistedSelections | null {
 
 /** Persist the selections (best-effort — quota / security errors are swallowed). */
 export function saveSelections(sel: PersistedSelections): void {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return;
   try {
     s.setItem(SELECTIONS_KEY, JSON.stringify(sel));

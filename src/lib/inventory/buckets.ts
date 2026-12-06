@@ -1,4 +1,4 @@
-import { POSTMASTER_BUCKET } from "../armory/stats";
+import { POSTMASTER_BUCKET } from "../bungie/constants";
 import type { VaultTab } from "./view-settings";
 
 /** Inventory bucket hashes the manager lays out (DestinyInventoryBucketDefinition). */

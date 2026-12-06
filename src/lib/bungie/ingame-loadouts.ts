@@ -4,8 +4,6 @@
 import type { DestinyLoadoutComponent } from "bungie-api-ts/destiny2";
 import { isBungieId, isUint32 } from "./ids";
 
-export { isBungieId };
-
 /** One piece of gear saved in a slot. */
 export interface InGameLoadoutItem {
   itemInstanceId: string;

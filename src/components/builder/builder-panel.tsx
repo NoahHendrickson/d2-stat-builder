@@ -274,12 +274,14 @@ export function BuilderPanel({
   }, [armory]);
 
   // Default the class to the player's first — and correct a restored class they no longer have.
+  // Commit the fallback to state once so a later armory refresh can't silently flip the class mid-session.
   const classType =
-    classes.length === 0
+    selectedClassType !== null && (classes.length === 0 || classes.includes(selectedClassType))
       ? selectedClassType
-      : selectedClassType !== null && classes.includes(selectedClassType)
-        ? selectedClassType
-        : classes[0];
+      : (classes[0] ?? null);
+  if (classes.length > 0 && classType !== selectedClassType) {
+    setSelectedClassType(classType);
+  }
 
   const classPieces = useMemo(
     () =>

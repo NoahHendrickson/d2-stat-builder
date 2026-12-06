@@ -104,7 +104,6 @@ export interface ItemDefSocketEntry
   >[];
 }
 
-/** DestinyItemType.Subclass */
 /** Seasonal artifact perks' plug category. */
 const ARTIFACT_PERK_CATEGORY = "artifact_perks";
 

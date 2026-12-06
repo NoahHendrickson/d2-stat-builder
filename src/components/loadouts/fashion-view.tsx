@@ -1,10 +1,10 @@
 "use client";
 
-import { memo, useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLatest } from "@/lib/use-latest";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Add01Icon, Copy01Icon, Delete02Icon, Loading03Icon, Share08Icon, TShirtIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Loading03Icon, TShirtIcon } from "@hugeicons/core-free-icons";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { ARMOR_BUCKETS, CLASS_NAMES } from "@/lib/armory/stats";
@@ -24,7 +24,7 @@ import {
   type OutfitExotic,
 } from "@/lib/loadouts/outfits";
 import { OutfitExoticPicker } from "@/components/loadouts/outfit-exotic-picker";
-import { OutfitCard, type ShaderToAll } from "@/components/loadouts/outfit-card";
+import { OutfitCard, SavedOutfitCard, type ShaderToAll } from "@/components/loadouts/outfit-card";
 import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
 import { copyShareLink } from "@/lib/loadouts/share-client";
 import { uniqueLoadoutName } from "@/lib/loadouts/equipped-gear";
@@ -32,108 +32,34 @@ import type { SavedLoadout, SavedLoadoutData } from "@/lib/loadouts/types";
 import { ANY_CLASS } from "@/lib/inventory/buckets";
 import { useLoadoutMutations, useOutfits, withLoadoutToast } from "@/lib/loadouts/use-loadouts";
 import { Button } from "@/components/ui/button";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
 
 const classLabel = (classType: number) => CLASS_NAMES[classType] ?? "Any class";
 
+const manifestExoticCache = new WeakMap<Manifest, Map<number, OutfitExotic | undefined>>();
+
+/** Fallback exotic lookup from the manifest, cached per immutable Manifest instance. */
+function manifestExoticInfo(manifest: Manifest, itemHash: number): OutfitExotic | undefined {
+  let byHash = manifestExoticCache.get(manifest);
+  if (!byHash) {
+    byHash = new Map();
+    manifestExoticCache.set(manifest, byHash);
+  }
+  if (byHash.has(itemHash)) return byHash.get(itemHash);
+  const def = manifest.def("DestinyInventoryItemDefinition", itemHash);
+  const bucket = def?.inventory?.bucketTypeHash as keyof typeof ARMOR_BUCKETS | undefined;
+  const slot = bucket !== undefined ? ARMOR_BUCKETS[bucket] : undefined;
+  const info =
+    def && slot
+      ? { itemHash, name: def.displayProperties.name, icon: def.displayProperties.icon, slot, classType: def.classType ?? ANY_CLASS }
+      : undefined;
+  byHash.set(itemHash, info);
+  return info;
+}
+
 /** Something that would throw the new outfit away, waiting for the player to confirm. */
 type Pending = { label: string; go: () => void } | null;
-
-/** Memoized saved-outfit card so edits to one outfit (or a new draft) don't re-render siblings. */
-const SavedOutfitCard = memo(function SavedOutfitCard({
-  outfit,
-  draft,
-  exotic,
-  exotics,
-  armory,
-  manifest,
-  shaderToAll,
-  hasCharacter,
-  applyingThis,
-  applyDisabled,
-  blocked,
-  onCommit,
-  onCopyFromEquipped,
-  onApply,
-  onShare,
-  onDuplicate,
-  onDelete,
-}: {
-  outfit: SavedLoadout;
-  draft: OutfitDraft;
-  exotic: OutfitExotic | undefined;
-  exotics: readonly OutfitExotic[];
-  armory: Armory;
-  manifest: Manifest;
-  shaderToAll: ShaderToAll;
-  hasCharacter: boolean;
-  applyingThis: boolean;
-  applyDisabled: boolean;
-  blocked: string | undefined;
-  onCommit: (id: string, next: OutfitDraft) => void;
-  onCopyFromEquipped: (id: string, draft: OutfitDraft) => void;
-  onApply: (data: SavedLoadoutData | null, id: string) => void;
-  onShare: (data: SavedLoadoutData) => void;
-  onDuplicate: (data: SavedLoadoutData) => void;
-  onDelete: (outfit: SavedLoadout) => void;
-}) {
-  const data = outfitData(draft);
-  const handleChange = useCallback(
-    (next: OutfitDraft) => onCommit(outfit.id, next),
-    [onCommit, outfit.id],
-  );
-  return (
-    <OutfitCard
-      draft={draft}
-      onChange={handleChange}
-      exotic={exotic}
-      exotics={exotics}
-      armory={armory}
-      manifest={manifest}
-      shaderToAll={shaderToAll}
-      actions={
-        <Button
-          variant="emphatic"
-          className="flex-1"
-          aria-label={`Apply ${outfit.loadout.name}`}
-          onClick={() => onApply(data, outfit.id)}
-          disabled={applyDisabled}
-          title={blocked}
-        >
-          {applyingThis && (
-            <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
-          )}
-          Apply
-        </Button>
-      }
-      menu={
-        <>
-          <DropdownMenuItem
-            onClick={() => onCopyFromEquipped(outfit.id, draft)}
-            disabled={!hasCharacter}
-          >
-            <HugeiconsIcon icon={TShirtIcon} aria-hidden />
-            Copy from equipped
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => data && onShare(data)}>
-            <HugeiconsIcon icon={Share08Icon} aria-hidden />
-            Share
-          </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => data && onDuplicate(data)}>
-            <HugeiconsIcon icon={Copy01Icon} aria-hidden />
-            Duplicate
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" onClick={() => onDelete(outfit)}>
-            <HugeiconsIcon icon={Delete02Icon} aria-hidden />
-            Delete
-          </DropdownMenuItem>
-        </>
-      }
-    />
-  );
-});
 
 /**
  * The Fashion tab: outfits, which are loadouts with only fashion, as a grid of cards edited
@@ -179,10 +105,6 @@ export function FashionView({
   const visible = useMemo(
     () => outfits.filter((o) => o.loadout.classType === selectedClass || o.loadout.classType === ANY_CLASS),
     [outfits, selectedClass],
-  );
-  const savedDrafts = useMemo(
-    () => new Map(visible.map((o) => [o.id, savedOutfitDraft(o)])),
-    [visible],
   );
 
   // A new or shared outfit, not saved yet: one at a time, first in the grid.
@@ -233,20 +155,12 @@ export function FashionView({
   };
 
   const exotics = useMemo(() => ownedExotics(armory.pieces), [armory.pieces]);
+  const exoticsByHash = useMemo(() => new Map(exotics.map((e) => [e.itemHash, e])), [exotics]);
   /** The exotic as a display name and icon, from the armory or (if it's gone) the manifest. */
   const exoticInfo = useCallback(
-    (itemHash: number | undefined): OutfitExotic | undefined => {
-      if (itemHash === undefined) return undefined;
-      const owned = exotics.find((e) => e.itemHash === itemHash);
-      if (owned) return owned;
-      const def = manifest.def("DestinyInventoryItemDefinition", itemHash);
-      const bucket = def?.inventory?.bucketTypeHash as keyof typeof ARMOR_BUCKETS | undefined;
-      const slot = bucket !== undefined ? ARMOR_BUCKETS[bucket] : undefined;
-      if (!def || !slot) return undefined;
-      const { name, icon } = def.displayProperties;
-      return { itemHash, name, icon, slot, classType: def.classType ?? ANY_CLASS };
-    },
-    [exotics, manifest],
+    (itemHash: number | undefined): OutfitExotic | undefined =>
+      itemHash === undefined ? undefined : (exoticsByHash.get(itemHash) ?? manifestExoticInfo(manifest, itemHash)),
+    [exoticsByHash, manifest],
   );
 
   /** New outfit: a card built around the picked exotic (or none), saved once it has a pick. */
@@ -260,16 +174,9 @@ export function FashionView({
       }),
     );
 
-  const latestRef = useLatest({
-    armory,
-    character,
-    manifest,
-    outfits,
-    onArmoryChanged,
-    refreshArmory,
-    create,
-    update,
-  });
+  const createOutfit = create.mutateAsync;
+  const updateOutfit = update.mutateAsync;
+  const outfitsRef = useLatest(outfits);
 
   /** A saved outfit's edit: shown at once, saved right away. */
   const commit = useCallback(
@@ -288,31 +195,30 @@ export function FashionView({
           delete rest[id];
           return rest;
         });
-      latestRef.current.update.mutateAsync({ id, data }).then(settle, (e: unknown) => {
+      updateOutfit({ id, data }).then(settle, (e: unknown) => {
         settle();
         toast.error("Couldn't save the outfit", e instanceof Error ? e.message : undefined);
       });
     },
-    [latestRef],
+    [updateOutfit],
   );
 
   /** Copy from equipped: what the character wears now. An outfit with no exotic takes the worn one. */
   const fromEquipped = useCallback(
     (draft: OutfitDraft): OutfitDraft | undefined => {
-      const { armory: curArmory, character: curChar } = latestRef.current;
-      if (!curChar) return undefined;
-      const modsByBucket = fashionFromEquipped(curArmory.pieces, curChar.id, draft.classType);
+      if (!character) return undefined;
+      const modsByBucket = fashionFromEquipped(armory.pieces, character.id, draft.classType);
       if (!modsByBucket) {
         toast.info("Nothing to copy", "Refresh your gear and try again");
         return undefined;
       }
       const worn =
         draft.exoticHash === undefined && draft.classType !== ANY_CLASS
-          ? wornExotic(curArmory.pieces, curChar.id)
+          ? wornExotic(armory.pieces, character.id)
           : undefined;
       return { ...draft, modsByBucket, ...(worn ? { exoticHash: worn.itemHash } : {}) };
     },
-    [latestRef],
+    [armory.pieces, character],
   );
 
   const copyFromEquippedToSaved = useCallback(
@@ -328,7 +234,7 @@ export function FashionView({
     const data = sent && outfitData(sent);
     if (!data) return;
     setSaving(true);
-    await withLoadoutToast("Saving outfit", () => create.mutateAsync(data), () => {
+    await withLoadoutToast("Saving outfit", () => createOutfit(data), () => {
       // An edit made while it saved stays as a new card.
       setFresh((now) => (now === sent ? null : now));
       return "Outfit saved";
@@ -337,50 +243,39 @@ export function FashionView({
   };
 
   const apply = useCallback(
-    async (outfit: SavedLoadoutData | null, key: string) => {
-      const {
-        armory: curArmory,
-        character: curChar,
-        manifest: curManifest,
-        refreshArmory: curRefresh,
-        onArmoryChanged: curChanged,
-      } = latestRef.current;
-      if (!outfit || !curChar) return;
+    (outfit: SavedLoadoutData | null, key: string) => {
+      if (!outfit || !character) return;
       setApplying(key);
-      try {
-        const outcome = await applyOutfit({
-          outfit,
-          characterId: curChar.id,
-          armory: curArmory,
-          refreshArmory: curRefresh,
-          manifest: curManifest,
-          queryClient,
+      void applyOutfit({
+        outfit,
+        characterId: character.id,
+        armory,
+        refreshArmory,
+        manifest,
+        queryClient,
+      })
+        .then(
+          (outcome) => {
+            if (outcome) onArmoryChanged();
+          },
+          () => {
+            toast.error("Apply failed — check your connection and try again");
+          },
+        )
+        .finally(() => {
+          setApplying(null);
         });
-        if (outcome) curChanged();
-      } catch {
-        toast.error("Apply failed — check your connection and try again");
-      } finally {
-        setApplying(null);
-      }
     },
-    [latestRef, queryClient],
-  );
-
-  const applySaved = useCallback(
-    (data: SavedLoadoutData | null, id: string) => {
-      void apply(data, id);
-    },
-    [apply],
+    [armory, character, manifest, onArmoryChanged, queryClient, refreshArmory],
   );
 
   const duplicate = useCallback(
     (data: SavedLoadoutData) => {
-      const { outfits: curOutfits, create: curCreate } = latestRef.current;
-      const name = uniqueLoadoutName(data.loadout.name, curOutfits.map((o) => o.loadout.name));
+      const name = uniqueLoadoutName(data.loadout.name, outfitsRef.current.map((o) => o.loadout.name));
       const copy: SavedLoadoutData = { ...data, loadout: { ...data.loadout, id: crypto.randomUUID(), name } };
-      void withLoadoutToast("Duplicating outfit", () => curCreate.mutateAsync(copy), () => "Outfit duplicated");
+      void withLoadoutToast("Duplicating outfit", () => createOutfit(copy), () => "Outfit duplicated");
     },
-    [latestRef],
+    [createOutfit, outfitsRef],
   );
   const share = useCallback((data: SavedLoadoutData) => {
     copyShareLink(window.location.origin, data).then(
@@ -407,7 +302,7 @@ export function FashionView({
     () =>
       visible
         .map((outfit) => {
-          const draft = sending[outfit.id] ?? savedDrafts.get(outfit.id)!;
+          const draft = sending[outfit.id] ?? savedOutfitDraft(outfit);
           return { outfit, draft, exotic: exoticInfo(draft.exoticHash) };
         })
         .sort((a, b) => {
@@ -418,7 +313,7 @@ export function FashionView({
             a.outfit.loadout.name.localeCompare(b.outfit.loadout.name)
           );
         }),
-    [visible, sending, savedDrafts, exoticInfo],
+    [visible, sending, exoticInfo],
   );
   /** Why an outfit of this class can't be applied now, if it can't. */
   const applyBlockedFor = (outfitClass: number) =>
@@ -525,12 +420,12 @@ export function FashionView({
                 manifest={manifest}
                 shaderToAll={shaderAll}
                 hasCharacter={character !== undefined}
-                applyingThis={applying === outfit.id}
-                applyDisabled={applying !== null || blocked !== undefined}
+                applying={applying === outfit.id}
+                busy={applying !== null}
                 blocked={blocked}
                 onCommit={commit}
                 onCopyFromEquipped={copyFromEquippedToSaved}
-                onApply={applySaved}
+                onApply={apply}
                 onShare={share}
                 onDuplicate={duplicate}
                 onDelete={setDeleting}
