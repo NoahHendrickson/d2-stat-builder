@@ -1,14 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import type { ArmoryCharacter } from "@/lib/armory/fetch";
+import type { ArmorPiece } from "@/lib/armory/normalize";
+import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import {
   clearInGameSlots,
   equipInGameSlot,
   inGameLoadoutsKey,
   isMintedFresh,
+  isSlotsFreshForPreview,
+  recordSlotWrite,
   relabelInGameSlot,
   rereadInGameSlots,
   SKIP_FRESHNESS_SLACK_MS,
+  slotSnapshotLanded,
 } from "./ingame-save";
 
 const signOut = vi.hoisted(() => vi.fn(async () => {}));
@@ -216,5 +222,74 @@ describe("equipInGameSlot and isMintedFresh", () => {
     expect(
       isMintedFresh({ mintedAt: t + 2500, serverNow: t + 2500, receivedAt: t + 2500, lastWriteAt: t, isSettling: false }),
     ).toBe(true);
+  });
+
+  test("slotSnapshotLanded updates slot items and labels without bumping mintedAt, and preview freshness matches reread", () => {
+    const queryClient = new QueryClient();
+    const mintedAt = 50_000;
+    queryClient.setQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c-opt"), {
+      ...slots,
+      mintedAt,
+      slots: [{ index: 0, nameHash: 1, iconHash: 1, colorHash: 1, items: [], empty: true }],
+    });
+    const character = {
+      id: "c-opt",
+      subclassItems: [
+        {
+          instanceId: "sub1",
+          itemHash: 100,
+          equipped: true,
+          abilitySockets: { 0: 10 },
+          aspectSockets: { 1: 20 },
+          fragmentSockets: { 2: 30 },
+        },
+      ],
+      artifacts: [
+        {
+          instanceId: "art1",
+          itemHash: 400,
+          equipped: true,
+          perks: { 3: 70, 5: 80 },
+        },
+      ],
+    } as unknown as ArmoryCharacter;
+    const weapons = [{ instanceId: "w1", itemHash: 200, location: "equipped", characterId: "c-opt" }] as unknown as LoadoutWeapon[];
+    const pieces = [
+      {
+        instanceId: "p1",
+        itemHash: 300,
+        location: "equipped",
+        characterId: "c-opt",
+        armorSockets: [{ index: 0, plugHash: 40 }],
+        cosmeticSockets: { shader: { index: 4, plugHash: 50 }, ornament: { index: 10, plugHash: 60 } },
+      },
+      { instanceId: "p2", itemHash: 301, location: "vault" },
+    ] as unknown as ArmorPiece[];
+
+    recordSlotWrite("c-opt", 50_000);
+    slotSnapshotLanded({
+      queryClient,
+      character,
+      choice: { loadoutIndex: 0, nameHash: 7, iconHash: 8, colorHash: 9 },
+      pieces,
+      weapons,
+    });
+    const updated = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c-opt"))!;
+    expect(updated.mintedAt).toBe(mintedAt);
+    expect(isSlotsFreshForPreview("c-opt", { mintedAt: updated.mintedAt }, 50_000)).toBe(false);
+    expect(isSlotsFreshForPreview("c-opt", { mintedAt: Date.now() + 3000 }, Date.now())).toBe(true);
+    expect(updated.slots[0]).toEqual({
+      index: 0,
+      nameHash: 7,
+      iconHash: 8,
+      colorHash: 9,
+      empty: false,
+      items: [
+        { itemInstanceId: "sub1", itemHash: 100, plugs: { 0: 10, 1: 20, 2: 30 } },
+        { itemInstanceId: "w1", itemHash: 200 },
+        { itemInstanceId: "p1", itemHash: 300, plugs: { 0: 40, 4: 50, 10: 60 } },
+        { itemInstanceId: "art1", itemHash: 400, plugs: { 3: 70, 5: 80 } },
+      ],
+    });
   });
 });

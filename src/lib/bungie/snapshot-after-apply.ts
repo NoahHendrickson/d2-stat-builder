@@ -34,6 +34,7 @@ export async function snapshotAfterApply({
   isClosed,
   confirmStop,
   remainingMs,
+  onStart,
 }: {
   http: HttpClient;
   membershipType: BungieMembershipType;
@@ -43,10 +44,12 @@ export async function snapshotAfterApply({
   isClosed: () => boolean;
   confirmStop: () => Promise<boolean>;
   remainingMs: () => number;
+  onStart?: () => void;
 }): Promise<SlotActionResult | undefined> {
   if (!snapshot || isClosed() || !isFullyApplied({ equip, plugs })) return undefined;
   if (remainingMs() < SNAPSHOT_BUDGET_MS) return undefined;
 
+  onStart?.();
   await sleep(LOADOUT_ACTION_GAP_MS);
   if (isClosed()) return undefined;
   if (await confirmStop()) throw new ApplyCancelledError();

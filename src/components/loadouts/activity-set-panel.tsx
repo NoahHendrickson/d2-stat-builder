@@ -11,6 +11,7 @@ import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "@/lib/loadouts/activity-sets";
 import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
+import type { SetSlotPlan, SlotMatchKind } from "@/lib/loadouts/slot-match";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { ArmorThumb } from "@/components/armor-thumb";
@@ -104,17 +105,28 @@ export function LoadoutPickList({
   );
 }
 
+const PREVIEW_BADGE: Record<SlotMatchKind, { text: string; className: string }> = {
+  exact: { text: "Matches", className: "text-positive" },
+  "relabel-only": { text: "Relabel", className: "text-muted-foreground" },
+  apply: { text: "Update", className: "text-muted-foreground" },
+};
+
 /** What running a set will do, slot by slot, before anything is overwritten. */
 function RunConfirmDialog({
   set,
   open,
   loadouts,
+  slotPlan,
+  previewFresh,
   onOpenChange,
   onConfirm,
 }: {
   set: ActivitySet;
   open: boolean;
   loadouts: readonly SavedLoadout[];
+  /** Shared `planSetSlots` result for the open set, or null while slots aren't loaded. */
+  slotPlan: readonly SetSlotPlan[] | null;
+  previewFresh: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: (forceAll: boolean) => void;
 }) {
@@ -123,6 +135,10 @@ function RunConfirmDialog({
     if (!next) setForceAll(false);
     onOpenChange(next);
   };
+  const planByIndex = useMemo(
+    () => (slotPlan ? new Map(slotPlan.map((p) => [p.index, p])) : null),
+    [slotPlan],
+  );
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -131,19 +147,46 @@ function RunConfirmDialog({
           <DialogDescription>
             Each loadout is equipped on your {CLASS_NAMES[set.classType] ?? "character"} and
             saved over its in-game slot. Slots that already match are skipped and keep their
-            saved weapons and fashion; for updated slots, unset weapons are saved as whatever
-            you have on. You&apos;ll end up wearing the last one.
+            saved weapons and fashion (re-checked live when you start); for updated slots,
+            unset weapons are saved as whatever you have on. You&apos;ll end up wearing the
+            last one.
           </DialogDescription>
         </DialogHeader>
         <ol className="flex flex-col gap-1.5 text-sm">
           {set.slots.map((s) => {
             const saved = loadouts.find((l) => l.id === s.loadoutId);
+            const plan = planByIndex?.get(s.index);
+            const blocked = plan?.kind === "blocked";
+            const badge = blocked
+              ? { text: "Skipped", className: "text-warning" }
+              : !saved
+                ? undefined
+                : forceAll
+                  ? { text: "Re-save", className: "text-muted-foreground" }
+                  : plan && previewFresh
+                    ? PREVIEW_BADGE[plan.kind]
+                    : undefined;
+            const title = blocked
+              ? plan.name
+                ? `${plan.name} (${plan.reason})`
+                : plan.reason
+              : saved
+                ? saved.loadout.name
+                : "Deleted loadout (skipped)";
             return (
               <li key={s.index} className="flex min-w-0 items-baseline gap-3">
                 <span className="d2-label w-12 shrink-0 text-[10px]">Slot {s.index + 1}</span>
-                <span className={saved ? "truncate" : "text-warning truncate"}>
-                  {saved ? saved.loadout.name : "Deleted loadout (skipped)"}
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    (blocked || !saved) && "text-warning",
+                  )}
+                >
+                  {title}
                 </span>
+                {badge && (
+                  <span className={cn("shrink-0 text-xs", badge.className)}>{badge.text}</span>
+                )}
               </li>
             );
           })}
@@ -179,6 +222,8 @@ function RunConfirmDialog({
 export function ActivitySetFooter({
   set,
   loadouts,
+  slotPlan,
+  previewFresh,
   status,
   saveAttention,
   onSaveAttentionEnd,
@@ -191,6 +236,8 @@ export function ActivitySetFooter({
   /** The working copy; its name may still be blank. */
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
+  slotPlan: readonly SetSlotPlan[] | null;
+  previewFresh: boolean;
   status: SetFooterStatus;
   /** Above 0 pulses Save, pointing out what's unsaved; a new value replays it. */
   saveAttention: number;
@@ -258,6 +305,8 @@ export function ActivitySetFooter({
             set={set}
             open={confirming}
             loadouts={loadouts}
+            slotPlan={slotPlan}
+            previewFresh={previewFresh}
             onOpenChange={setConfirming}
             onConfirm={(forceAll) => {
               setConfirming(false);

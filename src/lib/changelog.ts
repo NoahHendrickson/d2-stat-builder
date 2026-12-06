@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-06",
     changes: [
+      "Loadouts: applying an activity set on the In-game tab runs faster, skips slots that already match, and shows live slot progress.",
       "Loadouts: move all the gear in an activity set or in-game loadout to your character without equipping it, on the In-game tab.",
     ],
   },

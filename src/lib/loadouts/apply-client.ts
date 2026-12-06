@@ -63,6 +63,8 @@ export interface ApplyOutcome {
    * which), so gear has moved, but `equip` / `plugs` are empty: treat it as not applied.
    */
   cancelled?: boolean;
+  /** Cancel was pressed while the request was running, even if the server finished before seeing it. */
+  cancelRequested?: true;
   /**
    * The stream dropped after the server started applying, so the character's live state
    * is unknown and a best-effort cancel was sent. Multi-slot runs stop rather than racing.
@@ -86,7 +88,7 @@ export async function applySavedLoadout({
   fashionUnlocks,
   manifest,
   queryClient,
-  batch,
+  quiet,
   snapshot,
 }: {
   saved: SavedLoadout;
@@ -100,11 +102,8 @@ export async function applySavedLoadout({
   fashionUnlocks?: ReadonlySet<number>;
   manifest: Manifest;
   queryClient: QueryClient;
-  /**
-   * Labels the progress card when this apply is one step of a run (an activity set);
-   * the run reports the result, so no outcome toast is shown here.
-   */
-  batch?: string;
+  /** Suppresses the per-loadout outcome toast when this apply is part of an activity-set run. */
+  quiet?: boolean;
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
@@ -189,7 +188,6 @@ export async function applySavedLoadout({
   };
   const run = await streamApply({
     name: saved.loadout.name,
-    batch,
     steps,
     skipped: plan.skipped,
     characterId: character.id,
@@ -204,7 +202,7 @@ export async function applySavedLoadout({
     queryClient,
   });
   if (!run) return null;
-  if (run.cancelled) return { plan, equip: [], plugs: [], inPlace: [], cancelled: true };
+  if (run.cancelled) return { plan, equip: [], plugs: [], inPlace: [], cancelled: true, cancelRequested: true };
   if (run.unknown) return { plan, equip: [], plugs: [], inPlace: [], unknown: true };
   const outcome: ApplyOutcome = {
     plan,
@@ -213,8 +211,9 @@ export async function applySavedLoadout({
     inPlace: run.inPlace,
     ...(run.items ? { items: run.items } : {}),
     ...(run.snapshot ? { snapshot: run.snapshot } : {}),
+    ...(run.cancelRequested ? { cancelRequested: true } : {}),
   };
-  if (!run.showCard && !batch) {
+  if (!run.showCard && !quiet) {
     toastOutcome(outcome, [...pieces, ...equipWeapons], character, pieceName, run.labelFor);
   }
   return outcome;
@@ -291,6 +290,7 @@ interface StreamedApply {
   items?: Record<string, LiveItem>;
   snapshot?: SlotActionResult;
   cancelled?: true;
+  cancelRequested?: true;
   unknown?: true;
   /** The progress card was shown; without it the caller reports the result itself. */
   showCard: boolean;
@@ -305,7 +305,6 @@ interface StreamedApply {
  */
 async function streamApply({
   name,
-  batch,
   steps,
   skipped,
   characterId,
@@ -320,7 +319,6 @@ async function streamApply({
   queryClient,
 }: {
   name: string;
-  batch?: string;
   steps: ApplyStep[];
   skipped: string[];
   characterId: string;
@@ -354,7 +352,9 @@ async function streamApply({
   const showCard = steps.length > 0;
   // Names this apply for the card's Cancel button (see apply-loadout/cancel).
   const applyId = crypto.randomUUID();
+  let cancelRequested = false;
   const requestCancel = async () => {
+    cancelRequested = true;
     const res = await fetch("/api/bungie/apply-loadout/cancel", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -364,7 +364,14 @@ async function streamApply({
   };
   const session = showCard
     ? beginApplyProgress(
-        { name, action: "apply", batch, steps, notes: skipped },
+        {
+          name,
+          action: "apply",
+          planned: targets.items.length === 0,
+          hasSnapshot: !!snapshot,
+          steps,
+          notes: skipped,
+        },
         requestCancel,
       )
     : 0;
@@ -503,6 +510,7 @@ async function streamApply({
     inPlace,
     ...(itemsOut ? { items: itemsOut } : {}),
     ...(snapshotOut ? { snapshot: snapshotOut } : {}),
+    ...(cancelRequested ? { cancelRequested: true } : {}),
     showCard,
     labelFor,
   };

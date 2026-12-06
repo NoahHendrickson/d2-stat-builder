@@ -1,11 +1,19 @@
 import { test, expect, describe } from "vitest";
 import {
   applyStreamEvent,
+  beginApplyProgress,
+  dismissApplyProgress,
+  estimateRemainingMs,
+  finishApplyProgress,
   finishKind,
+  formatEta,
+  getApplyProgress,
   itemStepId,
   parseApplyStreamEvent,
+  patchApplyProgress,
   plugStepId,
   readNdjsonLines,
+  replaceApplyPlugSteps,
   withPlugSteps,
   type ApplyStep,
 } from "./apply-progress";
@@ -109,5 +117,51 @@ describe("withPlugSteps", () => {
       step(plugStepId({ itemInstanceId: "helm", socketIndex: 2, plugItemHash: 9 })),
     ];
     expect(withPlugSteps([helm, guess], live)).toEqual([helm, ...live]);
+  });
+});
+
+describe("snapshot-start phase and live ETA", () => {
+  test("hides ETA until plugs-planned arrives, hides it for moves, and adapts from observed plug durations", () => {
+    const p1 = { itemInstanceId: "helm", socketIndex: 0, plugItemHash: 1 };
+    const p2 = { itemInstanceId: "helm", socketIndex: 1, plugItemHash: 2 };
+    const p3 = { itemInstanceId: "helm", socketIndex: 2, plugItemHash: 3 };
+    const steps = [step(plugStepId(p1)), step(plugStepId(p2)), step(plugStepId(p3))];
+    const id = beginApplyProgress({
+      name: "Solar",
+      action: "apply",
+      planned: false,
+      hasSnapshot: true,
+      steps,
+      notes: [],
+    });
+    try {
+      // No ETA before `plugs-planned` replaces guessed plugs.
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(0);
+      // Moves never show plug-based ETA.
+      expect(estimateRemainingMs({ ...getApplyProgress()!, action: "move", planned: true })).toBe(0);
+
+      replaceApplyPlugSteps(id, steps);
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(3 * 1200 + 1500);
+      patchApplyProgress(id, { type: "plug-start", plug: p1 }, 1000);
+      patchApplyProgress(id, { type: "plug", result: { ...p1, ok: true } }, 3000);
+      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 1, avgMs: 2000 });
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(2 * 2000 + 1500);
+      patchApplyProgress(id, { type: "snapshot-start", loadoutIndex: 2 }, 5000);
+      expect(getApplyProgress()?.phase).toBe("Saving to slot 3…");
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(0);
+      finishApplyProgress(id, "ok");
+      expect(getApplyProgress()?.phase).toBeUndefined();
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(0);
+    } finally {
+      dismissApplyProgress();
+    }
+  });
+
+  test("formatEta omits sub-2s noise and formats seconds and minutes", () => {
+    expect(formatEta(0)).toBeNull();
+    expect(formatEta(1400)).toBeNull();
+    expect(formatEta(12_400)).toBe("~12s left");
+    expect(formatEta(62_000)).toBe("~1m left");
+    expect(formatEta(75_000)).toBe("~1m 15s left");
   });
 });

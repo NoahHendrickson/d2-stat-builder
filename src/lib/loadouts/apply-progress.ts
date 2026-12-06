@@ -19,8 +19,14 @@ export interface ApplyProgressState {
   name: string;
   /** "move": gear is only being moved to the character (gear-move.ts). */
   action: "apply" | "move";
-  /** Set when the apply is one step of a longer run (an activity set): "Raid · 2 of 5". */
-  batch?: string;
+  /** Short live status shown once plugs finish (e.g. "Saving to slot 3…"). */
+  phase?: string;
+  /** True once the server has sent `plugs-planned` (or there were no plug targets); gates ETA. */
+  planned?: boolean;
+  /** True when the server will snapshot an in-game slot at the end (included in ETA). */
+  hasSnapshot?: boolean;
+  /** Observed plug insert timing for live ETA estimation. */
+  plugTiming?: { samples: number; avgMs: number; activeStartedAt?: number };
   steps: ApplyStep[];
   /** Shown once it's finished: what was left out, and why. */
   notes: string[];
@@ -122,6 +128,47 @@ export function parseApplyStreamEvent(line: string): ApplyStreamEvent | null {
   }
 }
 
+const DEFAULT_PLUG_MS = 1200;
+const MIN_PLUG_SAMPLE_MS = 520;
+const MAX_PLUG_SAMPLE_MS = 6000;
+const DEFAULT_ITEM_MS = 400;
+const SNAPSHOT_ESTIMATE_MS = 1500;
+
+/**
+ * Estimate remaining milliseconds for an in-progress apply from its pending steps and
+ * observed plug insert durations. Returns 0 for moves (sequential per-item server requests
+ * aren't plug-timed), before `plugs-planned` replaces guessed plugs, during a post-plug
+ * phase, or once finished.
+ */
+export function estimateRemainingMs(
+  state: Pick<
+    ApplyProgressState,
+    "action" | "steps" | "finished" | "phase" | "planned" | "hasSnapshot" | "plugTiming"
+  >,
+): number {
+  if (state.action === "move" || state.finished || state.phase || !state.planned) return 0;
+  const avgPlugMs = state.plugTiming?.avgMs ?? DEFAULT_PLUG_MS;
+  let pendingItems = 0;
+  let pendingPlugs = 0;
+  for (const step of state.steps) {
+    if (step.status !== "pending" && step.status !== "active") continue;
+    if (step.id.startsWith("plug:")) pendingPlugs++;
+    else pendingItems++;
+  }
+  const snapshotMs = state.hasSnapshot ? SNAPSHOT_ESTIMATE_MS : 0;
+  return Math.round(pendingItems * DEFAULT_ITEM_MS + pendingPlugs * avgPlugMs + snapshotMs);
+}
+
+/** Format a remaining-time estimate for the card header, omitting sub-2s noise. */
+export function formatEta(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms < 1500) return null;
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return `~${totalSeconds}s left`;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return secs < 5 ? `~${mins}m left` : `~${mins}m ${secs}s left`;
+}
+
 export function finishKind(steps: ApplyStep[]): "ok" | "partial" | "fail" {
   const failed = steps.some((s) => s.status === "fail");
   const ok = steps.some((s) => s.status === "ok");
@@ -161,7 +208,7 @@ export function dismissApplyProgress() {
 }
 
 export function beginApplyProgress(
-  init: Omit<ApplyProgressState, "session" | "finished" | "cancellable" | "cancelling">,
+  init: Omit<ApplyProgressState, "session" | "finished" | "cancellable" | "cancelling" | "phase" | "plugTiming">,
   cancel?: () => Promise<void>,
 ): number {
   session += 1;
@@ -192,15 +239,37 @@ export async function cancelApplyProgress() {
   }
 }
 
-export function patchApplyProgress(id: number, event: ApplyStreamEvent) {
+export function patchApplyProgress(id: number, event: ApplyStreamEvent, now: number = Date.now()) {
   if (snapshot?.session !== id) return;
-  snapshot = { ...snapshot, steps: applyStreamEvent(snapshot.steps, event) };
+  let phase = snapshot.phase;
+  if (event.type === "snapshot-start") {
+    phase = `Saving to slot ${event.loadoutIndex + 1}…`;
+  } else if (event.type === "done" || event.type === "cancelled" || event.type === "error") {
+    phase = undefined;
+  }
+  let plugTiming = snapshot.plugTiming;
+  if (event.type === "plug-start") {
+    plugTiming = {
+      samples: plugTiming?.samples ?? 0,
+      avgMs: plugTiming?.avgMs ?? DEFAULT_PLUG_MS,
+      activeStartedAt: now,
+    };
+  } else if (event.type === "plug" && plugTiming?.activeStartedAt !== undefined) {
+    const sample = Math.min(
+      MAX_PLUG_SAMPLE_MS,
+      Math.max(MIN_PLUG_SAMPLE_MS, now - plugTiming.activeStartedAt),
+    );
+    const samples = plugTiming.samples + 1;
+    const avgMs = (plugTiming.avgMs * plugTiming.samples + sample) / samples;
+    plugTiming = { samples, avgMs };
+  }
+  snapshot = { ...snapshot, steps: applyStreamEvent(snapshot.steps, event), phase, plugTiming };
   emit();
 }
 
 export function replaceApplyPlugSteps(id: number, plugSteps: ApplyStep[]) {
   if (snapshot?.session !== id) return;
-  snapshot = { ...snapshot, steps: withPlugSteps(snapshot.steps, plugSteps) };
+  snapshot = { ...snapshot, planned: true, steps: withPlugSteps(snapshot.steps, plugSteps) };
   emit();
 }
 
@@ -211,7 +280,13 @@ export function finishApplyProgress(
   notes?: string[],
 ) {
   if (snapshot?.session !== id) return;
-  snapshot = { ...snapshot, finished, cancelling: false, notes: notes ?? snapshot.notes };
+  snapshot = {
+    ...snapshot,
+    finished,
+    phase: undefined,
+    cancelling: false,
+    notes: notes ?? snapshot.notes,
+  };
   if (cancelHandler?.session === id) cancelHandler = null;
   emit();
 }
