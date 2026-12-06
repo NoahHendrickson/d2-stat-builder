@@ -1,10 +1,10 @@
 "use client";
 
 import { memo, useEffect, useRef, useState } from "react";
-import { SITE_ICONS, useSiteIcon } from "@/lib/site-icon";
+import { LOADING_ICONS, useLoadingIcon } from "@/lib/loading-icon";
 import { cn } from "@/lib/utils";
 
-/** The site icons are 24×24 pixel-art grids (public/favicons). */
+/** The loading icons are 24×24 pixel-art grids (public/loading-icons). */
 const GRID = 24;
 const PIXELS = GRID * GRID;
 /** How long each icon sits whole before dissolving into the next. */
@@ -12,7 +12,7 @@ const HOLD_MS = 900;
 /** One icon replacing the last, pixel by pixel. */
 const DISSOLVE_MS = 1100;
 
-/** Rasterizes a site icon at its native 24×24, one RGBA word per art pixel. */
+/** Rasterizes a loading icon at its native 24×24, one RGBA word per art pixel. */
 function loadIconPixels(src: string): Promise<Uint32Array> {
   return new Promise((resolve, reject) => {
     const img = new window.Image();
@@ -46,22 +46,22 @@ function shuffledPixels(): Uint16Array {
 }
 
 /**
- * The site icons (Settings → Loading icon) in turn, each dissolving into the next one
+ * The loading icons (Settings → Loading icon) in turn, each dissolving into the next one
  * random pixel at a time. Starts on the player's picked icon. A 24×24 canvas scaled up
  * with pixelated sampling, so every art pixel stays a crisp square. Reduced motion
  * shows the first icon still. Memoized so the loader's per-frame progress updates
  * never touch it; size it with `className`.
  */
 export const PixelDissolve = memo(function PixelDissolve({ className }: { className?: string }) {
-  const { id: startId } = useSiteIcon();
+  const { id: startId } = useLoadingIcon();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
     const ctx = canvasRef.current?.getContext("2d");
     if (!ctx) return;
-    const start = Math.max(0, SITE_ICONS.findIndex((i) => i.id === startId));
-    const loads = [...SITE_ICONS.slice(start), ...SITE_ICONS.slice(0, start)].map((i) =>
+    const start = Math.max(0, LOADING_ICONS.findIndex((i) => i.id === startId));
+    const loads = [...LOADING_ICONS.slice(start), ...LOADING_ICONS.slice(0, start)].map((i) =>
       loadIconPixels(i.src),
     );
     const frame = new ImageData(GRID, GRID);

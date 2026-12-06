@@ -256,7 +256,7 @@ const pixelDissolve = defineStory({
   name: "Pixel dissolve",
   group: "Destiny",
   description:
-    "The loader: each site icon dissolves into the next one random pixel at a time, kept crisp at any size.",
+    "The loader: each loading icon dissolves into the next one random pixel at a time, kept crisp at any size.",
   source: "src/components/loading/pixel-dissolve.tsx",
   args: { size: 144 },
   controls: {

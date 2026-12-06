@@ -7,7 +7,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useTheme } from "next-themes";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { APP_THEMES, setAppTheme, useAppTheme, type AppThemeId } from "@/lib/app-theme";
-import { SITE_ICONS, setSiteIcon, useSiteIcon } from "@/lib/site-icon";
+import { LOADING_ICONS, setLoadingIcon, useLoadingIcon } from "@/lib/loading-icon";
 import { THEME_OPTIONS } from "@/lib/theme-options";
 import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
@@ -41,16 +41,16 @@ export function SettingsPage() {
         <AppThemePicker />
       </section>
       <div className="d2-rule" />
-      <section aria-labelledby="settings-site-icon" className="flex flex-col gap-3">
+      <section aria-labelledby="settings-loading-icon" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
-          <h2 id="settings-site-icon" className="d2-label">
+          <h2 id="settings-loading-icon" className="d2-label">
             Loading icon
           </h2>
           <p className="text-muted-foreground text-sm">
             The loading animation starts on this icon.
           </p>
         </div>
-        <SiteIconPicker />
+        <LoadingIconPicker />
       </section>
       {!BUILD_USAGE_PAUSED && (
         <>
@@ -133,11 +133,11 @@ function AppThemePicker() {
   );
 }
 
-function SiteIconPicker() {
-  const current = useSiteIcon();
+function LoadingIconPicker() {
+  const current = useLoadingIcon();
   return (
     <div role="radiogroup" aria-label="Loading icon" className="flex flex-wrap gap-3">
-      {SITE_ICONS.map((icon, i) => {
+      {LOADING_ICONS.map((icon, i) => {
         const selected = icon.id === current.id;
         return (
           <button
@@ -146,7 +146,7 @@ function SiteIconPicker() {
             role="radio"
             aria-checked={selected}
             aria-label={`Icon ${i + 1}`}
-            onClick={() => setSiteIcon(icon.id)}
+            onClick={() => setLoadingIcon(icon.id)}
             className={cn(
               "d2-hover-ring size-12 shrink-0 rounded-none outline-none transition-[box-shadow,outline-offset] focus-visible:ring-1 focus-visible:ring-outline-strong",
               selected && "d2-tile-selected",

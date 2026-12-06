@@ -166,7 +166,7 @@ function ActiveLoadingScreen({
   return <LoadingScreenView progress={progress} message={message} fading={done} />;
 }
 
-/** Presentational overlay: the site icons dissolving into one another on the slate gradient, over the progress bar. */
+/** Presentational overlay: the loading icons dissolving into one another on the slate gradient, over the progress bar. */
 export function LoadingScreenView({
   progress,
   message,

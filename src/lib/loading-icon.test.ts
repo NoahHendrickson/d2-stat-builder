@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { SITE_ICONS } from "./site-icon";
+import { LOADING_ICONS } from "./loading-icon";
 
 // The icons are Figma exports, and a fresh export can undo a hand fix, so check the art
 // itself: every pixel on the 24×24 grid, and the gold frame painted over the art.
-const icons = SITE_ICONS.map((icon) => ({
+const icons = LOADING_ICONS.map((icon) => ({
   id: icon.id,
   svg: readFileSync(join(process.cwd(), "public", icon.src), "utf8"),
 }));

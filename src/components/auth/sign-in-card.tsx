@@ -32,7 +32,7 @@ export function useAuthResultToast() {
 }
 
 /**
- * The signed-out screen: the loader's dissolving site icons over the sign-in button,
+ * The signed-out screen: the loader's dissolving loading icons over the sign-in button,
  * so signing in and the load that follows read as one sequence.
  */
 export function SignInCard() {
