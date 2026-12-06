@@ -110,7 +110,7 @@ export function ApplyProgressSection() {
     if (state?.finished !== "ok" || state.skipped.length > 0) return;
     const t = window.setTimeout(dismissApplyProgress, SUCCESS_DISMISS_MS);
     return () => window.clearTimeout(t);
-  }, [state?.finished, state?.session]);
+  }, [state?.finished, state?.session, state?.skipped.length]);
 
   if (!state || state.steps.length === 0) return null;
 

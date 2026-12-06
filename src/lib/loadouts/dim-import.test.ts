@@ -124,7 +124,10 @@ test("leaves out gear that isn't part of a build, before the item limit", () => 
 describe("resolveDimLink", () => {
   afterEach(() => vi.unstubAllGlobals());
   const answer = (response: Response) => {
-    const mock = vi.fn(async (_url: string) => response);
+    const mock = vi.fn(async (...args: [string]) => {
+      void args;
+      return response;
+    });
     vi.stubGlobal("fetch", mock);
     return mock;
   };
