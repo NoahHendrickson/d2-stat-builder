@@ -10,8 +10,7 @@ import { isFullyMasterworked } from "@/lib/armory/masterwork";
 import { armorPipTier, type ArmorPiece } from "@/lib/armory/normalize";
 import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import type { Manifest } from "@/lib/manifest/load";
-import { ABILITY_KINDS } from "@/lib/dim/subclasses";
-import { equipItemRef, vaultedNote } from "@/lib/bungie/equip-client";
+import { vaultedNote } from "@/lib/bungie/equip-client";
 import { planSpares, type EquipItemState, type SpareItems } from "@/lib/bungie/equip-plan";
 import type {
   ItemResult,
@@ -25,21 +24,13 @@ import type {
 } from "@/lib/bungie/ingame-loadouts";
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
-import { planLoadoutPlugs, type ApplyPlan, type SubclassPlugGroup } from "./apply-plan";
-import { subclassOptions, selectedSubclassPlugs, subclassFragmentCapacity } from "./subclass";
-import { planPiecesFromArmor } from "./plan-pieces";
-import { plugInfoFromManifest } from "./plug-info";
-import { planExoticWeaponSwap } from "./weapons";
-import { planArtifactApply } from "./artifact-apply";
+import type { ApplyPlan } from "./apply-plan";
+import { compileLoadout } from "./compile-loadout";
 import { planFashionApply } from "./fashion-apply";
 import {
-  armorTargets,
-  artifactTarget,
   NO_PROTECTED_PLUGS,
   planFromLive,
-  plugCosts,
   type ApplyTargets,
-  type ItemTarget,
   type LiveItem,
   type PlannedPlug,
 } from "./apply-targets";
@@ -117,125 +108,25 @@ export async function applySavedLoadout({
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
-  const pieces = resolved.armor.map((a) => a.piece!);
-  const items: EquipItemState[] = pieces.map(equipItemRef);
   // Callers may hand over a one-shot iterator (e.g. `map.values()`); it's walked more
   // than once below.
   const owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
-
-  // Weapons are optional, and one that has left the account is skipped (and reported)
-  // rather than holding back the armor. A legendary goes on first when the loadout's
-  // exotic would otherwise collide with the one already equipped.
-  const liveWeapons = resolved.weapons.flatMap((w) => (w.weapon ? [w.weapon] : []));
-  const exoticSwap = planExoticWeaponSwap(liveWeapons, ownedWeapons, character.id);
-  const equipWeapons = exoticSwap.swap ? [exoticSwap.swap, ...liveWeapons] : liveWeapons;
-  for (const w of equipWeapons) {
-    items.push({
-      itemInstanceId: w.instanceId,
-      itemHash: w.itemHash,
-      location: w.location,
-      characterId: w.characterId,
-      isExotic: w.isExotic,
-      slot: w.slot,
-      ...(w.postmaster ? { postmaster: true } : {}),
-    });
-  }
+  const { pieces, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compileLoadout({
+    saved,
+    resolved,
+    character,
+    owned,
+    weapons: ownedWeapons,
+    fashionUnlocks,
+    manifest,
+  });
 
   const spares = planSpares([...owned, ...ownedWeapons], items, character.id);
   const pieceName = (id: string) =>
     owned.find((p) => p.instanceId === id)?.name ??
     ownedWeapons.find((w) => w.instanceId === id)?.name ??
     "a piece";
-
-  // Subclass: equip the loadout's subclass item if it isn't already, and plan fragments.
-  const subclassItem = resolved.subclass
-    ? character.subclassItems.find((s) => s.itemHash === resolved.subclass!.itemHash)
-    : undefined;
-  if (subclassItem && !subclassItem.equipped) {
-    items.push({
-      itemInstanceId: subclassItem.instanceId,
-      itemHash: subclassItem.itemHash,
-      location: "inventory",
-      characterId: character.id,
-    });
-  }
-
-  // Artifact: the character's copy goes on (if it isn't already), then its perks move.
-  const nameOf = (hash: number | undefined) =>
-    manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? "Perk";
-  const artifactPlan = resolved.artifact
-    ? planArtifactApply(resolved.artifact, character.artifacts ?? [], character.id, manifest, nameOf)
-    : undefined;
-  if (artifactPlan?.equip) items.push(artifactPlan.equip);
-
-  const groups: SubclassPlugGroup[] = [];
-  if (subclassItem && resolved.subclass?.subclass) {
-    const options = subclassOptions(manifest, character.classType, resolved.subclass.subclass);
-    const carrier = { hash: subclassItem.itemHash, socketOverrides: resolved.subclass.socketOverrides };
-    // Abilities first so a Super/aspect swap never fights a fragment that needs it.
-    const specs: { kind: SubclassPlugGroup["kind"]; group: (typeof options)["aspects"]; current: Record<number, number> }[] = [
-      ...ABILITY_KINDS.map((kind) => ({
-        kind: kind === "super" ? ("super" as const) : ("ability" as const),
-        group: options.abilities[kind],
-        current: subclassItem.abilitySockets,
-      })),
-      { kind: "aspect", group: options.aspects, current: subclassItem.aspectSockets },
-      { kind: "fragment", group: options.fragments, current: subclassItem.fragmentSockets },
-    ];
-    for (const { kind, group, current } of specs) {
-      const entries = Object.entries(carrier.socketOverrides).filter(([i]) => Number(i) >= group.start && Number(i) < group.start + group.count);
-      if (!entries.length) continue;
-      groups.push({
-        kind,
-        start: group.start,
-        count: kind === "fragment" ? Math.min(group.count, subclassFragmentCapacity(carrier, options.aspects)) : group.count,
-        current,
-        desired: selectedSubclassPlugs(carrier, group),
-        emptyHash: group.emptyHash,
-        clearUnused: entries.some(([, hash]) => hash === group.emptyHash),
-      });
-    }
-  }
-
-  const planPieces = planPiecesFromArmor(pieces, manifest);
-  const plugInfo = plugInfoFromManifest(manifest);
-  const plan = planLoadoutPlugs({
-    pieces: planPieces,
-    modHashes: saved.loadout.parameters.mods,
-    plugInfo,
-    placements: saved.modPlacement,
-    subclass:
-      subclassItem && resolved.subclass?.subclass
-        ? { instanceId: subclassItem.instanceId, groups }
-        : undefined,
-  });
-  if (resolved.subclass && !subclassItem) plan.skipped.push("Subclass is not available on this character");
-  for (const w of resolved.weapons) {
-    if (w.missing) plan.skipped.push(`${w.name} is no longer in your inventory`);
-  }
-  if (exoticSwap.blocked) plan.skipped.push(exoticSwap.blocked);
-  if (artifactPlan) plan.skipped.push(...artifactPlan.skipped);
-
-  // What each item's sockets should end with; the server diffs these against live sockets.
-  const armor = armorTargets(planPieces, plan);
-  const targetItems: ItemTarget[] = [...armor];
-  if (subclassItem && resolved.subclass?.subclass && groups.length > 0) {
-    targetItems.push({ kind: "subclass", itemInstanceId: subclassItem.instanceId, groups });
-  }
-  const artifact = artifactTarget(artifactPlan);
-  if (artifact) targetItems.push(artifact);
-  // Fashion goes last: it changes no stats, so if time runs short it's what gets cut.
-  const fashion = planFashionApply({
-    modsByBucket: saved.loadout.parameters.modsByBucket,
-    loadoutPieces: pieces,
-    owned,
-    characterId: character.id,
-    manifest,
-    unlocks: fashionUnlocks,
-  });
-  targetItems.push(...fashion.targets);
-  plan.skipped.push(...fashion.skipped);
-  const targets: ApplyTargets = { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) };
+  const artifactId = artifactPlan?.item?.instanceId;
 
   const iconOf = (hash: number | undefined) =>
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.icon;
@@ -283,7 +174,7 @@ export async function applySavedLoadout({
   const itemName = (id: string) =>
     id === subclassItem?.instanceId
       ? "subclass"
-      : id === artifact?.itemInstanceId
+      : id === artifactId
         ? (resolved.artifact?.name ?? "artifact")
         : pieceName(id);
   const plugName = (hash: number | undefined) =>
@@ -291,7 +182,7 @@ export async function applySavedLoadout({
   /** Every plug step's name: "Super Font → Helmet", or "Remove Super Mod → Cloak" for a clear. */
   const labelOf = (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => {
     if (plug.clear && plug.current !== undefined) {
-      const verb = plug.itemInstanceId === artifact?.itemInstanceId ? "Free" : "Remove";
+      const verb = plug.itemInstanceId === artifactId ? "Free" : "Remove";
       return `${verb} ${plugName(plug.current)} → ${itemName(plug.itemInstanceId)}`;
     }
     return `${plugName(plug.plugItemHash)} → ${itemName(plug.itemInstanceId)}`;

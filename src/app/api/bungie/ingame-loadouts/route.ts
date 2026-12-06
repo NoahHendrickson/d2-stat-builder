@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   clearLoadout,
+  equipLoadout,
   getProfile,
   snapshotLoadout,
   updateLoadoutIdentifiers,
@@ -108,6 +109,7 @@ export async function GET(request: Request) {
       slots: toSlots(loadouts, (id) => hashes.get(id)),
       identifiers,
       ...(Number.isFinite(mintedAt) ? { mintedAt } : {}),
+      serverNow: Date.now(),
     } satisfies InGameLoadoutsResponse);
   } catch (err) {
     return bungieErrorResponse(err, REAUTH_MESSAGE);
@@ -164,6 +166,11 @@ export function POST(request: Request) {
 /** Change a slot's name, icon and colour. Its gear stays as it is. */
 export function PATCH(request: Request) {
   return slotAction(request, parseSnapshotRequest, updateLoadoutIdentifiers);
+}
+
+/** Equip an existing in-game loadout slot on the character in one Bungie call. */
+export function PUT(request: Request) {
+  return slotAction(request, parseSlotRequest, equipLoadout);
 }
 
 /**

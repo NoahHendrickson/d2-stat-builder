@@ -1,0 +1,333 @@
+import { describe, expect, test } from "vitest";
+import type { Armory, ArmoryCharacter } from "../armory/fetch";
+import type { ArmorPiece } from "../armory/normalize";
+import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics";
+import { ARTIFACT_BUCKET } from "../armory/artifact-items";
+import { ARMOR_SLOTS, SLOT_BUCKETS, type ArmorSlot } from "../armory/stats";
+import { SUPER_SOCKET_CATEGORY_HASH } from "../dim/subclasses";
+import type { InGameLoadoutSlot, SlotIdentifiers } from "../bungie/ingame-loadouts";
+import type { Manifest } from "../manifest/load";
+import { resolveLoadout } from "./resolve";
+import { classifySlotMatch } from "./slot-match";
+import type { SavedLoadout } from "./types";
+
+const CHAR = "2305843009200000001";
+const STRIKER = 2932390016;
+const E_GEN = 800;
+const E_SLOT = 801;
+const MOD_STAT_3 = 810; // cost 3
+const MOD_STAT_1 = 811; // cost 1
+const MOD_FONT_3 = 820; // cost 3
+const SHADER_A = 900;
+const SHADER_UNOWNED = 901;
+const ORNAMENT_A = 910;
+const ART_HASH = 1000;
+const ART_EMPTY = 1010;
+const ART_PERK_1 = 1001;
+const ART_PERK_2 = 1002;
+
+const items: Record<number, unknown> = {
+  [STRIKER]: {
+    displayProperties: { name: "Striker" },
+    sockets: {
+      socketEntries: [
+        { singleInitialItemHash: 301, reusablePlugSetHash: 12, socketTypeHash: 50 },
+        { singleInitialItemHash: 401, reusablePlugSetHash: 13, socketTypeHash: 51 },
+        { singleInitialItemHash: 411, reusablePlugSetHash: 14, socketTypeHash: 52 },
+        { singleInitialItemHash: 421, reusablePlugSetHash: 15, socketTypeHash: 53 },
+        { singleInitialItemHash: 431, reusablePlugSetHash: 16, socketTypeHash: 54 },
+        { singleInitialItemHash: 90, reusablePlugSetHash: 10 },
+        { singleInitialItemHash: 90, reusablePlugSetHash: 10 },
+        ...Array(6).fill({ singleInitialItemHash: 91, reusablePlugSetHash: 11 }),
+      ],
+    },
+  },
+  90: { displayProperties: { name: "Empty Aspect" } },
+  91: { displayProperties: { name: "Empty Fragment" } },
+  101: { displayProperties: { name: "Aspect 1" }, investmentStats: [{ statTypeHash: 2223994109, value: 2 }] },
+  201: { displayProperties: { name: "Fragment 1" } },
+  202: { displayProperties: { name: "Fragment 2" } },
+  301: { displayProperties: { name: "Fist of Havoc" } },
+  302: { displayProperties: { name: "Thundercrash" } },
+  [E_GEN]: { displayProperties: { name: "Empty General" }, plug: { plugCategoryIdentifier: "enhancements.v2_general" } },
+  [E_SLOT]: { displayProperties: { name: "Empty Slot" }, plug: { plugCategoryIdentifier: "enhancements.v2_head" } },
+  [MOD_STAT_3]: {
+    displayProperties: { name: "Major Mod" },
+    plug: { plugCategoryIdentifier: "enhancements.v2_general", energyCost: { energyCost: 3 } },
+  },
+  [MOD_STAT_1]: {
+    displayProperties: { name: "Minor Mod" },
+    plug: { plugCategoryIdentifier: "enhancements.v2_general", energyCost: { energyCost: 1 } },
+  },
+  [MOD_FONT_3]: {
+    displayProperties: { name: "Font Mod" },
+    plug: { plugCategoryIdentifier: "enhancements.v2_head", energyCost: { energyCost: 3 } },
+  },
+  [SHADER_A]: { displayProperties: { name: "Shader A" }, plug: { plugCategoryIdentifier: "shader" } },
+  [SHADER_UNOWNED]: { displayProperties: { name: "Unowned Shader" }, plug: { plugCategoryIdentifier: "shader" } },
+  [ORNAMENT_A]: { displayProperties: { name: "Ornament A" }, plug: { plugCategoryIdentifier: "armor_skins_shared_head" } },
+  700: { displayProperties: { name: "Kinetic Rifle" }, inventory: { bucketTypeHash: 1498876634 } },
+  [ART_HASH]: {
+    displayProperties: { name: "Artifact" },
+    inventory: { bucketTypeHash: ARTIFACT_BUCKET },
+    sockets: {
+      socketEntries: [
+        { singleInitialItemHash: ART_EMPTY, reusablePlugSetHash: 20, socketTypeHash: 60 },
+        { singleInitialItemHash: ART_EMPTY, reusablePlugSetHash: 20, socketTypeHash: 60 },
+      ],
+    },
+  },
+};
+ARMOR_SLOTS.forEach((slot, i) => {
+  items[500 + i] = { displayProperties: { name: slot }, inventory: { bucketTypeHash: SLOT_BUCKETS[slot] } };
+});
+
+const manifest = {
+  def: (table: string, hash: number) => {
+    if (table === "DestinyInventoryItemDefinition") return items[hash];
+    if (table === "DestinyPlugSetDefinition") {
+      const sets: Record<number, number[]> = {
+        1: [E_GEN, MOD_STAT_3, MOD_STAT_1],
+        2: [E_SLOT, MOD_FONT_3],
+        3: [DEFAULT_SHADER_HASH, SHADER_A],
+        4: [DEFAULT_ORNAMENT_HASH, ORNAMENT_A],
+        10: [90, 101],
+        11: [91, 201, 202],
+        12: [301, 302],
+        20: [ART_EMPTY, ART_PERK_1, ART_PERK_2],
+      };
+      return sets[hash] && { reusablePlugItems: sets[hash].map((plugItemHash) => ({ plugItemHash })) };
+    }
+    if (table === "DestinySocketTypeDefinition") {
+      const types: Record<number, unknown> = {
+        50: { socketCategoryHash: SUPER_SOCKET_CATEGORY_HASH },
+        51: { plugWhitelist: [{ categoryIdentifier: "titan.arc.class_abilities" }] },
+        52: { plugWhitelist: [{ categoryIdentifier: "titan.arc.movement" }] },
+        53: { plugWhitelist: [{ categoryIdentifier: "titan.arc.melee" }] },
+        54: { plugWhitelist: [{ categoryIdentifier: "shared.arc.grenades" }] },
+        60: { plugWhitelist: [{ categoryIdentifier: "artifact_perks" }] },
+      };
+      return types[hash];
+    }
+    return undefined;
+  },
+} as unknown as Manifest;
+
+const makePiece = (slot: ArmorSlot, i: number, shaderPlug = DEFAULT_SHADER_HASH): ArmorPiece =>
+  ({
+    instanceId: `armor-${slot}`,
+    itemHash: 500 + i,
+    name: slot,
+    slot,
+    classType: 0,
+    isExotic: false,
+    location: "equipped",
+    characterId: CHAR,
+    energy: { capacity: 10, used: 0 },
+    armorSockets: [
+      { index: 0, kind: "general", category: "enhancements.v2_general", plugHash: E_GEN, emptyPlugHash: E_GEN, plugSetHash: 1 },
+      { index: 1, kind: "other", category: "enhancements.v2_head", plugHash: E_SLOT, emptyPlugHash: E_SLOT, plugSetHash: 2 },
+      { index: 2, kind: "other", category: "enhancements.v2_head", plugHash: E_SLOT, emptyPlugHash: E_SLOT, plugSetHash: 2 },
+    ],
+    cosmeticSockets: {
+      shader: { index: 4, plugHash: shaderPlug, plugSetHash: 3, emptyPlugHash: DEFAULT_SHADER_HASH },
+      ornament: { index: 5, plugHash: DEFAULT_ORNAMENT_HASH, plugSetHash: 4, emptyPlugHash: DEFAULT_ORNAMENT_HASH },
+    },
+  }) as unknown as ArmorPiece;
+
+const pieces = ARMOR_SLOTS.map((slot, i) => makePiece(slot, i));
+const pieceMap = new Map(pieces.map((p) => [p.instanceId, p]));
+const weapon = {
+  instanceId: "gun-1",
+  itemHash: 700,
+  name: "Kinetic Rifle",
+  typeName: "Auto Rifle",
+  slot: "kinetic" as const,
+  location: "equipped" as const,
+  characterId: CHAR,
+  isExotic: false,
+};
+const weaponMap = new Map([[weapon.instanceId, weapon]]);
+const character: ArmoryCharacter = {
+  id: CHAR,
+  classType: 0,
+  light: 2000,
+  emblemBackgroundPath: "",
+  dateLastPlayed: "",
+  subclassItems: [
+    {
+      instanceId: "sub-arc",
+      itemHash: STRIKER,
+      subclass: "Arc",
+      equipped: true,
+      abilitySockets: { 0: 301 },
+      aspectSockets: { 5: 101 },
+      fragmentSockets: { 7: 201 },
+    },
+  ],
+  artifacts: [{ instanceId: "art-1", itemHash: ART_HASH, equipped: true, perks: { 0: ART_PERK_1 } }],
+};
+
+const labels: SlotIdentifiers = { nameHash: 1, iconHash: 2, colorHash: 3 };
+
+function matchingSlot(overrides?: Partial<InGameLoadoutSlot>): InGameLoadoutSlot {
+  return {
+    index: 0,
+    ...labels,
+    empty: false,
+    items: [
+      ...pieces.map((p) => ({
+        itemInstanceId: p.instanceId,
+        itemHash: p.itemHash,
+        plugs:
+          p.slot === "helmet"
+            ? { 0: MOD_STAT_3, 1: MOD_FONT_3, 2: E_SLOT, 4: SHADER_A, 5: DEFAULT_ORNAMENT_HASH }
+            : { 0: E_GEN, 1: E_SLOT, 2: E_SLOT, 4: DEFAULT_SHADER_HASH, 5: DEFAULT_ORNAMENT_HASH },
+      })),
+      { itemInstanceId: "gun-1", itemHash: 700, plugs: {} },
+      { itemInstanceId: "sub-arc", itemHash: STRIKER, plugs: { 0: 302, 5: 101, 7: 201 } },
+      { itemInstanceId: "art-1", itemHash: ART_HASH, plugs: { 0: ART_PERK_1, 1: ART_EMPTY } },
+    ],
+    ...overrides,
+  };
+}
+
+function makeLoadout(opts?: {
+  withWeapon?: boolean;
+  withSubclass?: boolean;
+  withArtifact?: boolean;
+  withFashion?: boolean;
+  pinned?: boolean;
+  mods?: number[];
+}): SavedLoadout {
+  const {
+    withWeapon = false,
+    withSubclass = true,
+    withArtifact = true,
+    withFashion = true,
+    pinned = true,
+    mods = [MOD_STAT_3, MOD_FONT_3],
+  } = opts ?? {};
+  return {
+    id: "l1",
+    createdAt: 0,
+    updatedAt: 0,
+    version: 1,
+    loadout: {
+      id: "l1",
+      name: "Arc Build",
+      classType: 0,
+      equipped: [
+        ...pieces.map((p) => ({ id: p.instanceId, hash: p.itemHash })),
+        ...(withWeapon ? [{ id: "gun-1", hash: 700 }] : []),
+        ...(withSubclass ? [{ hash: STRIKER, socketOverrides: { 0: 302, 5: 101, 7: 201 } }] : []),
+        ...(withArtifact ? [{ id: "art-1", hash: ART_HASH, socketOverrides: { 0: ART_PERK_1 } }] : []),
+      ],
+      unequipped: [],
+      parameters: {
+        mods,
+        assumeArmorMasterwork: 4,
+        ...(withFashion ? { modsByBucket: { [SLOT_BUCKETS.helmet]: [SHADER_A] } } : {}),
+      },
+    },
+    ...(pinned ? { modPlacement: { "armor-helmet": { 0: MOD_STAT_3, 1: MOD_FONT_3 } } } : {}),
+  };
+}
+
+function classify(
+  slot: InGameLoadoutSlot,
+  saved: SavedLoadout,
+  customLabels: SlotIdentifiers = labels,
+  customArmory: ArmorPiece[] = pieces,
+) {
+  const customPieceMap = new Map(customArmory.map((p) => [p.instanceId, p]));
+  const resolved = resolveLoadout(saved.loadout, customPieceMap, manifest, weaponMap);
+  const armory: Armory = {
+    characters: [character],
+    pieces: customArmory,
+    weapons: [weapon],
+    fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]),
+  } as unknown as Armory;
+  return classifySlotMatch({
+    slot,
+    identifiers: customLabels,
+    saved,
+    resolved,
+    character,
+    armory,
+    manifest,
+  });
+}
+
+describe("classifySlotMatch", () => {
+  test("returns exact when gear, mods, subclass, artifact, fashion and labels all match", () => {
+    expect(classify(matchingSlot(), makeLoadout({ withWeapon: true }))).toBe("exact");
+  });
+
+  test("returns relabel-only when gear and plugs match but labels differ", () => {
+    expect(classify(matchingSlot(), makeLoadout(), { nameHash: 9, iconHash: 2, colorHash: 3 })).toBe("relabel-only");
+  });
+
+  test("armor-only loadout skips even when the slot holds weapons not specified by the loadout", () => {
+    expect(classify(matchingSlot(), makeLoadout({ withWeapon: false }))).toBe("exact");
+  });
+
+  test("returns apply for empty slot or dismantled item", () => {
+    expect(classify(matchingSlot({ empty: true, items: [] }), makeLoadout())).toBe("apply");
+    const dismantled = matchingSlot();
+    dismantled.items[5] = { itemInstanceId: "gone-gun", plugs: {} };
+    expect(classify(dismantled, makeLoadout())).toBe("apply");
+  });
+
+  test("returns apply when a stray energy-costing leftover mod sits in an unfilled armor socket", () => {
+    const slot = matchingSlot();
+    // Put an extra cost-3 Font mod in helmet socket 2 (unfilled by loadout).
+    slot.items[0].plugs = { ...slot.items[0].plugs, 2: MOD_FONT_3 };
+    expect(classify(slot, makeLoadout())).toBe("apply");
+  });
+
+  test("auto-placed mods match even when seated in a different valid socket on the slot", () => {
+    const slot = matchingSlot();
+    // Move Font mod from socket 1 to socket 2 on helmet.
+    slot.items[0].plugs = { 0: MOD_STAT_3, 1: E_SLOT, 2: MOD_FONT_3, 4: SHADER_A, 5: DEFAULT_ORNAMENT_HASH };
+    expect(classify(slot, makeLoadout({ pinned: false }))).toBe("exact");
+    // Pinned placement requires socket 1 specifically.
+    expect(classify(slot, makeLoadout({ pinned: true }))).toBe("apply");
+  });
+
+  test("returns apply when an armor mod socket is unset (missing from slot plugs)", () => {
+    const slot = matchingSlot();
+    slot.items[0].plugs = { 0: MOD_STAT_3, 1: MOD_FONT_3, 4: SHADER_A }; // socket 2 unset
+    expect(classify(slot, makeLoadout())).toBe("apply");
+  });
+
+  test("returns apply when subclass, artifact, weapon or fashion differs", () => {
+    const wrongSub = matchingSlot();
+    wrongSub.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs = { 0: 301, 5: 101, 7: 201 };
+    expect(classify(wrongSub, makeLoadout())).toBe("apply");
+
+    const wrongArt = matchingSlot();
+    wrongArt.items.find((i) => i.itemInstanceId === "art-1")!.plugs = { 0: ART_PERK_2, 1: ART_EMPTY };
+    expect(classify(wrongArt, makeLoadout())).toBe("apply");
+
+    const wrongWeapon = matchingSlot();
+    wrongWeapon.items = wrongWeapon.items.filter((i) => i.itemInstanceId !== "gun-1");
+    expect(classify(wrongWeapon, makeLoadout({ withWeapon: true }))).toBe("apply");
+
+    const wrongShader = matchingSlot();
+    wrongShader.items[0].plugs = { ...wrongShader.items[0].plugs, 4: DEFAULT_SHADER_HASH };
+    expect(classify(wrongShader, makeLoadout({ withFashion: true }))).toBe("apply");
+  });
+
+  test("returns apply when the live armor holds an unrecoverable shader (protected check)", () => {
+    const withUnowned = pieces.map((p, i) => (i === 0 ? makePiece("helmet", 0, SHADER_UNOWNED) : p));
+    expect(classify(matchingSlot(), makeLoadout({ withFashion: true }), labels, withUnowned)).toBe("apply");
+  });
+
+  test("returns apply when any item saved in the slot is in the vault or on another character", () => {
+    const vaulted = pieces.map((p, i) =>
+      i === 0 ? ({ ...p, location: "vault", characterId: undefined } as ArmorPiece) : p,
+    );
+    expect(classify(matchingSlot(), makeLoadout(), labels, vaulted)).toBe("apply");
+  });
+});

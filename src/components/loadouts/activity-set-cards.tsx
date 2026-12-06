@@ -35,7 +35,7 @@ export function ActivitySetCards({
   slotGrid: ReactNode;
   run: SetRunJob | null;
   canRun: boolean;
-  onRun: (set: ActivitySet) => void;
+  onRun: (set: ActivitySet, forceAll: boolean) => void;
   onMoveGear: (set: ActivitySet) => void;
   onDelete: (set: ActivitySet) => void;
 }) {

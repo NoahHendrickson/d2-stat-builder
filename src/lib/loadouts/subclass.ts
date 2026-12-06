@@ -9,6 +9,7 @@ import {
   aspectSocketStart, subclassFromItemHash, type AbilityKind,
 } from "../dim/subclasses";
 import type { DimLoadout, DimLoadoutItem } from "../dim/loadout-link";
+import type { SubclassPlugGroup } from "./apply-plan";
 import type { SavedLoadoutData } from "./types";
 
 export interface SubclassPlugOption {
@@ -214,6 +215,57 @@ export function subclassSelectionValid(section: { manifest: Manifest; classType:
       const selected = selectedSubclassPlugs(item, group);
       return new Set(selected).size === selected.length && selected.every((hash) => group.options.some((o) => o.hash === hash));
     });
+}
+
+/**
+ * Build the ordered subclass plug groups (abilities first, then aspects, then fragments)
+ * that `planSubclassGroups` diffs against `current`. Shared by `applySavedLoadout` and
+ * `classifySlotMatch` so both enforce the exact same subclass rules.
+ */
+export function buildSubclassPlugGroups(
+  manifest: Manifest,
+  classType: number,
+  subclass: Subclass,
+  itemHash: number,
+  socketOverrides: Record<number, number>,
+  current: {
+    abilitySockets: Record<number, number>;
+    aspectSockets: Record<number, number>;
+    fragmentSockets: Record<number, number>;
+  },
+): SubclassPlugGroup[] {
+  const options = subclassOptions(manifest, classType, subclass);
+  const carrier: DimLoadoutItem = { hash: itemHash, socketOverrides };
+  const specs: {
+    kind: SubclassPlugGroup["kind"];
+    group: SubclassSocketOptions;
+    current: Record<number, number>;
+  }[] = [
+    ...ABILITY_KINDS.map((kind) => ({
+      kind: kind === "super" ? ("super" as const) : ("ability" as const),
+      group: options.abilities[kind],
+      current: current.abilitySockets,
+    })),
+    { kind: "aspect", group: options.aspects, current: current.aspectSockets },
+    { kind: "fragment", group: options.fragments, current: current.fragmentSockets },
+  ];
+  const groups: SubclassPlugGroup[] = [];
+  for (const { kind, group, current: cur } of specs) {
+    const entries = Object.entries(socketOverrides).filter(
+      ([i]) => Number(i) >= group.start && Number(i) < group.start + group.count,
+    );
+    if (!entries.length) continue;
+    groups.push({
+      kind,
+      start: group.start,
+      count: kind === "fragment" ? Math.min(group.count, subclassFragmentCapacity(carrier, options.aspects)) : group.count,
+      current: cur,
+      desired: selectedSubclassPlugs(carrier, group),
+      emptyHash: group.emptyHash,
+      clearUnused: entries.some(([, hash]) => hash === group.emptyHash),
+    });
+  }
+  return groups;
 }
 
 /** Explicit empty plugs let DIM and Apply remove selections as well as add them. */

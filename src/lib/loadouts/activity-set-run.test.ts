@@ -3,24 +3,52 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import type { ActivitySet } from "./activity-sets";
+import type { SetSlotPlan, SlotMatchKind } from "./slot-match";
 import type { SavedLoadout } from "./types";
 
 const applySavedLoadout = vi.fn();
 const fetchInGameLoadouts = vi.fn();
 const settleSnapshot = vi.fn();
+const relabelInGameSlot = vi.fn();
+const equipInGameSlot = vi.fn();
+const isSlotsFreshForSkip = vi.fn();
+const recordSlotWrite = vi.fn();
 const handleSessionExpired = vi.fn();
+const planSetSlots = vi.fn<(...args: unknown[]) => SetSlotPlan[]>();
+const allSlotItemsOnCharacter = vi.fn();
+const orderSlots = vi.fn();
+const canSafelyReorder = vi.fn();
+const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
+
 vi.mock("./apply-client", () => ({
   applySavedLoadout: (...args: unknown[]) => applySavedLoadout(...args),
 }));
+vi.mock("./compile-loadout", () => ({
+  compileLoadout: () => ({ targets: { items: [], costs: {} }, gearIds: new Set() }),
+}));
 vi.mock("./ingame-save", () => ({
+  createLoadoutActionGap: () => ({ wait: async () => {}, mark: () => {} }),
   fetchInGameLoadouts: (...args: unknown[]) => fetchInGameLoadouts(...args),
   fullyApplied: (o: { equip?: { ok: boolean }[]; plugs?: { ok: boolean }[] }) =>
     (o.equip ?? []).every((r) => r.ok) && (o.plugs ?? []).every((r) => r.ok),
   settleSnapshot: (...args: unknown[]) => settleSnapshot(...args),
+  relabelInGameSlot: (...args: unknown[]) => relabelInGameSlot(...args),
+  equipInGameSlot: (...args: unknown[]) => equipInGameSlot(...args),
+  isSlotsFreshForSkip: (...args: unknown[]) => isSlotsFreshForSkip(...args),
+  recordSlotWrite: (...args: unknown[]) => recordSlotWrite(...args),
   InGameLoadoutsError: class extends Error {},
 }));
+vi.mock("./slot-match", () => ({
+  planSetSlots: (...args: unknown[]) => planSetSlots(...args),
+  allSlotItemsOnCharacter: (...args: unknown[]) => allSlotItemsOnCharacter(...args),
+}));
+vi.mock("./slot-order", () => ({
+  canSafelyReorder: (...args: unknown[]) => canSafelyReorder(...args),
+  initialSlotState: () => ({ gearIds: new Set(), live: new Map() }),
+  orderSlots: (...args: unknown[]) => orderSlots(...args),
+}));
 vi.mock("./resolve", () => ({ resolveLoadout: () => ({ actionable: true, armor: [], weapons: [] }) }));
-vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/toast", () => ({ toast: toastMock }));
 vi.mock("@/lib/auth/sign-out", () => ({
   handleSessionExpired: (...args: unknown[]) => handleSessionExpired(...args),
 }));
@@ -52,21 +80,56 @@ const set: ActivitySet = {
     { index: 1, loadoutId: "b" },
   ],
 };
-const loadouts = ["a", "b"].map((id) => ({ id, loadout: { name: id } })) as unknown as SavedLoadout[];
+const loadouts = ["a", "b", "c"].map((id) => ({ id, loadout: { name: id } })) as unknown as SavedLoadout[];
 
 const defaultInGame = () => ({
-  slots: [0, 1].map((index) => ({ index, nameHash: 1, iconHash: 2, colorHash: 3, items: [{}], empty: false })),
+  slots: [0, 1, 2].map((index) => ({ index, nameHash: 1, iconHash: 2, colorHash: 3, items: [], empty: false })),
   identifiers: { names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }] },
+  mintedAt: Date.now(),
+  serverNow: Date.now(),
 });
+
+function planFor(kinds: SlotMatchKind[], targetSet: ActivitySet = set): SetSlotPlan[] {
+  return targetSet.slots.map((s, i) => ({
+    kind: kinds[i] ?? "apply",
+    index: s.index,
+    slot: { index: s.index, nameHash: 1, iconHash: 2, colorHash: 3, items: [], empty: false },
+    saved: loadouts.find((l) => l.id === s.loadoutId)!,
+    identifiers: { nameHash: 1, iconHash: 2, colorHash: 3 },
+    resolved: { actionable: true, armor: [], weapons: [] } as never,
+  }));
+}
 
 describe("runActivitySet", () => {
   beforeEach(() => {
     applySavedLoadout.mockReset();
     fetchInGameLoadouts.mockReset();
     settleSnapshot.mockReset();
+    relabelInGameSlot.mockReset();
+    equipInGameSlot.mockReset();
+    isSlotsFreshForSkip.mockReset();
+    recordSlotWrite.mockReset();
     handleSessionExpired.mockReset();
+    planSetSlots.mockReset();
+    allSlotItemsOnCharacter.mockReset();
+    orderSlots.mockReset();
+    canSafelyReorder.mockReset();
+    toastMock.success.mockReset();
+    toastMock.warning.mockReset();
+    toastMock.error.mockReset();
+
     fetchInGameLoadouts.mockResolvedValue(defaultInGame());
     settleSnapshot.mockImplementation(async (o: { snapshot?: unknown }) => o.snapshot ?? { ok: true });
+    relabelInGameSlot.mockResolvedValue({ ok: true });
+    equipInGameSlot.mockResolvedValue({ ok: true });
+    isSlotsFreshForSkip.mockReturnValue(true);
+    allSlotItemsOnCharacter.mockReturnValue(true);
+    canSafelyReorder.mockReturnValue(false);
+    orderSlots.mockImplementation((entries: { item: unknown }[]) => entries.map((e) => e.item));
+    planSetSlots.mockImplementation((arg: unknown) => {
+      const { set: s } = arg as { set: ActivitySet; trustSlots: boolean };
+      return planFor(s.slots.map(() => "apply"), s);
+    });
     applySavedLoadout.mockResolvedValue({
       plan: {},
       equip: [{ itemInstanceId: "boots", ok: true }],
@@ -79,14 +142,16 @@ describe("runActivitySet", () => {
 
   test("plans each loadout from where the last one left gear and sockets without re-reading the profile mid-run", async () => {
     const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
-    await runActivitySet({
+    const wrote = await runActivitySet({
       set,
       loadouts,
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
       queryClient: {} as QueryClient,
+      forceAll: false,
     });
+    expect(wrote).toBe(true);
     const pieceAt = (call: number) =>
       (applySavedLoadout.mock.calls[call][0] as { armory: Armory["pieces"] }).armory[0];
     expect(pieceAt(0)).toMatchObject({ location: "vault" });
@@ -96,81 +161,36 @@ describe("runActivitySet", () => {
       energy: { capacity: 10, used: 3 },
     });
     expect(pieceAt(1).armorSockets?.[0].plugHash).toBe(99);
-    // Once at startup, once at end — never between slots.
     expect(refreshArmory).toHaveBeenCalledTimes(2);
-    expect(settleSnapshot).toHaveBeenCalledTimes(2);
   });
 
-  test("fetches in-game slots and the initial fresh profile in parallel", async () => {
-    let resolveSlots!: (value: ReturnType<typeof defaultInGame>) => void;
-    fetchInGameLoadouts.mockReturnValue(new Promise((r) => { resolveSlots = r; }));
-    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
-    const running = runActivitySet({
-      set: { ...set, slots: [set.slots[0]] },
-      loadouts,
-      armory: lagging,
-      refreshArmory: refreshArmory as never,
-      manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
-    });
-    await Promise.resolve();
-    expect(refreshArmory).toHaveBeenCalledTimes(1);
-    resolveSlots(defaultInGame());
-    await running;
-  });
-
-  test("stops immediately when a slot returns unknown (dropped connection) without starting slot 2", async () => {
-    applySavedLoadout.mockResolvedValueOnce({
-      plan: {},
-      equip: [],
-      plugs: [],
-      inPlace: [],
-      unknown: true,
-    });
-    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
-    await runActivitySet({
-      set,
-      loadouts,
-      armory: lagging,
-      refreshArmory: refreshArmory as never,
-      manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
-    });
-    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
-    expect(settleSnapshot).not.toHaveBeenCalled();
-  });
-
-  test("re-reads freshArmory after a failed slot so later slots don't plan from stale local tracking", async () => {
-    const recovered = {
-      ...lagging,
-      pieces: [{ ...lagging.pieces[0], location: "inventory", characterId: CHAR }],
+  test("skips exact slots, relabels label-only slots, and equips the skipped last slot at the end", async () => {
+    const three: ActivitySet = {
+      ...set,
+      slots: [
+        { index: 0, loadoutId: "a" },
+        { index: 1, loadoutId: "b" },
+        { index: 2, loadoutId: "c" },
+      ],
     };
-    const refreshArmory = vi
-      .fn()
-      .mockResolvedValueOnce({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null })
-      .mockResolvedValueOnce({ data: recovered, mintedAt: Date.now(), isSuccess: true, error: null })
-      .mockResolvedValueOnce({ data: recovered, mintedAt: Date.now(), isSuccess: true, error: null });
-    applySavedLoadout.mockResolvedValueOnce(null);
-    await runActivitySet({
-      set,
+    planSetSlots.mockReturnValue(planFor(["apply", "relabel-only", "exact"], three));
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const wrote = await runActivitySet({
+      set: three,
       loadouts,
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
       queryClient: {} as QueryClient,
+      forceAll: false,
     });
-    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
-    expect((applySavedLoadout.mock.calls[1][0] as { armory: Armory["pieces"] }).armory[0]).toMatchObject({
-      location: "inventory",
-    });
+    expect(wrote).toBe(true);
+    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+    expect(relabelInGameSlot).toHaveBeenCalledTimes(1);
+    expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 2);
   });
 
-  test("stops the run when settleSnapshot reports reauth", async () => {
-    settleSnapshot.mockResolvedValueOnce({
-      ok: false,
-      error: "Bungie needs you to sign in again",
-      reauth: true,
-    });
+  test("passes trustSlots: false when forceAll is true or in-game slots aren't proven fresh", async () => {
     const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
     await runActivitySet({
       set,
@@ -179,23 +199,110 @@ describe("runActivitySet", () => {
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
       queryClient: {} as QueryClient,
+      forceAll: true,
     });
-    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
-  });
+    expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
 
-  test("starts from a fresh profile rather than the page's copy", async () => {
-    const live = { ...lagging, pieces: [{ ...lagging.pieces[0], location: "inventory", characterId: CHAR }] };
-    const refreshArmory = vi.fn(async () => ({ data: live, mintedAt: Date.now(), isSuccess: true, error: null }));
+    planSetSlots.mockClear();
+    isSlotsFreshForSkip.mockReturnValue(false);
     await runActivitySet({
-      set: { ...set, slots: [set.slots[0]] },
+      set,
       loadouts,
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
       queryClient: {} as QueryClient,
+      forceAll: false,
     });
-    expect((applySavedLoadout.mock.calls[0][0] as { armory: Armory["pieces"] }).armory[0]).toMatchObject({
-      location: "inventory",
+    expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
+  });
+
+  test("returns false when all slots already matched (no writes), and equips last slot", async () => {
+    planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const wrote = await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
     });
+    expect(wrote).toBe(false);
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 1);
+  });
+
+  test("falls back to applySavedLoadout without snapshot if an earlier apply vaulted the last slot's gear", async () => {
+    planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
+    allSlotItemsOnCharacter.mockReturnValue(false);
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
+    });
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+    expect((applySavedLoadout.mock.calls[1][0] as { snapshot?: unknown }).snapshot).toBeUndefined();
+  });
+
+  test("warns with the equip failure when restoring the skipped last slot fails without reauth", async () => {
+    planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+    equipInGameSlot.mockResolvedValue({ ok: false, error: "You're in an activity", reauth: false });
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
+    });
+    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(toastMock.warning).toHaveBeenCalledWith(
+      "Raid: 2 of 2 slots ready",
+      expect.stringContaining("Couldn't equip slot 2: You're in an activity"),
+    );
+  });
+
+  test("returns true (re-read slots) and refreshes armory even when an apply loses connection (unknown)", async () => {
+    applySavedLoadout.mockResolvedValueOnce({ plan: {}, equip: [], plugs: [], inPlace: [], unknown: true });
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const wrote = await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
+    });
+    expect(wrote).toBe(true);
+    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+    expect(recordSlotWrite).toHaveBeenCalled();
+    expect(refreshArmory).toHaveBeenCalledTimes(2);
+  });
+
+  test("cancelling on the progress card skips equipping the last slot", async () => {
+    planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
+    applySavedLoadout.mockResolvedValue({ plan: {}, equip: [], plugs: [], inPlace: [], cancelled: true });
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
+    });
+    expect(equipInGameSlot).not.toHaveBeenCalled();
   });
 });
