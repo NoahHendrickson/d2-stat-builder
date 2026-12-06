@@ -46,7 +46,7 @@ function shuffledPixels(): Uint16Array {
 }
 
 /**
- * The site icons (Settings → site icon) in turn, each dissolving into the next one
+ * The site icons (Settings → Loading icon) in turn, each dissolving into the next one
  * random pixel at a time. Starts on the player's picked icon. A 24×24 canvas scaled up
  * with pixelated sampling, so every art pixel stays a crisp square. Reduced motion
  * shows the first icon still. Memoized so the loader's per-frame progress updates

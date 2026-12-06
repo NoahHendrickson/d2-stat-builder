@@ -23,7 +23,7 @@ import {
 } from "@/lib/build-usage/recording-pref";
 import { BUILD_USAGE_PAUSED } from "@/lib/build-usage/paused";
 
-/** Appearance, theme, site icon, and armor usage recording, all kept per device. */
+/** Appearance, theme, loading icon, and armor usage recording, all kept per device. */
 export function SettingsPage() {
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-4 py-6 lg:px-6">
@@ -44,10 +44,10 @@ export function SettingsPage() {
       <section aria-labelledby="settings-site-icon" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h2 id="settings-site-icon" className="d2-label">
-            Site icon
+            Loading icon
           </h2>
           <p className="text-muted-foreground text-sm">
-            Shown in your browser tab and at the top of the sidebar.
+            The loading animation starts on this icon.
           </p>
         </div>
         <SiteIconPicker />
@@ -136,7 +136,7 @@ function AppThemePicker() {
 function SiteIconPicker() {
   const current = useSiteIcon();
   return (
-    <div role="radiogroup" aria-label="Site icon" className="flex flex-wrap gap-3">
+    <div role="radiogroup" aria-label="Loading icon" className="flex flex-wrap gap-3">
       {SITE_ICONS.map((icon, i) => {
         const selected = icon.id === current.id;
         return (

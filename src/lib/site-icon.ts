@@ -2,13 +2,13 @@
 
 import { useSyncExternalStore } from "react";
 
-/** The pixel-art exotic icons offered as the tab icon and sidebar logo (Figma 217:5013). */
+/** The pixel-art exotic icons the loading animation cycles through (Figma 217:5013). */
 export const SITE_ICONS = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
   id: `icon-${n}`,
   src: `/favicons/icon-${n}.svg`,
 }));
 
-/** icon-2 is the one shipped as src/app/icon.svg. */
+/** The icon the loading animation starts on until the player picks one in Settings. */
 export const DEFAULT_SITE_ICON = "icon-2";
 
 const SITE_ICON_KEY = "stat-builder:site-icon";
