@@ -2,13 +2,14 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
-import { handleSessionExpired } from "@/lib/auth/sign-out";
+import { handleSessionExpired, signOutForReauth } from "@/lib/auth/sign-out";
 import { createStore, useStore } from "@/lib/create-store";
-import type {
-  InGameLoadoutsResponse,
-  SlotIdentifiers,
-  SlotRequest,
-  SnapshotRequest,
+import {
+  LOADOUT_ACTION_GAP_MS,
+  type InGameLoadoutsResponse,
+  type SlotIdentifiers,
+  type SlotRequest,
+  type SnapshotRequest,
 } from "@/lib/bungie/ingame-loadouts";
 import { applySavedLoadout, type ApplyOutcome } from "./apply-client";
 
@@ -69,9 +70,6 @@ export async function rereadInGameSlots(
     markSettling(characterId, -1);
   }
 }
-
-/** Bungie asks for at least a second between loadout actions (snapshot, clear). */
-const LOADOUT_ACTION_GAP_MS = 1000;
 
 export const waitBetweenLoadoutActions = () =>
   new Promise((r) => setTimeout(r, LOADOUT_ACTION_GAP_MS));
@@ -239,7 +237,7 @@ export async function saveLoadoutInGame({
 }: Parameters<typeof applySavedLoadout>[0] & {
   choice: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
-  const outcome = await applySavedLoadout({ ...apply, queryClient });
+  const outcome = await applySavedLoadout({ ...apply, queryClient, snapshot: choice });
   if (!outcome) return null;
   // Stopped from the progress card, which already says so; the slot is left alone.
   if (outcome.cancelled) return outcome;
@@ -253,12 +251,18 @@ export async function saveLoadoutInGame({
     return outcome;
   }
 
-  await waitBetweenLoadoutActions();
-  const snapshot = await snapshotInGame(apply.character.id, choice);
+  let snapshot = outcome.snapshot;
+  if (!snapshot) {
+    // Fallback when talking to a server build from before server-side snapshotting.
+    await waitBetweenLoadoutActions();
+    snapshot = await snapshotInGame(apply.character.id, choice);
+  }
   if (!snapshot.ok) {
     toast.error(`Couldn't save to ${slot}`, snapshot.error);
-    // The route cleared the dead session; forget the local player data too.
-    if (snapshot.reauth) void handleSessionExpired(queryClient);
+    // A stream snapshot can't clear cookies server-side; the standalone route already did.
+    if (snapshot.reauth) {
+      void (outcome.snapshot ? signOutForReauth(queryClient) : handleSessionExpired(queryClient));
+    }
     return outcome;
   }
 

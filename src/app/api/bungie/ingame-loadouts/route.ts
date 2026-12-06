@@ -7,6 +7,7 @@ import {
   type DestinyComponentType,
 } from "bungie-api-ts/destiny2";
 import { createBungieHttp } from "@/lib/bungie/http";
+import { withThrottleRetry } from "@/lib/bungie/throttle";
 import { bungieErrorResponse, notSignedIn } from "@/lib/bungie/equip-route";
 import { isBungieId } from "@/lib/bungie/ids";
 import {
@@ -141,7 +142,9 @@ async function slotAction<T extends SlotRequest>(
   if (!body) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
 
   try {
-    await act(createBungieHttp(token), { ...body, membershipType: user.destinyMembershipType });
+    const http = createBungieHttp(token);
+    const membershipType = user.destinyMembershipType;
+    await withThrottleRetry(() => act(http, { ...body, membershipType }));
     return NextResponse.json({ ok: true });
   } catch (err) {
     return bungieErrorResponse(err, REAUTH_MESSAGE);

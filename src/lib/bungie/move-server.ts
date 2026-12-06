@@ -75,10 +75,15 @@ export async function runMove({
   };
 
   let landed: Landing | null = null;
-  for (const [i, step] of steps.entries()) {
-    if (i > 0) await sleep(ACTION_SPACING_MS);
+  let lastStart = -Infinity;
+  for (const step of steps) {
+    const wait = lastStart + ACTION_SPACING_MS - Date.now();
+    if (wait > 0) await sleep(wait);
     try {
-      await withThrottleRetry(() => call(step));
+      await withThrottleRetry(() => {
+        lastStart = Date.now();
+        return call(step);
+      });
     } catch (err) {
       if (err instanceof BungieHttpError && err.status === 401) throw err;
       return { ok: false, error: stepMessage(step, err), landed };

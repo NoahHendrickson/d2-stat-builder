@@ -13,7 +13,14 @@ import type { Manifest } from "@/lib/manifest/load";
 import { ABILITY_KINDS } from "@/lib/dim/subclasses";
 import { equipItemRef, vaultedNote } from "@/lib/bungie/equip-client";
 import { planSpares, type EquipItemState, type SpareItems } from "@/lib/bungie/equip-plan";
-import type { ItemResult, PlugRequest, PlugResult } from "@/lib/bungie/equip-server";
+import type {
+  ItemResult,
+  LiveItemSnapshot,
+  PlugRequest,
+  PlugResult,
+  SnapshotOutcome,
+} from "@/lib/bungie/equip-server";
+import type { SlotIdentifiers, SnapshotRequest } from "@/lib/bungie/ingame-loadouts";
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import { planLoadoutPlugs, type ApplyPlan, type SubclassPlugGroup } from "./apply-plan";
@@ -53,6 +60,10 @@ export interface ApplyOutcome {
   plugs: PlugResult[];
   /** Target plugs the server found already in place on the live items. */
   inPlace: PlugRequest[];
+  /** Final live sockets/energy of each targeted item, for multi-slot runs. */
+  items?: Record<string, LiveItemSnapshot>;
+  /** Server-side SnapshotLoadout result when `snapshot` was requested. */
+  snapshot?: SnapshotOutcome;
   /**
    * The user stopped it from the progress card. Some steps may have run (the card shows
    * which), so gear has moved, but `equip` / `plugs` are empty: treat it as not applied.
@@ -77,6 +88,7 @@ export async function applySavedLoadout({
   manifest,
   queryClient,
   batch,
+  snapshot,
 }: {
   saved: SavedLoadout;
   resolved: ResolvedLoadout;
@@ -94,6 +106,8 @@ export async function applySavedLoadout({
    * the run reports the result, so no outcome toast is shown here.
    */
   batch?: string;
+  /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
+  snapshot?: SlotIdentifiers & { loadoutIndex: number };
 }): Promise<ApplyOutcome | null> {
   const pieces = resolved.armor.map((a) => a.piece!);
   const items: EquipItemState[] = pieces.map(equipItemRef);
@@ -283,6 +297,7 @@ export async function applySavedLoadout({
     items,
     targets,
     spares,
+    snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,
     plugName,
     iconOf,
@@ -291,7 +306,14 @@ export async function applySavedLoadout({
   });
   if (!run) return null;
   if (run.cancelled) return { plan, equip: [], plugs: [], inPlace: [], cancelled: true };
-  const outcome: ApplyOutcome = { plan, equip: run.equip, plugs: run.plugs, inPlace: run.inPlace };
+  const outcome: ApplyOutcome = {
+    plan,
+    equip: run.equip,
+    plugs: run.plugs,
+    inPlace: run.inPlace,
+    ...(run.items ? { items: run.items } : {}),
+    ...(run.snapshot ? { snapshot: run.snapshot } : {}),
+  };
   if (!run.showCard && !batch) {
     toastOutcome(outcome, [...pieces, ...equipWeapons], character, pieceName, run.labelFor);
   }
@@ -365,6 +387,8 @@ interface StreamedApply {
   equip: ItemResult[];
   plugs: PlugResult[];
   inPlace: PlugRequest[];
+  items?: Record<string, LiveItemSnapshot>;
+  snapshot?: SnapshotOutcome;
   cancelled?: true;
   /** The progress card was shown; without it the caller reports the result itself. */
   showCard: boolean;
@@ -386,6 +410,7 @@ async function streamApply({
   items,
   targets,
   spares,
+  snapshot,
   labelOf,
   plugName,
   iconOf,
@@ -400,6 +425,7 @@ async function streamApply({
   items: EquipItemState[];
   targets: ApplyTargets;
   spares: SpareItems;
+  snapshot?: SnapshotRequest;
   labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
   plugName: (hash: number | undefined) => string;
   iconOf: (hash: number | undefined) => string | undefined;
@@ -452,7 +478,14 @@ async function streamApply({
     res = await fetch("/api/bungie/apply-loadout", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ characterId, items, targets, spares, applyId }),
+      body: JSON.stringify({
+        characterId,
+        items,
+        targets,
+        spares,
+        applyId,
+        ...(snapshot ? { snapshot } : {}),
+      }),
     });
   } catch {
     failCard("Apply failed");
@@ -475,6 +508,8 @@ async function streamApply({
   let equip: ItemResult[] = [];
   let plugsOut: PlugResult[] = [];
   let inPlace: PlugRequest[] = [];
+  let itemsOut: Record<string, LiveItemSnapshot> | undefined;
+  let snapshotOut: SnapshotOutcome | undefined;
   /** The inserts the server planned (with what each replaces), by step, to name them. */
   let planned: Map<string, PlannedPlug> | undefined;
   let streamError: string | undefined;
@@ -505,6 +540,8 @@ async function streamApply({
       if (event.type === "done") {
         equip = event.equip;
         plugsOut = event.plugs;
+        itemsOut = event.items;
+        snapshotOut = event.snapshot;
         gotDone = true;
       } else if (event.type === "cancelled") {
         cancelled = true;
@@ -545,7 +582,15 @@ async function streamApply({
 
   if (showCard) finishApplyProgress(session, finishFromResults(equip, plugsOut));
   const labelFor = (p: PlugRequest) => labelOf(planned?.get(plugStepId(p)) ?? p);
-  return { equip, plugs: plugsOut, inPlace, showCard, labelFor };
+  return {
+    equip,
+    plugs: plugsOut,
+    inPlace,
+    ...(itemsOut ? { items: itemsOut } : {}),
+    ...(snapshotOut ? { snapshot: snapshotOut } : {}),
+    showCard,
+    labelFor,
+  };
 }
 
 

@@ -1,9 +1,16 @@
 import { NextResponse } from "next/server";
+import { snapshotLoadout } from "bungie-api-ts/destiny2";
 import { createBungieHttp, BungieHttpError } from "@/lib/bungie/http";
 import { parseApplyTargets, parseEquipItems, parseSpares } from "@/lib/bungie/equip-route";
 import { isBungieId } from "@/lib/bungie/ids";
 import {
+  LOADOUT_ACTION_GAP_MS,
+  parseSnapshotRequest,
+  type SnapshotRequest,
+} from "@/lib/bungie/ingame-loadouts";
+import {
   applyPlugTargets,
+  readApplyLiveData,
   summarize,
   type PlugOutcome,
   type PlugSummary,
@@ -14,10 +21,13 @@ import {
   ApplyCancelledError,
   stageAndEquip,
   type ApplyStreamEvent,
+  type SnapshotOutcome,
 } from "@/lib/bungie/equip-server";
 import { getValidAccessToken, readUser } from "@/lib/bungie/session";
+import { withThrottleRetry } from "@/lib/bungie/throttle";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 import { isApplyCancelled, isApplyId } from "@/lib/loadouts/apply-cancel-store";
+import { sleep } from "@/lib/sleep";
 
 /**
  * A full apply is long: up to 11 items × (2 vault hops + up to 3 spares vaulted, each
@@ -62,6 +72,12 @@ interface ApplyRequestBody {
   spares: SpareItems;
   /** Client-made id the Cancel button flags (apply-loadout/cancel); none means no cancel. */
   applyId?: string;
+  /**
+   * Optional in-game slot to snapshot once every equip and plug lands. Running it here
+   * avoids a second browser↔server round trip and keeps the pre-snapshot wait off
+   * browser timers (which background tabs throttle).
+   */
+  snapshot?: SnapshotRequest;
 }
 
 /**
@@ -77,9 +93,15 @@ function parseBody(body: unknown): ApplyRequestBody | null {
   const targets = parseApplyTargets(b.targets, { maxItems: MAX_TARGETS });
   const spares = parseSpares(b.spares);
   if (!items || !targets || !spares) return null;
-  if (items.length === 0 && targets.items.length === 0) return null;
+  if (items.length === 0 && targets.items.length === 0 && !b.snapshot) return null;
   if (b.applyId !== undefined && !isApplyId(b.applyId)) return null;
-  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId };
+  let snapshot: SnapshotRequest | undefined;
+  if (b.snapshot !== undefined) {
+    const parsed = parseSnapshotRequest(b.snapshot);
+    if (!parsed || parsed.characterId !== b.characterId) return null;
+    snapshot = parsed;
+  }
+  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId, snapshot };
 }
 
 type ApplyOutcomeKind = "done" | "cancelled" | "error";
@@ -146,25 +168,37 @@ export async function POST(request: Request) {
   const http = createBungieHttp(token);
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
-  const { characterId, items, targets, spares, applyId } = body;
+  const { characterId, items, targets, spares, applyId, snapshot } = body;
   const encoder = new TextEncoder();
 
   // The cancel flag lives in the database (another instance takes the cancel request),
-  // so it's read at most once a second: a cancel lands within a step or two. The reads
-  // go through the shared cache (isApplyCancelled), so the database sees one per apply.
+  // read through Vercel's shared cache at most once a second. Polling runs in the
+  // background so Bungie calls never block on cache/DB RTT, while a cancel still lands
+  // within a step or two.
   const cancelOwner = user.membershipId;
   let cancelled = false;
   let lastCancelCheck = 0;
+  let cancelPoll: Promise<void> | undefined;
+  const pollCancel = () => {
+    if (cancelled || cancelPoll || !applyId) return;
+    lastCancelCheck = Date.now();
+    cancelPoll = isApplyCancelled(cancelOwner, applyId)
+      .then((hit) => {
+        if (hit) cancelled = true;
+      })
+      .catch(() => {})
+      .finally(() => {
+        cancelPoll = undefined;
+      });
+  };
   const shouldStop = applyId
     ? async () => {
         if (cancelled) return true;
-        const now = Date.now();
-        if (now - lastCancelCheck < 1000) return false;
-        lastCancelCheck = now;
-        cancelled = await isApplyCancelled(cancelOwner, applyId).catch(() => false);
+        if (Date.now() - lastCancelCheck >= 1000) pollCancel();
         return cancelled;
       }
     : undefined;
+  pollCancel();
 
   // For the one summary line each apply logs (see logApply).
   let outcome: ApplyOutcomeKind = "error";
@@ -191,6 +225,15 @@ export async function POST(request: Request) {
         }
       };
       try {
+        // Live socket reads don't depend on equips: overlap them with transfers/equips,
+        // and let stageAndEquip skip EquipItems for items Bungie already shows as worn.
+        const liveRead =
+          targets.items.length > 0
+            ? readApplyLiveData({ http, membershipType, membershipId, characterId, targets })
+            : undefined;
+        // Avoid an unhandled rejection if stageAndEquip throws (e.g. cancelled) before liveRead is awaited.
+        liveRead?.catch(() => {});
+
         const equip =
           items.length > 0
             ? await stageAndEquip({
@@ -200,6 +243,14 @@ export async function POST(request: Request) {
                 characterId,
                 items,
                 spares,
+                alreadyWorn: liveRead
+                  ? async () => {
+                      const { live } = await liveRead;
+                      const worn = new Set<string>();
+                      for (const [id, item] of live) if (item.worn) worn.add(id);
+                      return worn;
+                    }
+                  : undefined,
                 shouldStop,
                 onProgress: (event) => {
                   if (event.phase === "start") {
@@ -213,6 +264,7 @@ export async function POST(request: Request) {
 
         const equipOk = equip.filter((r) => r.ok).length;
         equipCounts = { ok: equipOk, failed: equip.length - equipOk };
+        const liveData = liveRead ? await liveRead : undefined;
         const out = await applyPlugTargets({
           http,
           membershipType,
@@ -220,6 +272,7 @@ export async function POST(request: Request) {
           characterId,
           targets,
           equip,
+          liveData,
           shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
@@ -232,7 +285,42 @@ export async function POST(request: Request) {
             else send({ type: "plug", result: event.result });
           },
         });
-        send({ type: "done", equip, plugs: out.outcomes.map((o) => o.result) });
+
+        const plugsOut = out.outcomes.map((o) => o.result);
+        let snapshotOutcome: SnapshotOutcome | undefined;
+        if (snapshot && equip.every((r) => r.ok) && plugsOut.every((r) => r.ok)) {
+          await sleep(LOADOUT_ACTION_GAP_MS);
+          if (applyId) {
+            if (cancelPoll) await cancelPoll;
+            if (!cancelled && (await isApplyCancelled(cancelOwner, applyId).catch(() => false))) {
+              cancelled = true;
+            }
+            if (cancelled) throw new ApplyCancelledError();
+          }
+          try {
+            await withThrottleRetry(() =>
+              snapshotLoadout(http, { ...snapshot, membershipType }),
+            );
+            snapshotOutcome = { ok: true };
+          } catch (err) {
+            if (err instanceof BungieHttpError && err.status === 401) {
+              snapshotOutcome = { ok: false, error: "Bungie needs you to sign in again", reauth: true };
+            } else {
+              snapshotOutcome = {
+                ok: false,
+                error: err instanceof Error ? err.message : "Bungie request failed",
+              };
+            }
+          }
+        }
+
+        send({
+          type: "done",
+          equip,
+          plugs: plugsOut,
+          items: out.items,
+          ...(snapshotOutcome ? { snapshot: snapshotOutcome } : {}),
+        });
         outcome = "done";
       } catch (err) {
         if (err instanceof ApplyCancelledError) {

@@ -18,9 +18,8 @@ vi.mock("bungie-api-ts/destiny2", () => ({
   getCharacter: vi.fn(),
   pullFromPostmaster: vi.fn(),
 }));
-const { applyPlugTargets, summarize, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } = await import(
-  "./apply-plugs-server"
-);
+const { applyPlugTargets, readApplyLiveData, summarize, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
+  await import("./apply-plugs-server");
 const { ApplyCancelledError } = await import("./equip-server");
 const { planLoadoutPlugs } = await import("../loadouts/apply-plan");
 const { armorTargets, plugCosts } = await import("../loadouts/apply-targets");
@@ -519,5 +518,104 @@ describe("fashion", () => {
     expect(outcomes.length).toBeGreaterThan(0);
     expect(outcomes.filter((o) => !o.result.ok || o.skipped)).toEqual([]);
     expect(real[HELMET].sockets[1]).toBe(SUPER_FONT);
+  });
+});
+
+describe("live item snapshots and pre-fetched reads", () => {
+  test("reuses pre-fetched liveData without re-reading and returns post-insert sockets and energy", async () => {
+    const real: Gear = {
+      [HELMET]: { capacity: 10, sockets: [E_GEN, SUPER_FONT, SUPER_FONT, E_HEAD] },
+      [CLOAK]: clone(APPLIED)[CLOAK],
+    };
+    fakeBungie(real);
+    const pieces = planPieces(clone(real));
+    const clientPlan = planLoadoutPlugs({ pieces, modHashes: LOADOUT_MODS, plugInfo, placements: PINS });
+    const armor = armorTargets(pieces, clientPlan);
+    const targets = { items: armor, costs: plugCosts(pieces, armor, plugInfo) };
+    const liveData = await readApplyLiveData({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets,
+    });
+    expect(getItem).toHaveBeenCalledTimes(2);
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets,
+      equip: [],
+      liveData,
+    });
+    await vi.runAllTimersAsync();
+    const out = await run;
+    expect(getItem).toHaveBeenCalledTimes(2);
+    expect(out.items[HELMET]).toEqual({
+      sockets: { 0: MINOR_SUPER, 1: SUPER_FONT, 2: SUPER_FONT, 3: SUPER_FONT },
+      energy: { capacity: 10, used: 10 },
+    });
+  });
+
+  test("omits empty sockets for artifact snapshots and hidden sockets for subclass snapshots", async () => {
+    const ARTIFACT = "201";
+    const SUBCLASS = "202";
+    getItem.mockImplementation(async (_http: HttpClient, req: { itemInstanceId: string }) => {
+      if (req.itemInstanceId === ARTIFACT) {
+        return {
+          Response: {
+            characterId: CHARACTER,
+            sockets: { data: { sockets: [{ plugHash: 40 }, { plugHash: 5 }] } },
+            instance: { data: { isEquipped: true } },
+          },
+          ErrorCode: 1,
+        };
+      }
+      return {
+        Response: {
+          characterId: CHARACTER,
+          sockets: {
+            data: {
+              sockets: [
+                { plugHash: 100, isVisible: true, isEnabled: true },
+                { plugHash: 101, isVisible: false, isEnabled: false },
+              ],
+            },
+          },
+          instance: { data: { isEquipped: true } },
+        },
+        ErrorCode: 1,
+      };
+    });
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: {
+        items: [
+          {
+            kind: "artifact",
+            itemInstanceId: ARTIFACT,
+            sockets: [
+              { index: 0, empty: 5, plug: 40 },
+              { index: 1, empty: 5 },
+            ],
+          },
+          {
+            kind: "subclass",
+            itemInstanceId: SUBCLASS,
+            groups: [{ kind: "super", start: 0, count: 1, desired: [100] }],
+          },
+        ],
+        costs: {},
+      },
+      equip: [],
+    });
+    await vi.runAllTimersAsync();
+    const out = await run;
+    expect(out.items[ARTIFACT]).toEqual({ sockets: { 0: 40 } });
+    expect(out.items[SUBCLASS]).toEqual({ sockets: { 0: 100 } });
   });
 });

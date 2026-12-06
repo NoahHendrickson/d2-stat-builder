@@ -2,7 +2,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
-import { handleSessionExpired } from "@/lib/auth/sign-out";
+import { handleSessionExpired, signOutForReauth } from "@/lib/auth/sign-out";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { freshArmory } from "@/lib/armory/fresh-armory";
@@ -18,7 +18,14 @@ import {
   snapshotInGame,
   waitBetweenLoadoutActions,
 } from "./ingame-save";
-import { spotsAfterApply, withKnownSpots, type KnownSpots } from "./known-moves";
+import {
+  socketsAfterApply,
+  spotsAfterApply,
+  withKnownSockets,
+  withKnownSpots,
+  type KnownSockets,
+  type KnownSpots,
+} from "./known-moves";
 import { resolveLoadout } from "./resolve";
 import type { SavedLoadout } from "./types";
 
@@ -63,8 +70,8 @@ async function run(
   const total = set.slots.length;
 
   const results: SlotResult[] = [];
-  let current = armory;
   let known: KnownSpots = new Map();
+  let knownSockets: KnownSockets = new Map();
   let signedOut = false;
   let stopping = false;
   update({
@@ -74,16 +81,23 @@ async function run(
     },
   });
 
-  let inGame: InGameLoadoutsResponse;
-  try {
-    inGame = await fetchInGameLoadouts(set.characterId);
-  } catch (err) {
+  // Load the in-game slots and a fresh profile concurrently — the page's copy can be
+  // minutes old, and neither call depends on the other.
+  const [inGameResult, baseArmory] = await Promise.all([
+    fetchInGameLoadouts(set.characterId).then(
+      (data) => ({ ok: true as const, data }),
+      (err: unknown) => ({ ok: false as const, err }),
+    ),
+    freshArmory(refreshArmory, 0, armory),
+  ]);
+  if (!inGameResult.ok) {
+    const { err } = inGameResult;
     toast.error(`Couldn't run ${set.name}`, err instanceof Error ? err.message : undefined);
     if (err instanceof InGameLoadoutsError && err.reauth) void handleSessionExpired(queryClient);
     return;
   }
-  // The page's copy can be minutes old; the first loadout shouldn't plan from it.
-  current = await freshArmory(refreshArmory, 0, armory);
+  const inGame: InGameLoadoutsResponse = inGameResult.data;
+  let current = baseArmory;
 
   for (const [i, assignment] of set.slots.entries()) {
     if (stopping) break;
@@ -114,6 +128,7 @@ async function run(
       continue;
     }
 
+    const choice = { loadoutIndex: assignment.index, ...identifiers };
     const outcome = await applySavedLoadout({
       saved,
       resolved,
@@ -124,8 +139,12 @@ async function run(
       manifest,
       queryClient,
       batch: `${set.name}: slot ${assignment.index + 1} (${i + 1} of ${total})`,
+      snapshot: choice,
     });
-    if (outcome) known = spotsAfterApply(known, current, outcome.equip, set.characterId);
+    if (outcome) {
+      known = spotsAfterApply(known, current, outcome.equip, set.characterId);
+      knownSockets = socketsAfterApply(knownSockets, outcome.items);
+    }
     // Cancel on the progress card stops the whole run; this slot counts as not run.
     if (outcome?.cancelled) break;
     if (!outcome) {
@@ -133,27 +152,29 @@ async function run(
     } else if (!fullyApplied(outcome)) {
       skip(`${saved.loadout.name} didn't fully apply`);
     } else {
-      await waitBetweenLoadoutActions();
-      const snapshot = await snapshotInGame(set.characterId, {
-        loadoutIndex: assignment.index,
-        ...identifiers,
-      });
+      let snapshot = outcome.snapshot;
+      if (!snapshot) {
+        // Fallback when talking to a server build from before server-side snapshotting.
+        await waitBetweenLoadoutActions();
+        snapshot = await snapshotInGame(set.characterId, choice);
+      }
       if (snapshot.ok) {
         results.push({ index: assignment.index, ok: true });
       } else {
         skip(snapshot.error);
         if (snapshot.reauth) {
           signedOut = true;
-          void handleSessionExpired(queryClient);
+          void (outcome.snapshot ? signOutForReauth(queryClient) : handleSessionExpired(queryClient));
           break;
         }
       }
     }
 
-    // Gear moved: the next loadout plans its equips from where things are now.
+    // Track every move and live socket change locally instead of polling Bungie's cached
+    // GetProfile between slots; the server still reads live sockets per item before plugging.
     const last = i === total - 1;
     if (outcome && !last) {
-      current = withKnownSpots(await freshArmory(refreshArmory, Date.now(), current), known);
+      current = withKnownSockets(withKnownSpots(baseArmory, known), knownSockets);
     }
   }
 

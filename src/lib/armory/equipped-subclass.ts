@@ -88,6 +88,33 @@ export function subclassItemsForCharacter(
   return out;
 }
 
+/**
+ * Update a subclass item's ability, aspect and fragment sockets from a live socket map
+ * (index → visible plug hash), keeping the same layout rules as `subclassItemsForCharacter`.
+ */
+export function withSubclassSockets(
+  item: SubclassItem,
+  sockets: Readonly<Record<number, number>>,
+): SubclassItem {
+  const fragStart = FRAGMENT_SOCKET_START[item.subclass];
+  const aspStart = aspectSocketStart(item.subclass);
+  const fragmentSockets: Record<number, number> = {};
+  const aspectSockets: Record<number, number> = {};
+  const abilitySockets: Record<number, number> = {};
+  for (const key of Object.keys(item.abilitySockets)) {
+    const i = Number(key);
+    const plug = sockets[i] ?? item.abilitySockets[i];
+    if (plug) abilitySockets[i] = plug;
+  }
+  for (let i = aspStart; i < aspStart + ASPECT_SOCKET_COUNT; i++) {
+    if (sockets[i]) aspectSockets[i] = sockets[i];
+  }
+  for (let i = fragStart; i < fragStart + FRAGMENT_SOCKET_COUNT; i++) {
+    if (sockets[i]) fragmentSockets[i] = sockets[i];
+  }
+  return { ...item, abilitySockets, aspectSockets, fragmentSockets };
+}
+
 /** Equipped subclass + fragment plug hashes for one character, or undefined if none. */
 export function equippedSubclassForCharacter(
   profile: DestinyProfileResponse,

@@ -60,6 +60,9 @@ export interface SlotRequest {
 
 export interface SnapshotRequest extends SlotIdentifiers, SlotRequest {}
 
+/** Bungie asks for at least a second between loadout actions (snapshot, clear, equip, relabel). */
+export const LOADOUT_ACTION_GAP_MS = 1000;
+
 /** Generous: the game has 10 slots per character today (DestinyLoadoutConstantsDefinition). */
 const MAX_LOADOUT_INDEX = 31;
 

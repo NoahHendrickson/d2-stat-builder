@@ -15,6 +15,7 @@ import { protectedPlugHashes } from "./protected-plugs";
 import { withThrottleRetry } from "./throttle";
 import {
   plugInserter,
+  type LiveItemSnapshot,
   type PlugAttempt,
   type PlugInserterOptions,
   type PlugProgressEvent,
@@ -22,6 +23,7 @@ import {
   type ItemResult,
   type PlugResult,
 } from "./equip-server";
+import { visiblePlug } from "../armory/equipped-subclass";
 import {
   NO_PROTECTED_PLUGS,
   planFromLive,
@@ -192,6 +194,77 @@ const SKIPPED_ITEM: Record<ItemTarget["kind"], string> = {
   cosmetic: "its armor piece",
 };
 
+/** Pre-fetched live item sockets and protected plug hashes for `applyPlugTargets`. */
+export interface LiveApplyData {
+  live: Map<string, LiveItem>;
+  protectedPlugs: ReadonlySet<number>;
+}
+
+/**
+ * Read every target item's live sockets (and Bungie's protected plugs when fashion is
+ * present), in parallel. Safe to start concurrently with `stageAndEquip`: transfers and
+ * equips never change an item's sockets or energy.
+ */
+export async function readApplyLiveData({
+  http,
+  membershipType,
+  membershipId,
+  characterId,
+  targets,
+}: {
+  http: HttpClient;
+  membershipType: BungieMembershipType;
+  membershipId: string;
+  characterId: string;
+  targets: ApplyTargets;
+}): Promise<LiveApplyData> {
+  const [live, protectedPlugs] = await Promise.all([
+    readLiveItems({
+      http,
+      membershipType,
+      membershipId,
+      characterId,
+      itemInstanceIds: targets.items.map((t) => t.itemInstanceId),
+    }),
+    targets.items.some((t) => t.kind === "cosmetic") ? protectedPlugHashes(http) : NO_PROTECTED_PLUGS,
+  ]);
+  return { live, protectedPlugs };
+}
+
+/** Serialize each target item's final live sockets/energy for the client's local armory state. */
+function snapshotLiveItems(
+  targets: ApplyTargets,
+  finalLive: ReadonlyMap<string, LiveItem>,
+): Record<string, LiveItemSnapshot> {
+  const out: Record<string, LiveItemSnapshot> = {};
+  for (const target of targets.items) {
+    if (target.itemInstanceId in out) continue;
+    const item = finalLive.get(target.itemInstanceId);
+    if (!item) continue;
+    const sockets: Record<number, number> = {};
+    if (target.kind === "subclass") {
+      item.sockets.forEach((s, i) => {
+        const plug = visiblePlug(s);
+        if (plug) sockets[i] = plug;
+      });
+    } else if (target.kind === "artifact") {
+      for (const s of target.sockets) {
+        const plug = item.sockets[s.index]?.plugHash;
+        if (plug && plug !== s.empty) sockets[s.index] = plug;
+      }
+    } else {
+      item.sockets.forEach((s, i) => {
+        if (s?.plugHash) sockets[i] = s.plugHash;
+      });
+    }
+    out[target.itemInstanceId] = {
+      sockets,
+      ...(item.energy ? { energy: item.energy } : {}),
+    };
+  }
+  return out;
+}
+
 /**
  * Plan and run the socket targets after equipping, given what the equips did (`equip`).
  * Inserts on an item whose equip failed are reported as skipped, not attempted; so is
@@ -204,6 +277,7 @@ export async function applyPlugTargets({
   targets,
   membershipId,
   equip,
+  liveData,
   onPlanned,
   onOutcome,
   onProgress,
@@ -213,18 +287,18 @@ export async function applyPlugTargets({
   membershipId: string;
   /** One result per item this request staged and equipped. */
   equip: readonly ItemResult[];
+  /** Pre-fetched live item reads (e.g. overlapped with `stageAndEquip`). */
+  liveData?: LiveApplyData;
   onPlanned?: (plan: LivePlan) => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
-}): Promise<{ plan: LivePlan; outcomes: PlugOutcome[] }> {
+}): Promise<{ plan: LivePlan; outcomes: PlugOutcome[]; items: Record<string, LiveItemSnapshot> }> {
   const { http, membershipType, characterId } = inserter;
   const read = (ids: string[]) =>
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
-  // Only fashion reads Bungie's protected plugs; the read runs beside the item reads.
-  const [live, protectedPlugs] = await Promise.all([
-    read(targets.items.map((t) => t.itemInstanceId)),
-    targets.items.some((t) => t.kind === "cosmetic") ? protectedPlugHashes(http) : NO_PROTECTED_PLUGS,
-  ]);
+  const { live, protectedPlugs } =
+    liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
+  const finalLive = new Map<string, LiveItem>(live);
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
   const liveItem = (id: string) => {
@@ -242,17 +316,32 @@ export async function applyPlugTargets({
   };
 
   const insert = plugInserter(inserter);
+  /** Record the latest confirmed live item state after a successful insert. */
+  const recordLive = (plug: PlugRequest, updated?: LiveItem) => {
+    if (updated) {
+      finalLive.set(plug.itemInstanceId, updated);
+      return;
+    }
+    const prev = finalLive.get(plug.itemInstanceId);
+    if (!prev) return;
+    const sockets = [...prev.sockets];
+    sockets[plug.socketIndex] = { ...sockets[plug.socketIndex], plugHash: plug.plugItemHash };
+    finalLive.set(plug.itemInstanceId, { ...prev, sockets });
+  };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
     plug: PlugRequest,
     attempt: Extract<PlugAttempt, { ok: true }>,
-  ): Promise<{ inPlace?: boolean; by: CheckedBy }> => {
+  ): Promise<{ inPlace?: boolean; by: CheckedBy; item?: LiveItem }> => {
     if (attempt.alreadyThere) return { inPlace: true, by: "already" };
-    const seen = plugInResponse(attempt.response, plug.socketIndex);
-    if (seen !== undefined) return { inPlace: seen === plug.plugItemHash, by: "response" };
+    const fromRes = liveItemFrom(attempt.response?.item);
+    if (fromRes) {
+      const seen = fromRes.sockets[plug.socketIndex]?.plugHash ?? 0;
+      return { inPlace: seen === plug.plugItemHash, by: "response", item: fromRes };
+    }
     const item = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
     if (!item) return { by: "unchecked" };
-    return { inPlace: (item.sockets[plug.socketIndex]?.plugHash ?? 0) === plug.plugItemHash, by: "reread" };
+    return { inPlace: (item.sockets[plug.socketIndex]?.plugHash ?? 0) === plug.plugItemHash, by: "reread", item };
   };
   const failed = (plug: PlugRequest, message: string): PlugResult => ({ ...plug, ok: false, message });
 
@@ -262,7 +351,10 @@ export async function applyPlugTargets({
     const first = await insert(plug, start);
     if (!first.ok) return { result: failed(plug, first.message), code: first.code, retried: false };
     const before = await check(plug, first);
-    if (before.inPlace) return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
+    if (before.inPlace) {
+      recordLive(plug, before.item);
+      return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
+    }
 
     const second = await insert(plug, start);
     if (!second.ok) {
@@ -271,7 +363,10 @@ export async function applyPlugTargets({
       return { result: failed(plug, message), code: second.code, retried: true, checkedBy: before.by };
     }
     const after = await check(plug, second);
-    if (after.inPlace) return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
+    if (after.inPlace) {
+      recordLive(plug, after.item);
+      return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
+    }
     const message = after.inPlace === false ? NOT_STUCK_MESSAGE : UNCHECKED_MESSAGE;
     return { result: failed(plug, message), retried: true, checkedBy: after.by };
   };
@@ -291,5 +386,5 @@ export async function applyPlugTargets({
     onOutcome?.(outcome);
     onProgress?.({ phase: "result", result: outcome.result });
   }
-  return { plan, outcomes };
+  return { plan, outcomes, items: snapshotLiveItems(targets, finalLive) };
 }

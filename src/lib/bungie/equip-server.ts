@@ -32,16 +32,18 @@ import {
 } from "./equip-plan";
 import type { PlannedPlug } from "../loadouts/apply-targets";
 
-/** Bungie asks for ≥100ms between item actions; stay comfortably above it. */
-export const ACTION_SPACING_MS = 150;
+/** Bungie asks for ≥100ms start-to-start between item actions; stay slightly above it. */
+export const ACTION_SPACING_MS = 110;
 /**
- * …and ≥500ms between socket-plug actions, counted from one attempt's start to the
- * next's (a throttle retry restarts it). Bungie answers inserts slowly (often ~2 s) when
- * it's busy, so waiting the full spacing again after each answer only adds time…
+ * …and ≥500ms start-to-start between socket-plug actions (a throttle retry restarts it).
+ * Bungie answers inserts slowly (often ~2 s) when busy, so a slow answer counts toward
+ * the gap with no extra rest while healthy; hitting a throttle engages a short rest.
  */
-export const PLUG_SPACING_MS = 600;
-/** …but leave this much after each answer, so a slow one isn't followed back to back. */
-export const PLUG_REST_MS = 100;
+export const PLUG_SPACING_MS = 520;
+/** Rest after each healthy plug answer (0 ms, matching DIM's arrival-rate limiter). */
+export const PLUG_REST_MS = 0;
+/** Adaptive post-response rest engaged for the rest of the apply after a throttle retry. */
+export const PLUG_THROTTLED_REST_MS = 200;
 
 const SUCCESS = 1;
 
@@ -141,6 +143,16 @@ export interface ApplyResponse {
   plugs: PlugResult[];
 }
 
+/** Live sockets + energy of one item after an apply finishes, for client state updates. */
+export interface LiveItemSnapshot {
+  /** Socket index → live plug hash (empty / hidden sockets omitted). */
+  sockets: Record<number, number>;
+  energy?: { capacity: number; used: number };
+}
+
+/** Result of an optional server-side SnapshotLoadout at the end of an apply. */
+export type SnapshotOutcome = { ok: true } | { ok: false; error: string; reauth?: boolean };
+
 /** One line of the apply-loadout NDJSON stream. */
 export type ApplyStreamEvent =
   | { type: "item-start"; itemInstanceId: string }
@@ -152,7 +164,15 @@ export type ApplyStreamEvent =
   | { type: "plugs-planned"; plugs: PlannedPlug[]; inPlace: PlugRequest[]; kept?: PlannedPlug[] }
   | { type: "plug-start"; plug: PlugRequest }
   | { type: "plug"; result: PlugResult }
-  | { type: "done"; equip: ItemResult[]; plugs: PlugResult[] }
+  | {
+      type: "done";
+      equip: ItemResult[];
+      plugs: PlugResult[];
+      /** Final live sockets/energy per targeted item, so multi-slot runs stay in sync without re-reading the profile. */
+      items?: Record<string, LiveItemSnapshot>;
+      /** Present when the request asked the server to snapshot the slot once the apply landed. */
+      snapshot?: SnapshotOutcome;
+    }
   /** The user stopped the apply; nothing after this event ran. */
   | { type: "cancelled" }
   | { type: "error"; error: string; reauth?: boolean };
@@ -242,6 +262,7 @@ export async function stageAndEquip({
   items,
   spares,
   mode = "equip",
+  alreadyWorn,
   onProgress,
   shouldStop,
 }: {
@@ -254,6 +275,11 @@ export async function stageAndEquip({
   /** Per staged item: same-slot pieces on the character we may vault to make room. */
   spares?: SpareItems;
   mode?: "move" | "equip";
+  /**
+   * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads).
+   * Resolved right before `EquipItems`; untransferred items in this set skip re-equipping.
+   */
+  alreadyWorn?: () => Promise<ReadonlySet<string>>;
   onProgress?: (event: EquipProgressEvent) => void;
   /** Checked before each item's first hop and before equipping, never mid-item. */
   shouldStop?: StopCheck;
@@ -283,13 +309,21 @@ export async function stageAndEquip({
     }
   }
 
-  // Stage every piece on the target character (sequential — Bungie rate limit).
+  // Stage every piece on the target character (sequential, start-to-start paced per Bungie's 100ms limit).
   const actions = planTransfers(
     items.filter((i) => !failed.has(i.itemInstanceId)),
     characterId,
   );
-  const transfer = (action: TransferAction) =>
-    withThrottleRetry(() => {
+  const transferredIds = new Set(actions.map((a) => a.itemId));
+  let lastActionStart = -Infinity;
+  const paceAction = async () => {
+    const wait = lastActionStart + ACTION_SPACING_MS - Date.now();
+    if (wait > 0) await sleep(wait);
+  };
+  const transfer = async (action: TransferAction) => {
+    await paceAction();
+    return withThrottleRetry(() => {
+      lastActionStart = Date.now();
       const base = {
         itemReferenceHash: action.itemReferenceHash,
         stackSize: 1,
@@ -301,6 +335,7 @@ export async function stageAndEquip({
         ? pullFromPostmaster(http, base)
         : transferItem(http, { ...base, transferToVault: action.transferToVault });
     });
+  };
   const isNoRoom = (err: unknown) => err instanceof BungieHttpError && err.code === NO_ROOM;
 
   const slotOf = new Map(items.map((i) => [i.itemInstanceId, i.slot]));
@@ -376,7 +411,6 @@ export async function stageAndEquip({
       while (!madeRoom) {
         const spare = await source.next();
         if (!spare) break;
-        await sleep(ACTION_SPACING_MS);
         try {
           await transfer({
             itemId: spare.itemInstanceId,
@@ -399,14 +433,12 @@ export async function stageAndEquip({
         }
       }
       if (!madeRoom) break;
-      await sleep(ACTION_SPACING_MS);
     }
     if (message !== undefined) {
       if (action.pull) message = pullMessage(message);
       failed.set(action.itemId, message);
       emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, message }));
     }
-    await sleep(ACTION_SPACING_MS);
   }
 
   const stagedIds = items.map((i) => i.itemInstanceId).filter((id) => !failed.has(id));
@@ -420,14 +452,28 @@ export async function stageAndEquip({
     }
   } else if (stagedIds.length > 0) {
     await checkpoint(shouldStop);
+    const worn = alreadyWorn ? await alreadyWorn() : undefined;
+    const toEquip: string[] = [];
+    for (const id of stagedIds) {
+      if (worn?.has(id) && !transferredIds.has(id)) {
+        start(id);
+        const result = withVaulted({ itemInstanceId: id, ok: true });
+        results.push(result);
+        emitResult(result);
+      } else {
+        toEquip.push(id);
+      }
+    }
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
+      await paceAction();
       for (const id of ids) start(id);
       let res;
       try {
-        res = await withThrottleRetry(() =>
-          equipItems(http, { itemIds: ids, characterId, membershipType }),
-        );
+        res = await withThrottleRetry(() => {
+          lastActionStart = Date.now();
+          return equipItems(http, { itemIds: ids, characterId, membershipType });
+        });
       } catch (err) {
         // A batch-level error (a throttle that outlasted the retries, an activity
         // lock) fails each piece in it, keeping the spares already vaulted for them.
@@ -456,9 +502,8 @@ export async function stageAndEquip({
     };
     // Legendaries first so a currently equipped exotic in another slot comes off
     // before the loadout's exotic is equipped (Bungie 1641 otherwise).
-    const { first, second } = planEquipBatches(stagedIds, items);
+    const { first, second } = planEquipBatches(toEquip, items);
     await collect(first);
-    if (first.length > 0 && second.length > 0) await sleep(ACTION_SPACING_MS);
     await collect(second);
   }
   for (const [itemInstanceId, message] of failed) {
@@ -512,9 +557,10 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
   /** When the last attempt (including a throttle retry) went out, and when it answered. */
   let lastStart = -Infinity;
   let lastEnd = -Infinity;
+  let restMs = PLUG_REST_MS;
   return async (plug: PlugRequest, onStart?: () => void): Promise<PlugAttempt> => {
     if (!skipMessage) {
-      const wait = Math.max(lastStart + PLUG_SPACING_MS, lastEnd + PLUG_REST_MS) - Date.now();
+      const wait = Math.max(lastStart + PLUG_SPACING_MS, lastEnd + restMs) - Date.now();
       if (wait > 0) await sleep(wait);
       if (deadline !== undefined && Date.now() >= deadline) skipMessage = OUT_OF_TIME_MESSAGE;
     }
@@ -525,7 +571,9 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
     await checkpoint(shouldStop);
     onStart?.();
     try {
+      let tries = 0;
       const res = await withThrottleRetry(() => {
+        if (tries++ > 0) restMs = PLUG_THROTTLED_REST_MS;
         lastStart = Date.now();
         return insertSocketPlugFree(http, {
           plug: {
