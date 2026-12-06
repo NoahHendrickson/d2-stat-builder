@@ -13,14 +13,17 @@ import {
   stopActivitySet,
   useActivitySetRun,
 } from "@/lib/loadouts/activity-set-run";
+import { moveGear, useGearMove } from "@/lib/loadouts/gear-move";
+import { wantedGear } from "@/lib/loadouts/gear-move-plan";
 import { rereadInGameSlots, useSlotsSettling } from "@/lib/loadouts/ingame-save";
+import type { InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
 import { ActivitySetCards } from "@/components/loadouts/activity-set-cards";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
 import { InGameSlotDialogs, type SlotDialog } from "@/components/loadouts/ingame-slot-dialogs";
 import { CurrentSlotDetail, SetSlotDetail } from "@/components/loadouts/ingame-slot-detail";
-import { InGameSlotGrid } from "@/components/loadouts/ingame-slot-grid";
+import { InGameSlotGrid, inGameSlotName } from "@/components/loadouts/ingame-slot-grid";
 import { LoadoutEditorDrawer } from "@/components/loadouts/loadout-editor-drawer";
 import { SetCard, SetRowAction, SlotsState } from "@/components/loadouts/set-card";
 import { useSetEditor } from "@/components/loadouts/use-set-editor";
@@ -52,6 +55,7 @@ export function InGameLoadoutsView({
 }) {
   const queryClient = useQueryClient();
   const setRun = useActivitySetRun();
+  const movingGearId = useGearMove();
   // Nothing is fetched until the tab is first opened; after that it stays up to date.
   const [opened, setOpened] = useState(active);
   if (active && !opened) setOpened(true);
@@ -69,7 +73,7 @@ export function InGameLoadoutsView({
     weaponMap: sets.weaponMap,
     manifest,
     provisional,
-    blocked: setRun !== null,
+    blocked: setRun !== null || movingGearId !== null,
     onArmoryChanged,
   });
   const editor = useSlotEditor({ sets, armory, manifest, saveToSlot: slotActions.saveToSlot });
@@ -77,7 +81,7 @@ export function InGameLoadoutsView({
   const [dialog, setDialog] = useState<SlotDialog>({ kind: "none" });
   const [peek, setPeek] = useState(false);
 
-  const gearLocked = provisional || slotActions.applying;
+  const gearLocked = provisional || slotActions.applying || movingGearId !== null;
   /** Copying a slot now could store gear it no longer holds, or lose its mods. */
   const copyLocked = provisional || settling;
   const atSetLimit = sets.allSets.length >= MAX_ACTIVITY_SETS;
@@ -104,6 +108,37 @@ export function InGameLoadoutsView({
       manifest,
       queryClient,
     }).finally(() => rereadInGameSlots(queryClient, set.characterId));
+
+  const moveSetGear = (set: ActivitySet) => {
+    const setCharacter = armory.characters.find((c) => c.id === set.characterId);
+    if (!setCharacter) return;
+    const assigned = set.slots.map((s) => sets.all.find((l) => l.id === s.loadoutId));
+    const deleted = assigned.filter((l) => !l).length;
+    void moveGear({
+      id: set.id,
+      name: set.name,
+      gear: wantedGear(assigned.flatMap((l) => l?.loadout.equipped ?? []), manifest),
+      notes: deleted > 0 ? [`Deleted from Conflux: ${deleted} ${deleted === 1 ? "loadout" : "loadouts"}`] : [],
+      character: setCharacter,
+      armory,
+      refreshArmory,
+      queryClient,
+    });
+  };
+
+  const slotMoveId = (slot: InGameLoadoutSlot) => `${character?.id}:${slot.index}`;
+  const moveSlotGear = (slot: InGameLoadoutSlot) => {
+    if (!character || !inGame) return;
+    void moveGear({
+      id: slotMoveId(slot),
+      name: inGameSlotName(slot, inGame.identifiers),
+      gear: wantedGear(slot.items.map((i) => ({ id: i.itemInstanceId, hash: i.itemHash })), manifest),
+      character,
+      armory,
+      refreshArmory,
+      queryClient,
+    });
+  };
 
   // Drawn inside whichever entry on the left is open.
   const slotGrid =
@@ -213,6 +248,8 @@ export function InGameLoadoutsView({
             canRun={!gearLocked && sets.loadoutsLoaded}
             onRun={runSet}
             onStop={stopActivitySet}
+            movingGearId={movingGearId}
+            onMoveGear={moveSetGear}
             onDelete={(set) => setDialog({ kind: "delete-set", set })}
           />
         </nav>
@@ -258,6 +295,8 @@ export function InGameLoadoutsView({
                   onCustomize={() => setDialog({ kind: "customize", slot: selectedSlot })}
                   onReplace={() => setDialog({ kind: "pick", slot: selectedSlot })}
                   onCopy={() => editor.copySlot(selectedSlot)}
+                  movingGear={movingGearId === slotMoveId(selectedSlot)}
+                  onMoveGear={() => moveSlotGear(selectedSlot)}
                   onDelete={() => setDialog({ kind: "delete", slot: selectedSlot })}
                 />
               ))}

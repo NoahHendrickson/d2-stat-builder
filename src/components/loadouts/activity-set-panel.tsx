@@ -14,6 +14,7 @@ import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { ArmorThumb } from "@/components/armor-thumb";
+import { MoveGearButton } from "@/components/loadouts/move-gear-button";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -166,6 +167,8 @@ export function ActivitySetFooter({
   onDiscard,
   onRun,
   onStop,
+  movingGear,
+  onMoveGear,
 }: {
   /** The working copy; its name may still be blank. */
   set: ActivitySet;
@@ -178,6 +181,9 @@ export function ActivitySetFooter({
   onDiscard: () => void;
   onRun: (set: ActivitySet) => void;
   onStop: () => void;
+  /** This set's gear is being moved to its character. */
+  movingGear: boolean;
+  onMoveGear: (set: ActivitySet) => void;
 }) {
   const [confirming, setConfirming] = useState(false);
 
@@ -225,6 +231,13 @@ export function ActivitySetFooter({
             <HugeiconsIcon icon={GameController03Icon} aria-hidden />
             Apply in-game
           </Button>
+          <MoveGearButton
+            classType={set.classType}
+            moving={movingGear}
+            className="w-full gap-1.5"
+            onClick={() => onMoveGear(set)}
+            disabled={!status.canApply}
+          />
           <RunConfirmDialog
             set={set}
             open={confirming}

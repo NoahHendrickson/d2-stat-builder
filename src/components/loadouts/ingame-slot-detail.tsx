@@ -31,6 +31,7 @@ import {
   usePreviewLoadout,
   type GearLookups,
 } from "@/components/loadouts/loadout-preview-frame";
+import { MoveGearButton } from "@/components/loadouts/move-gear-button";
 import { EmptySlotIcon, LOADOUT_SLOT_CLASS } from "@/components/loadouts/loadout-weapons-editor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -120,6 +121,8 @@ export function CurrentSlotDetail({
   onCustomize,
   onReplace,
   onCopy,
+  movingGear,
+  onMoveGear,
   onDelete,
   ...lookups
 }: GearLookups & {
@@ -132,6 +135,9 @@ export function CurrentSlotDetail({
   onCustomize: () => void;
   onReplace: () => void;
   onCopy: () => void;
+  /** This slot's gear is being moved to the character. */
+  movingGear: boolean;
+  onMoveGear: () => void;
   onDelete: () => void;
 }) {
   const { manifest } = lookups;
@@ -194,6 +200,14 @@ export function CurrentSlotDetail({
             <HugeiconsIcon icon={Copy01Icon} aria-hidden />
             Copy to Conflux
           </Button>
+          <MoveGearButton
+            classType={classType}
+            moving={movingGear}
+            size="xs"
+            className={ACTION_CLASS}
+            onClick={onMoveGear}
+            disabled={disabled}
+          />
           <TooltipLabel label="Delete from the game">
             <Button
               size="icon"

@@ -1,0 +1,179 @@
+import { describe, expect, test } from "vitest";
+import { BUCKETS } from "../inventory/buckets";
+import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
+import { leftNotes, planGearMoves, roomNotes, wantedGear } from "./gear-move-plan";
+
+const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
+  key,
+  instanceId: key,
+  itemHash: 1,
+  name: key,
+  typeName: "Hand Cannon",
+  itemType: 3,
+  classType: 3,
+  tierType: 5,
+  bucketHash: BUCKETS.kinetic,
+  quantity: 1,
+  power: 400,
+  locked: false,
+  masterworked: false,
+  crafted: false,
+  enhanced: false,
+  deepsight: false,
+  transferStatus: 0,
+  ...extra,
+});
+const helm = (key: string, classType = 1) => gun(key, { bucketHash: BUCKETS.helmet, classType, itemType: 2 });
+
+const character = (id: string, classType: number, extra: Partial<ManagerCharacter> = {}): ManagerCharacter => ({
+  id,
+  classType,
+  raceType: 0,
+  light: 0,
+  emblemBackgroundPath: "",
+  emblemPath: "",
+  dateLastPlayed: "",
+  stats: {},
+  equipped: {},
+  inventory: {},
+  postmaster: [],
+  ...extra,
+});
+const guns = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => gun(`${prefix}${i}`, { power: 400 + i }));
+const kinetic = (items: InventoryItem[]) => ({ [BUCKETS.kinetic]: items });
+
+function inv(characters: ManagerCharacter[], vault: InventoryItem[] = [], vaultCapacity = 700): ManagerInventory {
+  const byBucket: Record<number, InventoryItem[]> = {};
+  for (const v of vault) (byBucket[v.bucketHash] ??= []).push(v);
+  return {
+    characters,
+    vault: byBucket,
+    vaultCount: vault.length,
+    vaultCapacity,
+    account: {},
+    accountCapacity: {},
+    currencies: [],
+  };
+}
+
+/** Plan moving `ids` to the Hunter "H"; each move as "item->place", prep steps included. */
+function plan(inventory: ManagerInventory, ids: string[]) {
+  const { moves, left } = planGearMoves(
+    inventory,
+    ids.map((instanceId) => ({ instanceId, name: instanceId })),
+    "H",
+    { annotations: {} },
+  );
+  const steps = moves.flatMap((m) => m.steps);
+  expect(steps.some((s) => s.to.kind === "character" && s.to.equipped)).toBe(false);
+  return {
+    steps: steps.map((s) => `${s.item.key}->${s.to.kind === "vault" ? "vault" : s.to.characterId}`),
+    left: left.map((l) => `${l.name}: ${l.reason}`),
+  };
+}
+
+describe("planGearMoves", () => {
+  test("brings gear from the vault, another character and the postmasters; skips what's there", () => {
+    const i = inv(
+      [
+        character("H", 1, {
+          equipped: { [BUCKETS.kinetic]: gun("worn") },
+          inventory: kinetic([gun("carried")]),
+          postmaster: [gun("mail")],
+        }),
+        character("T", 0, { inventory: kinetic([gun("titans")]), postmaster: [gun("titan mail")] }),
+      ],
+      [gun("vaulted")],
+    );
+    expect(plan(i, ["worn", "carried", "vaulted", "titans", "mail", "titan mail"])).toEqual({
+      steps: ["vaulted->H", "titans->H", "mail->H", "titan mail->H"],
+      left: [],
+    });
+  });
+
+  test("leaves what's equipped elsewhere, gone, or for another class, and says why", () => {
+    const i = inv(
+      [character("H", 1), character("T", 0, { equipped: { [BUCKETS.kinetic]: gun("titans") }, inventory: kinetic([gun("spare")]) })],
+      [helm("titan helm", 0)],
+    );
+    expect(plan(i, ["titans", "gone", "titan helm"])).toEqual({
+      steps: [],
+      left: [
+        "titans: Equipped on your Titan",
+        "gone: No longer in your inventory",
+        "titan helm: Your Hunter can't wear",
+      ],
+    });
+  });
+
+  test("a full slot sends out its least wanted item, never one of the gear", () => {
+    // h0 has the lowest power, so it would go first if it weren't part of the gear.
+    const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new")]);
+    expect(plan(i, ["new", "h0"])).toEqual({ steps: ["h1->vault", "new->H"], left: [] });
+  });
+
+  test("gear later in the list is kept when a postmaster pull makes room on its owner", () => {
+    const i = inv([character("H", 1), character("T", 0, { inventory: kinetic(guns("t", 9)), postmaster: [gun("mail")] })]);
+    const { steps } = plan(i, ["mail", "t0"]);
+    expect(steps).toContain("t0->H");
+    expect(steps).not.toContain("t0->vault");
+  });
+
+  test("with more than fits in a slot, moves what does and leaves the rest where it is", () => {
+    const i = inv(
+      [character("H", 1, { inventory: kinetic([gun("g0"), ...guns("h", 8)]) }), character("T", 0, { inventory: kinetic([gun("g10")]) })],
+      Array.from({ length: 9 }, (_, n) => gun(`g${n + 1}`)),
+    );
+    const { steps, left } = plan(i, Array.from({ length: 11 }, (_, n) => `g${n}`));
+    expect(steps.filter((s) => s.endsWith("->H"))).toEqual(Array.from({ length: 8 }, (_, n) => `g${n + 1}->H`));
+    expect(steps.filter((s) => s.endsWith("->vault")).sort()).toEqual(guns("h", 8).map((h) => `${h.key}->vault`));
+    const why = "No room (your Hunter holds 9 unequipped items per slot)";
+    expect(left).toEqual([`g9: ${why}`, `g10: ${why}`]);
+  });
+
+  test("in a full vault, gear that needs no room goes first and opens the space", () => {
+    const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new"), helm("helm")], 2);
+    expect(plan(i, ["new", "helm"])).toEqual({ steps: ["helm->H", "h0->vault", "new->H"], left: [] });
+  });
+
+  test("a full vault with nowhere to ease it says so", () => {
+    const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new")], 1);
+    expect(plan(i, ["new"])).toEqual({
+      steps: [],
+      left: ["new: Vault is full and no character has room to take something out of it"],
+    });
+  });
+
+  test("ignores items found to be something other than weapons and armor", () => {
+    expect(plan(inv([character("H", 1)], [gun("ghost", { bucketHash: BUCKETS.ghost })]), ["ghost"])).toEqual({ steps: [], left: [] });
+  });
+});
+
+test("wantedGear keeps each weapon and armor piece once, and items known only by id", () => {
+  const buckets: Record<number, number> = { 1: BUCKETS.kinetic, 2: BUCKETS.helmet, 3: BUCKETS.subclass };
+  const manifest = {
+    def: (_table: string, hash: number | undefined) =>
+      hash && buckets[hash] ? { displayProperties: { name: `#${hash}` }, inventory: { bucketTypeHash: buckets[hash] } } : undefined,
+  } as unknown as Parameters<typeof wantedGear>[1];
+  expect(
+    wantedGear([{ id: "a", hash: 1 }, { id: "b", hash: 2 }, { hash: 3 }, { id: "a", hash: 1 }, { id: "gone" }], manifest),
+  ).toEqual([
+    { instanceId: "a", name: "#1" },
+    { instanceId: "b", name: "#2" },
+    { instanceId: "gone", name: undefined },
+  ]);
+});
+
+test("notes group items by reason and count past the first few", () => {
+  expect(
+    leftNotes([
+      ...["a", "b", "c", "d", "e"].map((name) => ({ name, reason: "No room" })),
+      { name: "f", reason: "Equipped on your Titan" },
+      { reason: "No longer in your inventory" },
+    ]),
+  ).toEqual(["No room: a, b, c and 2 more", "Equipped on your Titan: f", "No longer in your inventory: 1 item"]);
+  const vault = { kind: "vault" } as const;
+  expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }])).toEqual([
+    "Sent to the vault to make room: old",
+  ]);
+});

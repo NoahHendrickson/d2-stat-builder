@@ -17,6 +17,8 @@ export interface ApplyStep {
 export interface ApplyProgressState {
   session: number;
   name: string;
+  /** "move": gear is only being moved to the character (gear-move.ts). Absent: an apply. */
+  action?: "move";
   /** Set when the apply is one step of a longer run (an activity set): "Raid · 2 of 5". */
   batch?: string;
   steps: ApplyStep[];
@@ -201,9 +203,14 @@ export function replaceApplyPlugSteps(id: number, plugSteps: ApplyStep[]) {
   emit();
 }
 
-export function finishApplyProgress(id: number, finished: ApplyProgressState["finished"]) {
+/** `skipped` replaces the notes it began with, for a run that only knows them at the end. */
+export function finishApplyProgress(
+  id: number,
+  finished: ApplyProgressState["finished"],
+  skipped?: string[],
+) {
   if (snapshot?.session !== id) return;
-  snapshot = { ...snapshot, finished, cancelling: false };
+  snapshot = { ...snapshot, finished, cancelling: false, skipped: skipped ?? snapshot.skipped };
   if (cancelHandler?.session === id) cancelHandler = null;
   emit();
 }

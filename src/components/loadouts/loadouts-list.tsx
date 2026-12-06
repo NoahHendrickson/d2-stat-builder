@@ -80,6 +80,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useActivitySetRun } from "@/lib/loadouts/activity-set-run";
+import { useGearMove } from "@/lib/loadouts/gear-move";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
 import { InGameDeleteDialog } from "@/components/loadouts/ingame-delete-dialog";
 import { InGameImportDialog } from "@/components/loadouts/ingame-import-dialog";
@@ -144,6 +145,7 @@ export function LoadoutsList({
   const loadouts = useLoadouts();
   const { create, update, remove, removeMany, setTag } = useLoadoutMutations();
   const setRun = useActivitySetRun();
+  const movingGear = useGearMove() !== null;
 
   const [query, setQuery] = useState("");
   // The filter pass runs on the deferred value so typing never waits on it.
@@ -533,6 +535,7 @@ export function LoadoutsList({
       fashionUnlocks: armory.fashionUnlocks,
       provisional,
       setRunning,
+      movingGear,
       manifest,
       characters: armory.characters,
       statIcons,
@@ -556,6 +559,7 @@ export function LoadoutsList({
       armory.fashionUnlocks,
       provisional,
       setRunning,
+      movingGear,
       manifest,
       armory.characters,
       statIcons,

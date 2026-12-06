@@ -62,7 +62,17 @@ export function recentlyMoved(now = Date.now()): Set<string> {
 }
 
 /** How a queued move went: `title` and `message` say what failed. */
-export type MoveOutcome = { ok: true } | { ok: false; title: string; message: string };
+export type MoveOutcome =
+  | { ok: true }
+  | {
+      ok: false;
+      title: string;
+      message: string;
+      /** How many of its steps went through before the one that failed. */
+      done: number;
+      /** The session has ended, so no later move can work either. */
+      reauth?: boolean;
+    };
 
 export interface MoveToastOptions {
   /** Where it's going, for the toast ("your Warlock", "the vault"). */
@@ -127,7 +137,7 @@ export function requestMoves(
           : `Couldn't make room for ${main.name}`;
         const message = isMain ? sent.message : `${step.item.name}: ${sent.message}`;
         if (pending) pending.error(title, message);
-        return { ok: false, title, message };
+        return { ok: false, title, message, done: i, reauth: sent.reauth };
       }
     }
     if (pending) pending.success(`${equip ? "Equipped" : "Moved"} ${main.name}`, heading);
@@ -155,7 +165,7 @@ async function send(
   id: number,
   body: object,
   ctx: MoveContext,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true } | { ok: false; message: string; reauth?: boolean }> {
   try {
     const res = await fetch("/api/bungie/move", {
       method: "POST",
@@ -167,7 +177,7 @@ async function send(
     if (!res.ok) {
       updateOp(id, null);
       if (data.reauth) void handleSessionExpired(ctx.queryClient);
-      return { ok: false, message: data.error ?? "Move failed" };
+      return { ok: false, message: data.error ?? "Move failed", reauth: data.reauth };
     }
     if (data.ok) {
       updateOp(id, { status: "done", at: Date.now() });

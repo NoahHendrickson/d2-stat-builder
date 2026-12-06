@@ -28,6 +28,8 @@ export function ActivitySetCards({
   canRun,
   onRun,
   onStop,
+  movingGearId,
+  onMoveGear,
   onDelete,
 }: {
   sets: SetEditor;
@@ -37,6 +39,9 @@ export function ActivitySetCards({
   canRun: boolean;
   onRun: (set: ActivitySet) => void;
   onStop: () => void;
+  /** The set or slot whose gear is being moved (useGearMove). */
+  movingGearId: string | null;
+  onMoveGear: (set: ActivitySet) => void;
   onDelete: (set: ActivitySet) => void;
 }) {
   const [renamingId, setRenamingId] = useState<string>();
@@ -132,6 +137,8 @@ export function ActivitySetCards({
                 onDiscard={sets.discardDraft}
                 onRun={onRun}
                 onStop={onStop}
+                movingGear={movingGearId === set.id}
+                onMoveGear={onMoveGear}
               />
             </div>
           </SetCard>

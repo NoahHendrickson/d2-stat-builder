@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { useProfile } from "@/lib/armory/use-profile";
-import { manifestStatusOf, useManifestQuery } from "@/lib/manifest/use-manifest";
+import type { QueryClient } from "@tanstack/react-query";
+import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
+import { profileKey } from "@/lib/armory/keys";
+import { sessionMembershipId, useProfile } from "@/lib/armory/use-profile";
+import type { SessionState } from "@/lib/auth/use-session";
+import type { Manifest } from "@/lib/manifest/load";
+import { MANIFEST_KEY, manifestStatusOf, useManifestQuery } from "@/lib/manifest/use-manifest";
 import { useStoreValue } from "@/lib/value-store";
 import { deriveInventory, type ManagerInventory } from "./build";
 import { applyLocks, lockOps, settledLocks } from "./lock-queue";
@@ -14,6 +19,28 @@ import { applyMoves, settledOps } from "./moves";
  * moved in game show up within this long (DIM refreshes as often).
  */
 const REFRESH_MS = 30_000;
+
+/** Forget the finished moves `base`, a new profile, already shows. */
+function dropSettledMoves(base: ManagerInventory, now: number) {
+  const settled = settledOps(base, moveOps.get(), now);
+  if (settled.size > 0) moveOps.set(moveOps.get().filter((o) => !settled.has(o.id)));
+}
+
+/**
+ * The account as useInventory lays it out, read once at click time by pages that don't
+ * show it. Undefined until the profile and manifest are in.
+ */
+export function peekInventory(
+  queryClient: QueryClient,
+): { inventory: ManagerInventory; membershipId: string } | undefined {
+  const membershipId = sessionMembershipId(queryClient.getQueryData<SessionState>(["session"]));
+  const manifest = queryClient.getQueryData<Manifest>(MANIFEST_KEY);
+  const profile = queryClient.getQueryData<DestinyProfileResponse>(profileKey(membershipId));
+  if (!membershipId || !manifest || !profile) return undefined;
+  const base = deriveInventory(profile, manifest);
+  dropSettledMoves(base, Date.now());
+  return { inventory: applyMoves(base, moveOps.get()), membershipId };
+}
 
 /**
  * The whole account laid out for the manager: characters, vault, postmaster, and
@@ -36,8 +63,7 @@ export function useInventory() {
   useEffect(() => {
     if (!base) return;
     const now = Date.now();
-    const settled = settledOps(base, moveOps.get(), now);
-    if (settled.size > 0) moveOps.set(moveOps.get().filter((o) => !settled.has(o.id)));
+    dropSettledMoves(base, now);
     const locks = settledLocks(base, lockOps.get(), now);
     if (locks.size > 0) lockOps.set(lockOps.get().filter((o) => !locks.has(o.id)));
   }, [base]);

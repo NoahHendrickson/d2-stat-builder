@@ -19,16 +19,22 @@ import { cn } from "@/lib/utils";
 
 const SUCCESS_DISMISS_MS = 2800;
 
-function Cell({ step }: { step: ApplyStep }) {
+const WORDS = {
+  apply: { start: "Applying", base: "apply", doing: "applying", done: "applied" },
+  move: { start: "Moving", base: "move", doing: "moving", done: "moved" },
+};
+type Words = (typeof WORDS)["apply"];
+
+function Cell({ step, words }: { step: ApplyStep; words: Words }) {
   const state =
     step.status === "ok"
       ? step.message
-        ? `applied · ${step.message}`
-        : "applied"
+        ? `${words.done} · ${step.message}`
+        : words.done
       : step.status === "fail"
         ? step.message ?? "failed"
         : step.status === "active"
-          ? "applying"
+          ? words.doing
           : step.status === "skipped"
             ? "cancelled"
             : "waiting";
@@ -78,12 +84,12 @@ function Cell({ step }: { step: ApplyStep }) {
   );
 }
 
-function titleFor(name: string, finished: ApplyProgressState["finished"]) {
-  if (finished === "ok") return `${name} applied`;
-  if (finished === "cancelled") return `Stopped applying ${name}`;
-  if (finished === "partial") return `Partially applied ${name}`;
-  if (finished === "fail") return `Couldn't apply ${name}`;
-  return `Applying ${name}`;
+function titleFor(name: string, finished: ApplyProgressState["finished"], words: Words) {
+  if (finished === "ok") return `${name} ${words.done}`;
+  if (finished === "cancelled") return `Stopped ${words.doing} ${name}`;
+  if (finished === "partial") return `Partially ${words.done} ${name}`;
+  if (finished === "fail") return `Couldn't ${words.base} ${name}`;
+  return `${words.start} ${name}`;
 }
 
 /**
@@ -115,7 +121,8 @@ export function ApplyProgressSection() {
   if (!state || state.steps.length === 0) return null;
 
   const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
-  const title = titleFor(state.name, state.finished);
+  const words = WORDS[state.action ?? "apply"];
+  const title = titleFor(state.name, state.finished, words);
 
   return (
     <div
@@ -156,7 +163,7 @@ export function ApplyProgressSection() {
       </div>
       <div role="list" className="grid grid-cols-6 gap-1.5">
         {state.steps.map((step) => (
-          <Cell key={step.id} step={step} />
+          <Cell key={step.id} step={step} words={words} />
         ))}
       </div>
       {state.cancellable && !state.finished && (
@@ -177,11 +184,15 @@ export function ApplyProgressSection() {
       )}
       {state.finished === "cancelled" && (
         <p className="text-muted-foreground text-xs">
-          Steps that already ran stay applied. Dimmed ones never ran.
+          {state.action === "move"
+            ? "Items that already moved stay there. Dimmed ones never moved."
+            : "Steps that already ran stay applied. Dimmed ones never ran."}
         </p>
       )}
       {state.finished && state.skipped.length > 0 && (
-        <p className="text-muted-foreground text-xs">{state.skipped.join(" · ")}</p>
+        <p className="text-muted-foreground text-xs whitespace-pre-line">
+          {state.skipped.join(state.action === "move" ? "\n" : " · ")}
+        </p>
       )}
     </div>
   );

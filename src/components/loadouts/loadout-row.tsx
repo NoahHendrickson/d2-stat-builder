@@ -70,6 +70,7 @@ export const LoadoutRow = memo(function LoadoutRow({
   fashionUnlocks,
   provisional = false,
   setRunning = false,
+  movingGear = false,
   manifest,
   characters,
   statIcons,
@@ -99,6 +100,8 @@ export const LoadoutRow = memo(function LoadoutRow({
   provisional?: boolean;
   /** An activity set is equipping gear; another apply now would fight it. */
   setRunning?: boolean;
+  /** A set's or slot's gear is being moved; an apply now would fight that too. */
+  movingGear?: boolean;
   manifest: Manifest;
   characters: ArmoryCharacter[];
   statIcons: StatIconMap;
@@ -138,12 +141,14 @@ export const LoadoutRow = memo(function LoadoutRow({
       : loadout.classType,
   );
   const canApply =
-    resolved.actionable && !!targetCharacter && !applying && !provisional && !setRunning;
+    resolved.actionable && !!targetCharacter && !applying && !provisional && !setRunning && !movingGear;
   const blockedLabel = provisional
     ? "Refreshing your gear from Bungie…"
     : setRunning
       ? "Wait for the activity set to finish"
-      : undefined;
+      : movingGear
+        ? "Wait for your gear to finish moving"
+        : undefined;
 
   /** Equip the loadout; with a slot `choice`, also save it into that in-game slot. */
   const applyLoadout = async (choice?: InGameSlotChoice) => {
