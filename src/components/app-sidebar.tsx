@@ -91,14 +91,18 @@ export const AppSidebar = memo(function AppSidebar({
   // The Conflux mark (src/app/icon.svg, served at /icon.svg): 16×16 art at 1.5× in a 24px box,
   // 3 device pixels per art pixel on retina. Its pillar is centred, so it lines up with the nav
   // icons; expanded, `-mr-0.5` puts the title on the nav label column; collapsed, `ml-px` keeps
-  // it off a half pixel.
+  // it off a half pixel. The bright core sits below the art's middle (row 9 of 16), so
+  // `-translate-y-[3px]` (2 art pixels) centres the core on the title instead of the box.
   const logo = (
     <Image
       src="/icon.svg"
       alt=""
       width={24}
       height={24}
-      className={cn("size-6 shrink-0 rounded-none [image-rendering:pixelated]", collapsed ? "ml-px" : "-mr-0.5")}
+      className={cn(
+        "size-6 shrink-0 -translate-y-[3px] rounded-none [image-rendering:pixelated]",
+        collapsed ? "ml-px" : "-mr-0.5",
+      )}
       unoptimized
       aria-hidden
     />
