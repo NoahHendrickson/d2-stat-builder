@@ -53,7 +53,6 @@ export const NAV_ITEMS: readonly {
   href: string;
   label: string;
   Icon: ComponentType<NavIconProps>;
-  soon?: boolean;
 }[] = [
   { href: "/", label: "Stat optimizer", Icon: navIcon(SlidersHorizontalIcon) },
   { href: "/armor", label: "Armor table", Icon: navIcon(LayoutTable01Icon) },
@@ -211,7 +210,6 @@ function NavItem({
   href,
   label,
   Icon,
-  soon,
   badge = 0,
   active,
   collapsed,
@@ -220,7 +218,6 @@ function NavItem({
   href: string;
   label: string;
   Icon: ComponentType<NavIconProps>;
-  soon?: boolean;
   /** A count to call out (Farm list drops not yet seen): a dot on the rail, the number beside the label. */
   badge?: number;
   active: boolean;
@@ -251,9 +248,6 @@ function NavItem({
       {!collapsed && (
         <>
           <span className="min-w-0 flex-1 truncate">{label}</span>
-          {soon && (
-            <span className="d2-label text-muted-foreground/80 shrink-0 text-[10px]">Soon</span>
-          )}
           {badge > 0 && (
             <span className="bg-power text-background shrink-0 rounded-full px-1.5 text-[11px] leading-4 font-medium tabular-nums" aria-hidden>
               {badge}
@@ -263,11 +257,7 @@ function NavItem({
       )}
     </GuardedLink>
   );
-  return collapsed ? (
-    <TooltipLabel label={soon ? `${label} (soon)` : named}>{link}</TooltipLabel>
-  ) : (
-    link
-  );
+  return collapsed ? <TooltipLabel label={named}>{link}</TooltipLabel> : link;
 }
 
 /**

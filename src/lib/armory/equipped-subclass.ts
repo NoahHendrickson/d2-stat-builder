@@ -8,8 +8,6 @@ import {
 } from "@/lib/dim/subclasses";
 import type { Subclass } from "./fragments";
 
-export { FRAGMENT_SOCKET_COUNT } from "@/lib/dim/subclasses";
-
 export interface EquippedSubclass {
   subclass: Subclass;
   /** Plug hashes in fragment sockets (may include non-stat fragments). */

@@ -1,6 +1,7 @@
 // Server half of the inventory manager's moves (POST /api/bungie/move): runs a planned
 // move against Bungie one call at a time, backing off when Bungie throttles us.
 import type { HttpClient } from "bungie-api-ts/http";
+import { sleep } from "../sleep";
 import {
   equipItem,
   pullFromPostmaster,
@@ -20,8 +21,6 @@ export type MoveResult =
       /** Where the item was left when a later step failed; null when it never moved. */
       landed: Landing | null;
     };
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function stepMessage(step: MoveStep, err: unknown): string {
   if (isThrottled(err)) return THROTTLED_MESSAGE;

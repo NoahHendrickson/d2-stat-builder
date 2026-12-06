@@ -1,12 +1,11 @@
 // Farming mode (DIM's): while the player farms on one character, keep a slot open in
 // each of its gear buckets so new drops land there instead of in the postmaster. Plans
 // which items go to the vault; the manager runs the plans after each profile refresh.
+import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import type { ManagerInventory } from "./build";
 import { CHARACTER_SLOTS, MOVABLE_BUCKETS, applyMoves, locate } from "./moves";
 import { keepScore, planSmartMove, type MoveStep, type SmartContext } from "./smart-moves";
 
-/** TransferStatuses.NotTransferrable */
-const NOT_TRANSFERRABLE = 2;
 /** A pass never plans more than this many moves (a full vault can't take more anyway). */
 const MAX_MOVES = 30;
 

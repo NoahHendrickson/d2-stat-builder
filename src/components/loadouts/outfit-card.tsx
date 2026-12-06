@@ -2,18 +2,32 @@
 
 import { memo, useMemo, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { MoreVerticalIcon } from "@hugeicons/core-free-icons";
+import {
+  Copy01Icon,
+  Delete02Icon,
+  Loading03Icon,
+  MoreVerticalIcon,
+  Share08Icon,
+  TShirtIcon,
+} from "@hugeicons/core-free-icons";
 import type { Armory } from "@/lib/armory/fetch";
 import { ARMOR_SLOTS, CLASS_NAMES, SLOT_LABELS, type ArmorSlot } from "@/lib/armory/stats";
 import { COSMETIC_KINDS } from "@/lib/armory/cosmetics";
 import type { Manifest } from "@/lib/manifest/load";
 import { loadoutFashion, withSlotFashion } from "@/lib/loadouts/fashion";
 import { fashionOptionsForSlot } from "@/lib/loadouts/fashion-options";
-import { outfitSlotPieces, type OutfitDraft, type OutfitExotic } from "@/lib/loadouts/outfits";
+import { outfitData, outfitSlotPieces, type OutfitDraft, type OutfitExotic } from "@/lib/loadouts/outfits";
+import type { SavedLoadout, SavedLoadoutData } from "@/lib/loadouts/types";
 import { ANY_CLASS } from "@/lib/inventory/buckets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { OutfitExoticPicker } from "@/components/loadouts/outfit-exotic-picker";
 import { ArmorSlotGlyph } from "@/components/loadouts/armor-slot-glyph";
 import { FashionCell } from "@/components/loadouts/piece-fashion";
@@ -32,7 +46,7 @@ export interface ShaderToAll {
  * once, a new one on Save). `actions` is the row along the bottom, `menu` the items of its
  * ⋮ menu.
  */
-export const OutfitCard = memo(function OutfitCard({
+export function OutfitCard({
   draft,
   onChange,
   exotic,
@@ -175,5 +189,96 @@ export const OutfitCard = memo(function OutfitCard({
         </DropdownMenu>
       </div>
     </div>
+  );
+}
+
+/** Memoized saved-outfit card so edits to one outfit (or a new draft) don't re-render siblings. */
+export const SavedOutfitCard = memo(function SavedOutfitCard({
+  outfit,
+  draft,
+  exotic,
+  exotics,
+  armory,
+  manifest,
+  shaderToAll,
+  hasCharacter,
+  applying,
+  busy,
+  blocked,
+  onCommit,
+  onCopyFromEquipped,
+  onApply,
+  onShare,
+  onDuplicate,
+  onDelete,
+}: {
+  outfit: SavedLoadout;
+  draft: OutfitDraft;
+  exotic: OutfitExotic | undefined;
+  exotics: readonly OutfitExotic[];
+  armory: Armory;
+  manifest: Manifest;
+  shaderToAll: ShaderToAll;
+  hasCharacter: boolean;
+  applying: boolean;
+  busy: boolean;
+  blocked: string | undefined;
+  onCommit: (id: string, next: OutfitDraft) => void;
+  onCopyFromEquipped: (id: string, draft: OutfitDraft) => void;
+  onApply: (data: SavedLoadoutData | null, id: string) => void;
+  onShare: (data: SavedLoadoutData) => void;
+  onDuplicate: (data: SavedLoadoutData) => void;
+  onDelete: (outfit: SavedLoadout) => void;
+}) {
+  const data = outfitData(draft);
+  return (
+    <OutfitCard
+      draft={draft}
+      onChange={(next) => onCommit(outfit.id, next)}
+      exotic={exotic}
+      exotics={exotics}
+      armory={armory}
+      manifest={manifest}
+      shaderToAll={shaderToAll}
+      actions={
+        <Button
+          variant="emphatic"
+          className="flex-1"
+          aria-label={`Apply ${outfit.loadout.name}`}
+          onClick={() => onApply(data, outfit.id)}
+          disabled={busy || blocked !== undefined}
+          title={blocked}
+        >
+          {applying && (
+            <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
+          )}
+          Apply
+        </Button>
+      }
+      menu={
+        <>
+          <DropdownMenuItem
+            onClick={() => onCopyFromEquipped(outfit.id, draft)}
+            disabled={!hasCharacter}
+          >
+            <HugeiconsIcon icon={TShirtIcon} aria-hidden />
+            Copy from equipped
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => data && onShare(data)}>
+            <HugeiconsIcon icon={Share08Icon} aria-hidden />
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => data && onDuplicate(data)}>
+            <HugeiconsIcon icon={Copy01Icon} aria-hidden />
+            Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => onDelete(outfit)}>
+            <HugeiconsIcon icon={Delete02Icon} aria-hidden />
+            Delete
+          </DropdownMenuItem>
+        </>
+      }
+    />
   );
 });

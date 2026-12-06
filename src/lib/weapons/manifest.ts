@@ -1,4 +1,5 @@
 import type { HttpClient } from "bungie-api-ts/http";
+import { sleep } from "../sleep";
 import {
   getDestinyManifest,
   getDestinyManifestSlice,
@@ -32,10 +33,6 @@ const DEFAULT_BUNGIE_FETCH_BASE_DELAY_MS = 1000;
 
 function bungieFetchDelayMs(attempt: number): number {
   return DEFAULT_BUNGIE_FETCH_BASE_DELAY_MS * 2 ** (attempt - 1);
-}
-
-async function sleep(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function fetchBungieWithRetry(

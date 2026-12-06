@@ -14,6 +14,8 @@ import { isFestivalMask } from "./festival-masks";
 import { legacyRaidOfDef, type LegacyRaidKey } from "./legacy-raids";
 import { readMasterwork, type MasterworkInfo } from "./masterwork";
 import { cosmeticKind, type CosmeticSockets } from "./cosmetics";
+import { POSTMASTER_BUCKET } from "../bungie/constants";
+import { ITEM_STATE_LOCKED, ITEM_TYPE_ARMOR } from "../bungie/item-state";
 import {
   ARMOR_ARCHETYPE_PLUG_CATEGORY,
   ARMOR_BUCKETS,
@@ -31,8 +33,6 @@ import {
   type ArmorSocketKind,
   type StatArray,
 } from "./stats";
-
-export type { ArmorSocketKind } from "./stats";
 
 // Plug categories whose stat contributions are stripped to recover the base roll.
 // NOTE: masterwork is deliberately NOT here — on Armor 3.0 its manifest bonus (+5 to all
@@ -144,12 +144,6 @@ export interface ArmorPiece {
    */
   gearTier?: number;
 }
-
-const ITEM_TYPE_ARMOR = 2;
-/** ItemState.Locked */
-const ITEM_STATE_LOCKED = 1;
-/** The postmaster bucket (Lost Items) — items here live in the character inventory list. */
-const POSTMASTER_BUCKET = 215593132;
 
 /**
  * Base roll = the instance's current stats (component 304) minus the stat

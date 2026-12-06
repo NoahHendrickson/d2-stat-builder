@@ -2,6 +2,7 @@
 // lists Bungie lets a slot be labelled with. Shared by the /api/bungie/ingame-loadouts
 // route and the save dialog, so it must stay free of server-only imports.
 import type { DestinyLoadoutComponent } from "bungie-api-ts/destiny2";
+import { isBungieId, isUint32 } from "./ids";
 
 /** One piece of gear saved in a slot. */
 export interface InGameLoadoutItem {
@@ -160,14 +161,6 @@ export function slotAppearanceInSet(
   if (!slot.empty && !chosen) return slot;
   const labels = slotLabelsInSet(slot, chosen, identifiers);
   return labels ? { ...slot, ...labels, empty: false } : slot;
-}
-
-const isUint32 = (v: unknown): v is number =>
-  Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffffffff;
-
-/** Bungie ids are int64s serialized as decimal strings. */
-export function isBungieId(v: unknown): v is string {
-  return typeof v === "string" && /^\d{1,20}$/.test(v);
 }
 
 /** Validate a client-supplied slot (the clear request); null if malformed. */

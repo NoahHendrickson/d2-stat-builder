@@ -5,15 +5,7 @@
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { Manifest } from "@/lib/manifest/load";
 import { WEAPON_STAT_NUMBERS, WEAPON_STAT_ORDER } from "@/lib/weapons/stat-order";
-
-export interface DetailPlug {
-  hash: number;
-  name: string;
-  icon?: string;
-  description?: string;
-  /** An enhanced perk (the game marks it with a gold arrow). */
-  enhanced?: boolean;
-}
+import { INTRINSIC_CATEGORY, plugFromDef, type DetailPlug } from "./plug-info";
 
 export interface PerkColumn {
   socketIndex: number;
@@ -69,8 +61,6 @@ const PERK_CATEGORIES = new Set([
   "rails",
   "bolts",
 ]);
-const INTRINSIC_CATEGORY = "intrinsics";
-
 function modKind(category: string): ModKind | undefined {
   if (category.includes("masterworks.stat")) return "masterwork";
   if (category.startsWith("v400.weapon.mod_")) return "mod";
@@ -82,13 +72,8 @@ function modKind(category: string): ModKind | undefined {
 function plugInfo(manifest: Manifest, hash: number): DetailPlug | undefined {
   const def = manifest.def("DestinyInventoryItemDefinition", hash);
   if (!def) return undefined;
-  return {
-    hash,
-    name: def.displayProperties?.name || "Unknown",
-    ...(def.displayProperties?.icon ? { icon: def.displayProperties.icon } : {}),
-    ...(def.displayProperties?.description ? { description: def.displayProperties.description } : {}),
-    ...(/\benhanced\b/i.test(def.itemTypeDisplayName ?? "") ? { enhanced: true } : {}),
-  };
+  const base = plugFromDef(hash, def);
+  return /\benhanced\b/i.test(def.itemTypeDisplayName ?? "") ? { ...base, enhanced: true } : base;
 }
 
 /** The stat a masterwork plug raises the most (catalysts can raise several). */

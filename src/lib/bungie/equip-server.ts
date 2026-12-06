@@ -2,6 +2,7 @@
 // /api/bungie/apply-loadout. Everything here runs with the user's own OAuth token, so
 // Bungie enforces ownership; our job is sequencing, spacing, and readable errors.
 import type { HttpClient } from "bungie-api-ts/http";
+import { sleep } from "../sleep";
 import {
   equipItems,
   getCharacter,
@@ -163,8 +164,6 @@ export type EquipProgressEvent =
 export type PlugProgressEvent =
   | { phase: "start"; plug: PlugRequest }
   | { phase: "result"; result: PlugResult };
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Thrown at a `shouldStop` checkpoint once the user has cancelled the apply. */
 export class ApplyCancelledError extends Error {

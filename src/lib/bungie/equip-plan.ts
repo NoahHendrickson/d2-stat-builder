@@ -1,3 +1,4 @@
+import { ITEM_STATE_LOCKED, NOT_TRANSFERRABLE } from "./item-state";
 import type { ArmorLocation } from "@/lib/armory/normalize";
 import { ARMOR_SLOTS, SLOT_BUCKETS, type ArmorSlot } from "@/lib/armory/stats";
 import { WEAPON_SLOTS, WEAPON_SLOT_BUCKETS, type WeaponSlot } from "@/lib/armory/weapons";
@@ -202,11 +203,6 @@ interface LiveItem {
   transferStatus: number;
 }
 
-/** ItemState.Locked */
-const ITEM_LOCKED = 1;
-/** TransferStatuses.NotTransferrable */
-const NOT_TRANSFERRABLE = 2;
-
 /**
  * Make-room candidates from the character's live (unequipped) inventory, for when the
  * client's spares ran out. The client's gear list can be minutes old — drops picked up
@@ -233,7 +229,7 @@ export function pickLiveSpares(
       candidates.push({
         itemInstanceId: item.itemInstanceId,
         itemHash: item.itemHash,
-        locked: (item.state & ITEM_LOCKED) !== 0,
+        locked: (item.state & ITEM_STATE_LOCKED) !== 0,
       });
     }
   }

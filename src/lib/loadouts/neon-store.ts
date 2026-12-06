@@ -7,7 +7,7 @@
 // schema ever changes shape.
 import { cacheLife, cacheTag } from "next/cache";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
-import { fromDatabaseUrl, lazySchema } from "../db/neon";
+import { fromDatabaseUrl, lazySchema, toMs } from "../db/neon";
 import { ACCOUNT_READ_LIFE, expiring, fromCache, loggedRead } from "../read-cache";
 import {
   LoadoutLimitError,
@@ -15,7 +15,7 @@ import {
   SET_COPY_GRACE_MS,
   type LoadoutStore,
 } from "./store";
-import { parseSavedLoadoutData, type SavedLoadout, type SavedLoadoutData } from "./types";
+import { isLoadoutId, parseSavedLoadoutData, type SavedLoadout, type SavedLoadoutData } from "./types";
 
 interface Row {
   id: string;
@@ -23,9 +23,6 @@ interface Row {
   created_at: string | Date;
   updated_at: string | Date;
 }
-
-const toMs = (v: string | Date) => (v instanceof Date ? v.getTime() : Date.parse(v));
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function rowToLoadout(row: Row): SavedLoadout | null {
   const data = parseSavedLoadoutData(row.data);
@@ -143,7 +140,7 @@ export class NeonLoadoutStore implements LoadoutStore {
   async reconcileSetCopies(membershipId: string, referenced: readonly string[]): Promise<string[]> {
     await this.ensureSchema();
     // An id that isn't a stored row's would fail the uuid cast; it can't name a copy anyway.
-    const used = referenced.filter((id) => UUID.test(id));
+    const used = referenced.filter(isLoadoutId);
     const now = Date.now();
     // When a copy was first seen unused rides in its own data, so no column is needed;
     // parseSavedLoadoutData ignores it.

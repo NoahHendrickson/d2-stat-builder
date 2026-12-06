@@ -7,7 +7,6 @@ import { matchesWeaponSourceLowered } from "./weapon-provenance";
 import type { WeaponSearcher } from "./weapon-searcher";
 import { isCatalogWeapon } from "./weapon-variants";
 
-export type { WeaponNameIndex } from "./weapon-name-index";
 export { buildWeaponNameIndex } from "./weapon-name-index";
 
 /** Shared default-locale collator — far cheaper than String#localeCompare in hot sorts. */
@@ -502,7 +501,7 @@ export function rankWeaponResults(
 }
 
 /** Typo-tolerant fuzzy search over weapon name/type/perk text — see weapon-searcher.ts. */
-export { createWeaponSearcher, type WeaponSearcher } from "./weapon-searcher";
+export { createWeaponSearcher } from "./weapon-searcher";
 
 export interface FacetOption {
   value: string;

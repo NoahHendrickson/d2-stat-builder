@@ -192,7 +192,7 @@ export function BuilderPanel({
   // The saved loadout Optimize linked (resolved once here, passed to the builds).
   const linkedLoadout = useOptimizingLoadout();
 
-  const [classType, setClassType] = useState<number | null>(
+  const [selectedClassType, setSelectedClassType] = useState<number | null>(
     initialSaved?.classType ?? null,
   );
   /**
@@ -274,11 +274,14 @@ export function BuilderPanel({
   }, [armory]);
 
   // Default the class to the player's first — and correct a restored class they no longer have.
-  useEffect(() => {
-    if (!classes.length) return;
-    if (classType === null || !classes.includes(classType))
-      setClassType(classes[0]);
-  }, [classes, classType]);
+  // Commit the fallback to state once so a later armory refresh can't silently flip the class mid-session.
+  const classType =
+    selectedClassType !== null && (classes.length === 0 || classes.includes(selectedClassType))
+      ? selectedClassType
+      : (classes[0] ?? null);
+  if (classes.length > 0 && classType !== selectedClassType) {
+    setSelectedClassType(classType);
+  }
 
   const classPieces = useMemo(
     () =>
@@ -666,7 +669,7 @@ export function BuilderPanel({
       const classChanged = saved.classType !== classType;
       const resolveNow = !classChanged && exotics.length > 0;
       if (!resolveNow) pendingExoticName.current = saved.exoticName;
-      setClassType(saved.classType);
+      setSelectedClassType(saved.classType);
       setTabs((t) => ({
         mode: "actual",
         actual: {
@@ -1003,7 +1006,7 @@ export function BuilderPanel({
     (next: number) => {
       // Builds of another class can't update the linked loadout: end the link.
       if (linkedLoadout && !linksToClass(linkedLoadout, next)) setOptimizingLoadout(null);
-      setClassType(next);
+      setSelectedClassType(next);
       setTabs((t) => updateTabs(t, "both", clearClassBound));
     },
     [setTabs, linkedLoadout],

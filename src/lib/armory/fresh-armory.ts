@@ -1,7 +1,6 @@
+import { sleep } from "../sleep";
 import type { Armory } from "./fetch";
 import type { RefreshResult } from "./use-armory";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Tries at re-reading the profile until Bungie serves one taken after `since`. */
 const FRESH_PROFILE_TRIES = 3;

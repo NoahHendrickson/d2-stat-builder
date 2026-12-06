@@ -15,6 +15,13 @@ export const STAT_CAP = 200;
 export const clamp = (v: number): number =>
   v < 0 ? 0 : v > STAT_CAP ? STAT_CAP : v;
 
+/** Number of set bits in a 32-bit bitmask. */
+export function popcount(mask: number): number {
+  let n = 0;
+  for (let m = mask; m; m &= m - 1) n++;
+  return n;
+}
+
 /**
  * Raise each of `floors` to what a single real build proves is achievable for that stat:
  * the build's final value BEFORE the 0–200 clamp (`raw`) PLUS its spare mod capacity

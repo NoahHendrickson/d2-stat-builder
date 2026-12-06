@@ -13,9 +13,9 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useArmory } from "@/lib/armory/use-armory";
 import {
+  EMPTY_ANNOTATIONS,
   annotationsStore,
   setTag,
-  type Annotations,
   type ItemTag,
 } from "@/lib/inventory/annotations";
 import { useBuildUsage } from "@/lib/build-usage/use-build-usage";
@@ -99,9 +99,8 @@ import {
 
 /** Each base row's last usage-layered row, reused while its counts are unchanged. */
 const rowWithUsage = new WeakMap<Row, Row>();
-const NO_ANNOTATIONS: Annotations = {};
 const noopSubscribe = () => () => {};
-const getNoAnnotations = () => NO_ANNOTATIONS;
+const getNoAnnotations = () => EMPTY_ANNOTATIONS;
 
 /** Approximate single-row height; the virtualizer remeasures real rows on mount. */
 const ESTIMATED_ROW_HEIGHT_PX = 48;

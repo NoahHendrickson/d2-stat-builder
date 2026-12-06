@@ -4,6 +4,7 @@
 //
 // Runtime imports are relative so the module runs under vitest.
 import type { DestinyItemComponent, DestinyProfileResponse } from "bungie-api-ts/destiny2";
+import { POSTMASTER_BUCKET } from "../bungie/constants";
 import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK } from "../bungie/item-state";
 import type { Manifest } from "../manifest/load";
 import { weaponPerkColumns } from "../inventory/weapon-details";
@@ -53,7 +54,6 @@ export interface LoadoutWeapon {
   perks?: WeaponPerks;
 }
 
-const POSTMASTER_BUCKET = 215593132;
 
 /** The slot a weapon definition equips in; undefined for anything that isn't a weapon. */
 export function weaponSlotOfHash(

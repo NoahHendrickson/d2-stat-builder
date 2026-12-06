@@ -9,6 +9,8 @@ import {
   ITEM_STATE_HIGHLIGHTED_OBJECTIVE,
   ITEM_STATE_LOCKED,
   ITEM_STATE_MASTERWORK,
+  ITEM_TYPE_ARMOR,
+  ITEM_TYPE_WEAPON,
 } from "@/lib/bungie/item-state";
 import type { Manifest } from "@/lib/manifest/load";
 import { parseArchetypeDescription } from "@/lib/armory/archetypes";
@@ -166,8 +168,6 @@ export const BREAKER_NAMES: Record<number, string> = { 1: "Anti-Barrier", 2: "Ov
 /** Vault items whose bucket has no row of its own (materials, emblems, …). */
 export const OTHER_BUCKET = 0;
 
-const ITEM_TYPE_ARMOR = 2;
-const ITEM_TYPE_WEAPON = 3;
 const TIER_TYPE_EXOTIC = 6;
 
 /**

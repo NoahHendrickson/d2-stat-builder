@@ -105,9 +105,6 @@ export function plugKindForCategory(cat: string): ArmorSocketKind | undefined {
   return undefined;
 }
 
-/** Directional tuning: +5 to the piece's tuned stat, −5 to a chosen other stat, 0 energy. */
-export const DIRECTIONAL_TUNING_BONUS = 5;
-
 /** Balanced Tuning plug item hash (verified against the live manifest). */
 export const BALANCED_TUNING_PLUG_HASH = 3122197216;
 
@@ -235,6 +232,15 @@ export const SLOT_LABELS: Record<ArmorSlot, string> = {
   legs: "Legs",
   classItem: "Class Item",
 };
+
+/** Display-order stat columns paired with their `STAT_ORDER` index. */
+export const STAT_COLS: readonly { key: StatKey; i: number }[] = STAT_DISPLAY_ORDER.map((key) => ({
+  key,
+  i: STAT_ORDER.indexOf(key),
+}));
+
+/** Display label for a stat by its `STAT_ORDER` index. */
+export const statLabel = (index: number): string => STAT_LABELS[STAT_ORDER[index]];
 
 export const RACE_NAMES: Record<number, string> = {
   0: "Human",

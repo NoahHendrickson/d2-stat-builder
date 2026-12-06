@@ -15,7 +15,7 @@ import {
 } from "@/lib/armory/stats";
 import { ARMOR_ROWS } from "./buckets";
 import type { InventoryItem } from "./build";
-import type { DetailPlug } from "./weapon-details";
+import { INTRINSIC_CATEGORY, detailPlug, type DetailPlug } from "./plug-info";
 
 /** The armor set an item belongs to (its set bonuses), if any. */
 export function armorSetHash(manifest: Manifest, itemHash: number): number | undefined {
@@ -57,19 +57,6 @@ export interface ArmorDetails {
   tunable?: StatKey | "any";
   /** Everything else socketed: mods, tuning, masterwork, shader, ornament. */
   plugs: DetailPlug[];
-}
-
-const INTRINSIC_CATEGORY = "intrinsics";
-
-function plugInfo(manifest: Manifest, hash: number): DetailPlug | undefined {
-  const def = manifest.def("DestinyInventoryItemDefinition", hash);
-  if (!def) return undefined;
-  return {
-    hash,
-    name: def.displayProperties?.name || "Unknown",
-    ...(def.displayProperties?.icon ? { icon: def.displayProperties.icon } : {}),
-    ...(def.displayProperties?.description ? { description: def.displayProperties.description } : {}),
-  };
 }
 
 /**
@@ -143,7 +130,7 @@ export function armorDetails(
     const category =
       manifest.def("DestinyInventoryItemDefinition", socket.plugHash)?.plug?.plugCategoryIdentifier ?? "";
     if (category === ARMOR_STATS_PLUG_CATEGORY) continue;
-    const plug = plugInfo(manifest, socket.plugHash);
+    const plug = detailPlug(manifest, socket.plugHash);
     if (!plug || isPlaceholder(plug.name)) continue;
     if (category === ARMOR_ARCHETYPE_PLUG_CATEGORY) details.archetype ??= plug;
     else if (category === INTRINSIC_CATEGORY) details.intrinsics.push(plug);

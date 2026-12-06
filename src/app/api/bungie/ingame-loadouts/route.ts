@@ -8,8 +8,8 @@ import {
 } from "bungie-api-ts/destiny2";
 import { createBungieHttp } from "@/lib/bungie/http";
 import { bungieErrorResponse, notSignedIn } from "@/lib/bungie/equip-route";
+import { isBungieId } from "@/lib/bungie/ids";
 import {
-  isBungieId,
   parseSlotRequest,
   parseSnapshotRequest,
   toSlots,

@@ -5,6 +5,7 @@
 // settings, so those fields are stored at their defaults and ignored on load.
 //
 // Runtime imports are relative (not `@/`), matching selection-storage.ts.
+import { browserStorage } from "../browser-storage";
 import { SUBCLASSES, type Subclass } from "../armory/fragments";
 import { MAX_NAME_LENGTH, parseBuilderSnapshot, type BuilderSnapshot } from "../loadouts/types";
 
@@ -169,17 +170,9 @@ export function skippedNote(skipped: readonly string[]): string {
 
 // --- storage I/O (best-effort: a private-mode, quota or corrupt-data failure never throws) ---
 
-function storage(): Storage | undefined {
-  try {
-    return (globalThis as { localStorage?: Storage }).localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
 function read(key: string): string | null {
   try {
-    return storage()?.getItem(key) ?? null;
+    return browserStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -187,7 +180,7 @@ function read(key: string): string | null {
 
 /** Whether the value reached storage. */
 function write(key: string, value: unknown): boolean {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return false;
   try {
     s.setItem(key, JSON.stringify(value));

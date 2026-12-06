@@ -4,7 +4,7 @@
 // the module runs under vitest.
 import type { ArmorPiece } from "../armory/normalize";
 import { parseSlotIdentifiers, type SlotIdentifiers } from "../bungie/ingame-loadouts";
-import type { SavedLoadout } from "./types";
+import { isObj, type SavedLoadout } from "./types";
 
 /** One in-game slot and the saved loadout that goes into it. */
 export interface ActivitySetSlot {
@@ -32,8 +32,6 @@ export const MAX_ACTIVITY_SET_NAME_LENGTH = 60;
 const MAX_SLOT_INDEX = 31;
 const MAX_ID_LENGTH = 64;
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
 

@@ -13,9 +13,8 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Cancel01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import {
-  STAT_DISPLAY_ORDER,
+  STAT_COLS,
   STAT_LABELS,
-  STAT_ORDER,
 } from "@/lib/armory/stats";
 import { ChooseOutfit } from "@/components/loadouts/choose-outfit";
 import { StatGlyph } from "@/components/stat-glyph";
@@ -107,10 +106,6 @@ export interface LoadoutDetailsValues {
 
 
 const NO_FRAGMENTS: number[] = [];
-const STAT_COLS = STAT_DISPLAY_ORDER.map((key) => ({
-  key,
-  i: STAT_ORDER.indexOf(key),
-}));
 
 interface EditorProps {
   title: string;

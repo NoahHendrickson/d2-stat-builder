@@ -1,8 +1,6 @@
 import type { HttpClient, HttpClientConfig } from "bungie-api-ts/http";
 import { BUNGIE_API_KEY } from "./constants";
-
-/** PlatformErrorCodes.Success */
-const BUNGIE_SUCCESS = 1;
+import { BUNGIE_SUCCESS } from "./platform-response";
 
 interface BungieErrorBody {
   ErrorCode?: number;

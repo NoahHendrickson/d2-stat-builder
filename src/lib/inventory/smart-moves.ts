@@ -4,6 +4,8 @@
 // replacement equipped first; equipping an exotic swaps out another equipped exotic.
 // Planned against a simulated inventory (the moves laid over it one by one), so each
 // step is checked against the state the steps before it leave behind.
+import { TIER_EXOTIC } from "../armory/stats";
+import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import type { Annotations, ItemTag } from "./annotations";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "./build";
 import {
@@ -36,9 +38,6 @@ export interface SmartContext {
   spare?: string;
 }
 
-const TIER_EXOTIC = 6;
-/** TransferStatuses.NotTransferrable */
-const NOT_TRANSFERRABLE = 2;
 const WEAPON_BUCKETS = new Set<number>([BUCKETS.kinetic, BUCKETS.energy, BUCKETS.power]);
 const ARMOR_BUCKETS = new Set<number>([
   BUCKETS.helmet,

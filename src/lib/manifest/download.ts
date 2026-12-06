@@ -7,6 +7,8 @@ import type {
 } from "bungie-api-ts/destiny2";
 import { isFestivalMask } from "@/lib/armory/festival-masks";
 import { ARTIFACT_BUCKET } from "@/lib/armory/artifact-items";
+import { POSTMASTER_BUCKET } from "@/lib/bungie/constants";
+import { ITEM_TYPE_ARMOR, ITEM_TYPE_SUBCLASS } from "@/lib/bungie/item-state";
 import { setCachedTable } from "./db";
 import { projectItemDef, projectItemDefLean, type ItemDef } from "./item-def";
 import {
@@ -29,9 +31,7 @@ const BUNGIE_ROOT = "https://www.bungie.net";
 
 // DestinyItemType values the (huge) item table is filtered on.
 const ITEM_TYPE_NONE = 0;
-const ITEM_TYPE_ARMOR = 2;
 const ITEM_TYPE_MOD = 19;
-const ITEM_TYPE_SUBCLASS = 16;
 const ITEM_TYPE_CURRENCY = 1;
 const ITEM_TYPE_DUMMY = 20;
 
@@ -88,7 +88,6 @@ const MANAGER_BUCKETS = new Set([
  * the postmaster.
  */
 const UNDEFINED_BUCKET = 2422292810;
-const POSTMASTER_BUCKET = 215593132;
 
 function isGearPreview(def: DestinyInventoryItemDefinition): boolean {
   return (

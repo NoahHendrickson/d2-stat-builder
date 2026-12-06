@@ -41,8 +41,17 @@ export function outfitDraft(data: SavedLoadoutData, id?: string): OutfitDraft {
   };
 }
 
-/** A saved outfit as a draft. */
-export const savedOutfitDraft = (saved: SavedLoadout): OutfitDraft => outfitDraft(saved, saved.id);
+const savedDraftCache = new WeakMap<SavedLoadout, OutfitDraft>();
+
+/** A saved outfit as a draft (cached by `SavedLoadout` identity so memoized cards keep stable props). */
+export function savedOutfitDraft(saved: SavedLoadout): OutfitDraft {
+  let draft = savedDraftCache.get(saved);
+  if (!draft) {
+    draft = outfitDraft(saved, saved.id);
+    savedDraftCache.set(saved, draft);
+  }
+  return draft;
+}
 
 /** A shared or imported outfit as a new draft, with its own loadout id. */
 export function importedOutfitDraft(data: SavedLoadoutData): OutfitDraft {

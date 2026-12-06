@@ -5,11 +5,11 @@
 // Built lazily, item by item, the first time a search needs them.
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import type { Manifest } from "@/lib/manifest/load";
+import { ITEM_TYPE_WEAPON } from "../bungie/item-state";
 import type { InventoryItem } from "./build";
 import { finderPerkColumns, leftColumn, rightColumn } from "./perk-finder";
 import { weaponRoll } from "./weapon-details";
 
-const ITEM_TYPE_WEAPON = 3;
 const NONE: readonly string[] = [];
 /** A weapon's left and right trait columns, each the lower-case perk names it rolled. */
 export type TraitColumns = readonly [left: readonly string[], right: readonly string[]];

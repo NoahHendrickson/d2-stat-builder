@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createBungieHttp, BungieHttpError } from "@/lib/bungie/http";
-import { isBungieId, parseApplyTargets, parseEquipItems, parseSpares } from "@/lib/bungie/equip-route";
+import { parseApplyTargets, parseEquipItems, parseSpares } from "@/lib/bungie/equip-route";
+import { isBungieId } from "@/lib/bungie/ids";
 import {
   applyPlugTargets,
   summarize,

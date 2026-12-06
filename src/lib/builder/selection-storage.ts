@@ -5,7 +5,8 @@
 //
 // Runtime imports are relative (not `@/`) — the vitest runner has no `@/` alias, matching
 // the convention in normalize.ts / solve.ts.
-import { SUBCLASSES, type Subclass } from "../armory/fragments";
+import { browserStorage } from "../browser-storage";
+import { isSubclass, SUBCLASSES, type Subclass } from "../armory/fragments";
 import { parseRaidReqs, type RaidReqs } from "../armory/legacy-raids";
 import {
   DEFAULT_SET_FILTERS,
@@ -173,17 +174,6 @@ export function resolveExoticIndex(
 
 // --- storage I/O ---
 
-function storage(): Storage | undefined {
-  try {
-    return (globalThis as { localStorage?: Storage }).localStorage;
-  } catch {
-    // Reading `localStorage` itself can throw in sandboxed / privacy contexts.
-    return undefined;
-  }
-}
-
-const SUBCLASS_SET = new Set<string>(SUBCLASSES);
-
 function parseSetFilters(v: unknown): SetFilters {
   if (typeof v !== "object" || v === null) return DEFAULT_SET_FILTERS;
   const raw = v as Record<string, unknown>;
@@ -251,7 +241,7 @@ function parse(raw: string | null): PersistedSelections | null {
   const exoticPerks = parseExoticPerks(o.exoticPerks);
   // Optional (added after v1 shipped) — older stored blobs won't have it. Default OFF.
   const powerRange = parsePowerRange(o.powerRange);
-  if (typeof o.activeSubclass !== "string" || !SUBCLASS_SET.has(o.activeSubclass))
+  if (!isSubclass(o.activeSubclass))
     return null;
   if (typeof o.fragSel !== "object" || o.fragSel === null) return null;
 
@@ -357,7 +347,7 @@ function parseExoticPerks(v: unknown): [number | null, number | null] {
 
 /** Read the stored selections, or null if absent / unreadable / stale / corrupt. */
 export function loadSelections(): PersistedSelections | null {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return null;
   try {
     return parse(s.getItem(SELECTIONS_KEY));
@@ -368,7 +358,7 @@ export function loadSelections(): PersistedSelections | null {
 
 /** Persist the selections (best-effort — quota / security errors are swallowed). */
 export function saveSelections(sel: PersistedSelections): void {
-  const s = storage();
+  const s = browserStorage();
   if (!s) return;
   try {
     s.setItem(SELECTIONS_KEY, JSON.stringify(sel));

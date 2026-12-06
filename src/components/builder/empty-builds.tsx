@@ -8,8 +8,8 @@ import {
   ARMOR_SLOTS,
   SLOT_LABELS,
   STAT_DISPLAY_ORDER,
-  STAT_LABELS,
   STAT_ORDER,
+  statLabel,
 } from "@/lib/armory/stats";
 import { listAnd } from "@/lib/format-list";
 import { isSettledEmpty, type OverMaxCulprit } from "@/lib/optimizer/over-max";
@@ -51,8 +51,6 @@ export function EmptyBuilds({
   if (fix && fix.culprits.length > 0) return <OverMaxNotice fix={fix} stale={overMax === undefined} />;
   return <p className="text-muted-foreground text-sm">{emptyBuildsCopy(result, refinement)}</p>;
 }
-
-const statLabel = (stat: number) => STAT_LABELS[STAT_ORDER[stat]];
 
 /**
  * "Super can reach 122 with your other targets." With several culprits each one alone is

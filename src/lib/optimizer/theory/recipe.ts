@@ -2,6 +2,7 @@
  * From a scanned sum to cards: concrete mods and tunings, the rolls that make the sum,
  * and the owned pieces that can fill some of it.
  */
+import { popcount } from "../floors";
 import type { SetRequirement, StatArray } from "../types";
 import { clampStat, FREE, MAX_TUNINGS, NUM_SLOTS, NUM_STATS, STAT_CAP, UNIT } from "./feasibility";
 import { waysToMake, type TheorySpace, type Way } from "./space";
@@ -378,10 +379,4 @@ function seat(
     )
     .forEach((piece, i) => (piece.slot = open[i]));
   return [...(exoticPiece ? [exoticPiece] : []), ...legs].sort((a, b) => a.slot - b.slot);
-}
-
-function popcount(mask: number): number {
-  let n = 0;
-  for (let m = mask; m; m &= m - 1) n++;
-  return n;
 }

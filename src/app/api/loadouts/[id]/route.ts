@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { readUser } from "@/lib/bungie/session";
 import { getServerLoadoutStore } from "@/lib/loadouts/neon-store";
 import { parseSavedLoadoutData } from "@/lib/loadouts/types";
-import { isLoadoutId, notConfigured, storageError } from "@/lib/loadouts/api-responses";
+import { notConfigured, storageError } from "@/lib/loadouts/api-responses";
+import { isLoadoutId } from "@/lib/loadouts/types";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 
 type Ctx = { params: Promise<{ id: string }> };

@@ -1,7 +1,8 @@
 "use client";
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLatest } from "@/lib/use-latest";
 import { createValueStore } from "@/lib/value-store";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { currentCharacter, type InventoryItem, type ManagerInventory } from "@/lib/inventory/build";
@@ -61,10 +62,7 @@ export function ManagerView({
   membershipId: string | undefined;
 }) {
   const queryClient = useQueryClient();
-  const latest = useRef(inventory);
-  useEffect(() => {
-    latest.current = inventory;
-  }, [inventory]);
+  const latest = useLatest(inventory);
 
   const [menuStore] = useState(() => createValueStore<ItemDetailsTarget | null>(null));
   const [comparingStore] = useState(() => createValueStore<string | null>(null));
@@ -194,7 +192,7 @@ export function ManagerView({
         comparingStore.set(item.name);
       },
     };
-  }, [queryClient, membershipId, menuStore, comparingStore]);
+  }, [queryClient, membershipId, menuStore, comparingStore, latest]);
 
   const closeMenu = useCallback(() => menuStore.set(null), [menuStore]);
   const closeCompare = useCallback(() => comparingStore.set(null), [comparingStore]);

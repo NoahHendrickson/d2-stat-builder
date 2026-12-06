@@ -7,8 +7,8 @@ import {
   CLASS_NAMES,
   STAT_DISPLAY_ORDER,
   STAT_ORDER,
+  statLabel,
 } from "@/lib/armory/stats";
-import { statLabel } from "@/lib/armor-table/sort";
 import { Badge } from "@/components/ui/badge";
 import { ArmorRowButtons, ArmorRowMenu } from "@/components/armor-table/armor-row-actions";
 import { usePhoneWidth } from "@/lib/use-min-width";

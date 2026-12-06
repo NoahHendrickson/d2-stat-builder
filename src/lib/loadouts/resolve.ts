@@ -11,7 +11,7 @@ import { ARMOR_BUCKETS, ARMOR_SLOTS, type ArmorSlot } from "../armory/stats";
 import { WEAPON_BUCKETS, WEAPON_SLOTS, type LoadoutWeapon, type WeaponSlot } from "../armory/weapons";
 import { ARTIFACT_BUCKET } from "../armory/artifact-items";
 import type { DimLoadout, DimLoadoutItem } from "../dim/loadout-link";
-import { ABILITY_KINDS, ASPECT_SOCKET_COUNT, FRAGMENT_SOCKET_COUNT, FRAGMENT_SOCKET_START, SUPER_SOCKET_COUNT, aspectSocketStart, subclassFromItemHash, type AbilityKind } from "../dim/subclasses";
+import { ABILITY_KINDS, ASPECT_SOCKET_COUNT, FRAGMENT_SOCKET_COUNT, FRAGMENT_SOCKET_START, SUBCLASS_FAKE_ID, SUPER_SOCKET_COUNT, aspectSocketStart, subclassFromItemHash, type AbilityKind } from "../dim/subclasses";
 import { abilitySocketIndex, selectedSubclassPlugs } from "./subclass";
 
 /** The manifest access this module needs (keeps tests free of a full Manifest). */
@@ -93,9 +93,6 @@ export interface ResolvedLoadout {
    */
   actionable: boolean;
 }
-
-/** D2ArmorPicker / DIM convention: the fragments carrier uses this fake instance id. */
-const SUBCLASS_FAKE_ID = "12345";
 
 export function resolveLoadout(
   loadout: DimLoadout,

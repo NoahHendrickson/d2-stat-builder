@@ -1,4 +1,5 @@
 import { openDB, type IDBPDatabase } from "idb";
+import { whenIdle } from "../when-idle";
 import type { Armory } from "./fetch";
 
 /**
@@ -64,12 +65,6 @@ export async function writeArmoryCache(
 // dropped, so a write queued just before sign-out can't repopulate the store after it.
 let generation = 0;
 
-/** Run `fn` when the browser is idle. */
-const whenIdle = (fn: () => void): void => {
-  if (typeof requestIdleCallback === "function") requestIdleCallback(() => fn(), { timeout: 5000 });
-  else setTimeout(fn, 1000);
-};
-
 /**
  * Persist `entry` in idle time (the write is a structured clone of the whole armory,
  * so it must not land in the middle of the first render) — unless the store was
@@ -77,10 +72,14 @@ const whenIdle = (fn: () => void): void => {
  */
 export function persistArmoryWhenIdle(membershipId: string, entry: ArmoryCacheEntry): void {
   const queuedIn = generation;
-  whenIdle(() => {
-    if (generation !== queuedIn) return;
-    void writeArmoryCache(membershipId, entry);
-  });
+  whenIdle(
+    () => {
+      if (generation !== queuedIn) return;
+      void writeArmoryCache(membershipId, entry);
+    },
+    5000,
+    1000,
+  );
 }
 
 export async function clearArmoryCache(): Promise<void> {

@@ -18,8 +18,6 @@ export const APP_THEMES = [
 
 export type AppThemeId = (typeof APP_THEMES)[number]["id"];
 
-export { DEFAULT_APP_THEME };
-
 // Same module-store shape as site-icon: the server and the hydrating render see the
 // default, then the client snapshot reads localStorage; other tabs follow via `storage`.
 let themeValue: AppThemeId | null = null;
