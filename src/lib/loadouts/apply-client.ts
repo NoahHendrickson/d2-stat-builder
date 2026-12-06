@@ -436,7 +436,7 @@ async function streamApply({
   };
   const session = showCard
     ? beginApplyProgress(
-        { name, batch, steps, skipped },
+        { name, action: "apply", batch, steps, notes: skipped },
         requestCancel,
       )
     : 0;

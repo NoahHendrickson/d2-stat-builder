@@ -135,6 +135,22 @@ test("settledOps drops done ops the profile reflects, or that are too old", () =
   expect(settledOps(base, ops, 1000 + OP_TTL_MS + 1).has(1)).toBe(true);
 });
 
+test("settledOps: equipping an item after it landed still settles its move", () => {
+  const ops = [
+    op("t-eq", { kind: "character", characterId: "T" }, { id: 1, status: "done", at: 1000 }),
+    op("t-1", { kind: "character", characterId: "T", equipped: true }, { id: 2, status: "done", at: 1000 }), // not worn yet
+  ];
+  expect([...settledOps(inventory(), ops, 2000)]).toEqual([1]);
+});
+
+test("settledOps: an item's earlier moves go with its latest, so they can't put it back", () => {
+  const there = op("t-1", { kind: "vault" }, { id: 1, status: "done", at: 1000 });
+  const back = { kind: "character", characterId: "T" } as const;
+  expect([...settledOps(inventory(), [there, op("t-1", back, { id: 2, status: "done", at: 1000 })], 2000)].sort()).toEqual([1, 2]);
+  // Still on its way back: the vault move stays until that's done.
+  expect(settledOps(inventory(), [there, op("t-1", back, { id: 2, status: "pending", at: 1000 })], 2000).size).toBe(0);
+});
+
 test("moveOptions lists pulls, sends, and equips with reasons for the blocked ones", () => {
   const inv = inventory();
   const at = (key: string) => locate(inv, key)!;

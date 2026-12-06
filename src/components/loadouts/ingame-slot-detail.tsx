@@ -19,6 +19,7 @@ import {
   type SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
+import type { GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { inGameSlotAsLoadout } from "@/lib/loadouts/ingame-import";
 import { resolveLoadout } from "@/lib/loadouts/resolve";
 import type { SavedLoadout } from "@/lib/loadouts/types";
@@ -31,6 +32,7 @@ import {
   usePreviewLoadout,
   type GearLookups,
 } from "@/components/loadouts/loadout-preview-frame";
+import { MoveGearButton } from "@/components/loadouts/move-gear-button";
 import { EmptySlotIcon, LOADOUT_SLOT_CLASS } from "@/components/loadouts/loadout-weapons-editor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -120,6 +122,8 @@ export function CurrentSlotDetail({
   onCustomize,
   onReplace,
   onCopy,
+  moveTarget,
+  onMoveGear,
   onDelete,
   ...lookups
 }: GearLookups & {
@@ -132,6 +136,8 @@ export function CurrentSlotDetail({
   onCustomize: () => void;
   onReplace: () => void;
   onCopy: () => void;
+  moveTarget: GearMoveTarget;
+  onMoveGear: () => void;
   onDelete: () => void;
 }) {
   const { manifest } = lookups;
@@ -194,6 +200,14 @@ export function CurrentSlotDetail({
             <HugeiconsIcon icon={Copy01Icon} aria-hidden />
             Copy to Conflux
           </Button>
+          <MoveGearButton
+            target={moveTarget}
+            classType={classType}
+            size="xs"
+            className={ACTION_CLASS}
+            onClick={onMoveGear}
+            disabled={disabled}
+          />
           <TooltipLabel label="Delete from the game">
             <Button
               size="icon"

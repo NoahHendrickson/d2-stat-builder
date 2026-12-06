@@ -154,7 +154,10 @@ export function moveProblem(
  * applying one the profile already reflects changes nothing; ops for items that no
  * longer exist are skipped.
  */
-export function applyMoves(inv: ManagerInventory, ops: readonly MoveOp[]): ManagerInventory {
+export function applyMoves(
+  inv: ManagerInventory,
+  ops: readonly Pick<MoveOp, "itemKey" | "to">[],
+): ManagerInventory {
   if (ops.length === 0) return inv;
   const next: ManagerInventory = {
     ...inv,
@@ -176,6 +179,14 @@ export function applyMoves(inv: ManagerInventory, ops: readonly MoveOp[]): Manag
     place_(next, item, place, op.to);
   }
   return next;
+}
+
+/** The inventory once planned `steps` have run, for planning what comes after them. */
+export function applySteps(
+  inv: ManagerInventory,
+  steps: readonly { item: InventoryItem; to: Landing }[],
+): ManagerInventory {
+  return applyMoves(inv, steps.map((s) => ({ itemKey: s.item.key, to: s.to })));
 }
 
 function remove(inv: ManagerInventory, item: InventoryItem, place: Place) {
@@ -218,13 +229,28 @@ function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Lan
   c.inventory[bucket]?.sort(compareItems);
 }
 
-/** Done ops the profile now reflects (or that are too old to trust) — safe to forget. */
+/** Already on that character (equipped or not) or in the vault. */
+export function isThere(at: Place, to: Landing): boolean {
+  return to.kind === "vault"
+    ? at.kind === "vault"
+    : at.kind === "character" && at.characterId === to.characterId;
+}
+
+/**
+ * Done ops the profile now reflects (or that are too old to trust) — safe to forget. An
+ * item that landed unequipped may have been equipped since, so anywhere on that character
+ * will do. An item's earlier ops go with its latest one: on their own they'd put it back.
+ */
 export function settledOps(base: ManagerInventory, ops: readonly MoveOp[], now: number): Set<number> {
   const out = new Set<number>();
-  for (const op of ops) {
+  const arrived = new Set<string>();
+  for (const op of [...ops].reverse()) {
     if (op.status !== "done") continue;
-    const found = locate(base, op.itemKey);
-    if (!found || isAt(found.place, op.to) || now - op.at > OP_TTL_MS) out.add(op.id);
+    const place = locate(base, op.itemKey)?.place;
+    const equips = op.to.kind === "character" && op.to.equipped;
+    const reflected = !place || (equips ? isAt : isThere)(place, op.to);
+    if (reflected) arrived.add(op.itemKey);
+    if (arrived.has(op.itemKey) || now - op.at > OP_TTL_MS) out.add(op.id);
   }
   return out;
 }

@@ -11,7 +11,7 @@ import type { InventoryItem, ManagerCharacter, ManagerInventory } from "./build"
 import {
   CHARACTER_SLOTS,
   MOVABLE_BUCKETS,
-  applyMoves,
+  applySteps,
   characterName,
   locate,
   moveProblem,
@@ -136,7 +136,7 @@ export function planSmartMove(
     if (problem) throw new PlanError(problem);
     steps.push(step);
     busy.add(step.item.key);
-    sim = applyMoves(sim, [{ id: -1, itemKey: step.item.key, to: step.to, status: "pending", at: 0 }]);
+    sim = applySteps(sim, [step]);
   };
   const where = (i: InventoryItem): Place => locate(sim, i.key)!.place;
   const movable = (i: InventoryItem) =>

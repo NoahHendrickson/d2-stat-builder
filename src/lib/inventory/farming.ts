@@ -3,7 +3,7 @@
 // which items go to the vault; the manager runs the plans after each profile refresh.
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import type { ManagerInventory } from "./build";
-import { CHARACTER_SLOTS, MOVABLE_BUCKETS, applyMoves, locate } from "./moves";
+import { CHARACTER_SLOTS, MOVABLE_BUCKETS, applySteps, locate } from "./moves";
 import { keepScore, planSmartMove, type MoveStep, type SmartContext } from "./smart-moves";
 
 /** A pass never plans more than this many moves (a full vault can't take more anyway). */
@@ -35,10 +35,7 @@ export function farmingPlans(
       const plan = planSmartMove(sim, pick, locate(sim, pick.key)!.place, { kind: "vault" }, context);
       if (!plan.ok) break;
       plans.push(plan.steps);
-      sim = applyMoves(
-        sim,
-        plan.steps.map((s) => ({ id: -1, itemKey: s.item.key, to: s.to, status: "pending" as const, at: 0 })),
-      );
+      sim = applySteps(sim, plan.steps);
     }
   }
   return plans;

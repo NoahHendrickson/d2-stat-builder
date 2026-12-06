@@ -203,7 +203,6 @@ export const SavedOutfitCard = memo(function SavedOutfitCard({
   shaderToAll,
   hasCharacter,
   applying,
-  busy,
   blocked,
   onCommit,
   onCopyFromEquipped,
@@ -221,7 +220,6 @@ export const SavedOutfitCard = memo(function SavedOutfitCard({
   shaderToAll: ShaderToAll;
   hasCharacter: boolean;
   applying: boolean;
-  busy: boolean;
   blocked: string | undefined;
   onCommit: (id: string, next: OutfitDraft) => void;
   onCopyFromEquipped: (id: string, draft: OutfitDraft) => void;
@@ -246,7 +244,7 @@ export const SavedOutfitCard = memo(function SavedOutfitCard({
           className="flex-1"
           aria-label={`Apply ${outfit.loadout.name}`}
           onClick={() => onApply(data, outfit.id)}
-          disabled={busy || blocked !== undefined}
+          disabled={blocked !== undefined}
           title={blocked}
         >
           {applying && (

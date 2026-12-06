@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-06",
+    changes: [
+      "Loadouts: move all the gear in an activity set or in-game loadout to your character without equipping it, on the In-game tab.",
+    ],
+  },
+  {
     date: "2026-12-03",
     changes: [
       "Faster page loads, scrolling, filtering, and hover interactions across Stat optimizer, Weapon search, Items, Armor table, Loadouts, and Farm list.",

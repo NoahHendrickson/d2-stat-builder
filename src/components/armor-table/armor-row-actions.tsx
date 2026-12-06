@@ -22,6 +22,7 @@ import {
   postEquipRequest,
   vaultedNote,
 } from "@/lib/bungie/equip-client";
+import { runGearJob, useGearBlocked } from "@/lib/loadouts/gear-job";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -127,12 +128,14 @@ function useArmorRowActions({ piece, characters, onDone, provisional = false, ta
   const target = lastPlayedCharacter(characters, piece.classType);
   const toggleTag = (t: ItemTag) => setTag([piece.instanceId], tag === t ? undefined : t);
   const refreshing = provisional ? "Refreshing your gear from Bungie…" : null;
+  const busyLabel = useGearBlocked("piece") ?? null;
   const reasons: Record<Action, string | null> = {
-    move: refreshing ?? moveDisabledReason(piece, target),
-    equip: refreshing ?? equipDisabledReason(piece, target),
+    move: refreshing ?? moveDisabledReason(piece, target) ?? busyLabel,
+    equip: refreshing ?? equipDisabledReason(piece, target) ?? busyLabel,
   };
 
-  const run = async (action: Action) => {
+  const run = (action: Action) => runGearJob({ kind: "piece" }, () => send(action));
+  const send = async (action: Action) => {
     if (!target || busy) return;
     setBusy(action);
     const className = CLASS_NAMES[piece.classType] ?? "character";

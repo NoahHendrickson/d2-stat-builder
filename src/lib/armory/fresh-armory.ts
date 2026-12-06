@@ -9,17 +9,16 @@ const FRESH_PROFILE_WAIT_MS = 1500;
 const CLOCK_SLACK_MS = 2000;
 
 /**
- * The armory re-read from Bungie before acting on gear: the page's copy can be minutes
+ * Re-read the profile from Bungie before acting on gear: the page's copy can be minutes
  * old. Bungie can serve a cached profile for a few seconds after gear moves, so with a
  * `since` (epoch ms) it waits briefly for one minted after then; 0 takes the first read.
- * Falls back to the newest one read, then to `fallback`.
+ * Resolves to the newest armory read, or undefined when every read failed.
  */
-export async function freshArmory(
+export async function rereadProfile(
   refresh: () => Promise<RefreshResult>,
   since: number,
-  fallback: Armory,
-): Promise<Armory> {
-  let latest = fallback;
+): Promise<Armory | undefined> {
+  let latest: Armory | undefined;
   for (let i = 0; i < FRESH_PROFILE_TRIES; i++) {
     const result = await refresh().catch(() => undefined);
     if (result?.data) {
@@ -29,4 +28,13 @@ export async function freshArmory(
     if (i < FRESH_PROFILE_TRIES - 1) await sleep(FRESH_PROFILE_WAIT_MS);
   }
   return latest;
+}
+
+/** rereadProfile's armory, or `fallback` when every read failed. */
+export async function freshArmory(
+  refresh: () => Promise<RefreshResult>,
+  since: number,
+  fallback: Armory,
+): Promise<Armory> {
+  return (await rereadProfile(refresh, since)) ?? fallback;
 }

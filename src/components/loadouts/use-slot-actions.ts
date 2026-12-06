@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import type { Manifest } from "@/lib/manifest/load";
@@ -9,6 +8,7 @@ import type {
   InGameLoadoutSlot,
   SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
+import { runGearJob } from "@/lib/loadouts/gear-job";
 import { inGameImportName } from "@/lib/loadouts/ingame-import";
 import {
   clearInGameSlots,
@@ -30,7 +30,6 @@ export function useSlotActions({
   weaponMap,
   manifest,
   provisional,
-  blocked,
   onArmoryChanged,
 }: {
   armory: Armory;
@@ -40,16 +39,13 @@ export function useSlotActions({
   weaponMap: Parameters<typeof resolveLoadout>[3];
   manifest: Manifest;
   provisional: boolean;
-  /** An activity set is being applied. */
-  blocked: boolean;
   onArmoryChanged: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [applying, setApplying] = useState(false);
 
   /** Equip a saved loadout and save it into a slot (see saveLoadoutInGame). */
   const saveToSlot = async (saved: SavedLoadout, choice: InGameSlotChoice) => {
-    if (!character || provisional || applying || blocked) return;
+    if (!character || provisional) return;
     const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
     if (!resolved.actionable) {
       toast.warning(
@@ -58,23 +54,22 @@ export function useSlotActions({
       );
       return;
     }
-    setApplying(true);
     try {
-      const outcome = await saveLoadoutInGame({
-        saved,
-        resolved,
-        character,
-        armory: armory.pieces,
-        weapons: armory.weapons,
-        manifest,
-        queryClient,
-        choice,
-      });
+      const outcome = await runGearJob({ kind: "equip" }, () =>
+        saveLoadoutInGame({
+          saved,
+          resolved,
+          character,
+          armory: armory.pieces,
+          weapons: armory.weapons,
+          manifest,
+          queryClient,
+          choice,
+        }),
+      );
       if (outcome) onArmoryChanged();
     } catch {
       toast.error("Apply failed — check your connection and try again");
-    } finally {
-      setApplying(false);
     }
     rereadInGameSlots(queryClient, character.id);
   };
@@ -107,5 +102,5 @@ export function useSlotActions({
     else toast.success(`Deleted ${name}`);
   };
 
-  return { applying, saveToSlot, customizeSlot, deleteSlot };
+  return { saveToSlot, customizeSlot, deleteSlot };
 }
