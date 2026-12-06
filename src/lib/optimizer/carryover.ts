@@ -13,8 +13,6 @@ import type {
   SetRequirement,
 } from "./types";
 
-export type { CeilingCarry };
-
 /**
  * Compile-time exhaustiveness pins for every type the same-query comparator walks
  * field-by-field. Each `satisfies Record<keyof T, true>` fails to compile the moment a

@@ -10,7 +10,6 @@ import type { GroupKey, ItemGroup, TileSize } from "./view-settings";
 export const TILE_FOOTER_PX = 16;
 /** A large tile: a 1px frame round a 58px icon over its label bar. */
 export const TILE_WIDTH_PX = 60;
-export const TILE_HEIGHT_PX = TILE_WIDTH_PX + TILE_FOOTER_PX;
 /** Between tiles, across and down. */
 export const TILE_GAP_PX = 8;
 /** Between a group's marker and its tiles. */

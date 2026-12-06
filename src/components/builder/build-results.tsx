@@ -67,7 +67,7 @@ import type {
   RefinementState,
 } from "@/lib/optimizer/types";
 
-export type { DimSubclassInput, GetBuilderState } from "@/components/builder/build-actions";
+export type { GetBuilderState } from "@/components/builder/build-actions";
 
 const MAX_SHOWN = 50;
 export { MAX_SHOWN };

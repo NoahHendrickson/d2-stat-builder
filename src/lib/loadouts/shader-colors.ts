@@ -131,11 +131,6 @@ export function colorsForPrefix(word: string): ShaderColor[] {
   return [...out];
 }
 
-/** Does this shader show `color` (from shader-colors.json)? */
-export function shaderHasColor(hash: number, color: ShaderColor): boolean {
-  return tagSetFor(hash)?.has(color) ?? false;
-}
-
 /** Pre-parsed word + color-prefix list for matching many shaders against one search query. */
 export function compileShaderQuery(query: string): readonly { word: string; colors: ShaderColor[] }[] {
   return query

@@ -73,8 +73,6 @@ export const ABILITY_LABELS: Record<AbilityKind, string> = {
   melee: "Melee",
   grenade: "Grenade",
 };
-/** Super + class ability + movement + melee + grenade. */
-export const ABILITY_SOCKET_COUNT = ABILITY_KINDS.length;
 
 /**
  * Strand class abilities and jumps reuse Stasis icon files (`iconHash` points at

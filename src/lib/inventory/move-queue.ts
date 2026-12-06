@@ -12,8 +12,8 @@ import { profileKey } from "@/lib/armory/keys";
 import type { MoveDestination, MoveSource } from "@/lib/bungie/move-plan";
 import type { MoveResult } from "@/lib/bungie/move-server";
 import { createValueStore } from "@/lib/value-store";
-import type { InventoryItem, ManagerInventory } from "./build";
-import { moveProblem, type Landing, type MoveOp, type Place } from "./moves";
+import type { InventoryItem } from "./build";
+import type { Landing, MoveOp, Place } from "./moves";
 
 export const moveOps = createValueStore<readonly MoveOp[]>([]);
 
@@ -59,25 +59,6 @@ const recent = new Map<string, number>();
 export function recentlyMoved(now = Date.now()): Set<string> {
   for (const [key, at] of recent) if (now - at > RECENT_MS) recent.delete(key);
   return new Set(recent.keys());
-}
-
-/**
- * Move `item` from `place` to `to`: checked locally first (a refusal is a toast and
- * nothing moves), then shown moved straight away and queued for Bungie.
- */
-export function requestMove(
-  inventory: ManagerInventory,
-  item: InventoryItem,
-  place: Place,
-  to: Landing,
-  ctx: MoveContext,
-): void {
-  const problem = moveProblem(inventory, item, place, to);
-  if (problem) {
-    toast.error(`Can't move ${item.name}`, problem);
-    return;
-  }
-  void requestMoves([{ item, place, to }], ctx);
 }
 
 /** How a queued move went: `title` and `message` say what failed. */

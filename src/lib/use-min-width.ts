@@ -46,14 +46,6 @@ export function useMinWidth(minWidth: number): boolean {
   return useMediaQuery(minWidthQuery(minWidth));
 }
 
-/**
- * The viewport is at least `minWidth` px wide, read now. For effects: there `useMinWidth`
- * may still hold the hydration snapshot (`false`) on a fresh load.
- */
-export function matchesMinWidth(minWidth: number): boolean {
-  return window.matchMedia(minWidthQuery(minWidth)).matches;
-}
-
 /** Tailwind `md`: below it, pages lay out for phones (the `max-md:` classes). */
 export const PHONE_MAX_PX = 768;
 

@@ -32,8 +32,6 @@ import {
   type StatArray,
 } from "./stats";
 
-export type { ArmorSocketKind } from "./stats";
-
 // Plug categories whose stat contributions are stripped to recover the base roll.
 // NOTE: masterwork is deliberately NOT here — on Armor 3.0 its manifest bonus (+5 to all
 // six) doesn't match the game (archetype stats are fixed/capped), so subtracting it

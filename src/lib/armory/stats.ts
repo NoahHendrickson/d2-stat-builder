@@ -105,9 +105,6 @@ export function plugKindForCategory(cat: string): ArmorSocketKind | undefined {
   return undefined;
 }
 
-/** Directional tuning: +5 to the piece's tuned stat, −5 to a chosen other stat, 0 energy. */
-export const DIRECTIONAL_TUNING_BONUS = 5;
-
 /** Balanced Tuning plug item hash (verified against the live manifest). */
 export const BALANCED_TUNING_PLUG_HASH = 3122197216;
 

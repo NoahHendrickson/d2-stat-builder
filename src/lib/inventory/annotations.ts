@@ -108,10 +108,6 @@ export function setTag(instanceIds: readonly string[], tag: ItemTag | undefined)
   write(updateAnnotations(annotationsStore.get(), instanceIds, { tag }));
 }
 
-export function setNotes(instanceId: string, notes: string) {
-  write(updateAnnotations(annotationsStore.get(), [instanceId], { notes }));
-}
-
 /** One item's annotation; re-renders only when that item's entry changes. */
 export function useAnnotation(instanceId: string | undefined): Annotation | undefined {
   const get = () => (instanceId ? annotationsStore.get()[instanceId] : undefined);
