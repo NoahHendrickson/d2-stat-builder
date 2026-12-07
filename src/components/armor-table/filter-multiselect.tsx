@@ -203,7 +203,7 @@ export function FilterMultiselectPanel<V extends string | number>({
             <DropdownMenuLabel>Pinned</DropdownMenuLabel>
             {partition.pinned.map(renderOption)}
           </DropdownMenuGroup>
-          <DropdownMenuSeparator />
+          {rest.length > 0 && <DropdownMenuSeparator />}
         </>
       )}
       {rest.map(renderOption)}
