@@ -19,19 +19,28 @@ const FILTER_EMPTY: Record<Exclude<FarmFilter, "all">, string> = {
   obtained: "Nothing obtained yet.",
 };
 
+/** A panel's own filters, on top of the header's: they only change which cards show. */
+export interface FarmPanelFilters<E extends FarmEntry> {
+  /** The menus and their Clear all, in a row under the header. */
+  controls: ReactNode;
+  matches: (entry: E) => boolean;
+}
+
 /**
  * One half of the page, armor or weapons, in Weapon search's card: new drops, then what's
  * still waiting, then the record of what's been kept. The header's filter narrows it to
- * what's waiting or what's been obtained.
+ * what's waiting or what's been obtained, and the panel's own filters narrow that.
  */
 export function FarmPanel<E extends FarmEntry>({
   title,
   entries,
+  filters,
   empty,
   renderCard,
 }: {
   title: string;
   entries: E[];
+  filters?: FarmPanelFilters<E>;
   /** Shown when nothing's been added. */
   empty: ReactNode;
   renderCard: (entry: E) => ReactNode;
@@ -40,12 +49,13 @@ export function FarmPanel<E extends FarmEntry>({
   const dropped = entries.filter((e) => e.obtained && !isFarmDone(e));
   const waiting = entries.filter((e) => !e.obtained);
   const kept = entries.filter(isFarmDone).sort((x, y) => y.obtained!.doneAt! - x.obtained!.doneAt!);
-  const groups = [
+  const inTab = [
     { title: "Dropped", list: filter === "waiting" ? [] : dropped },
     { title: "Waiting", list: filter === "obtained" ? [] : waiting },
     { title: "Obtained", list: filter === "waiting" ? [] : kept },
   ];
-  const shown = groups.some((g) => g.list.length > 0);
+  const groups = filters ? inTab.map((g) => ({ ...g, list: g.list.filter(filters.matches) })) : inTab;
+  const hasCards = (list: typeof inTab) => list.some((g) => g.list.length > 0);
   return (
     <DetailCard className="min-w-0 pt-[7px]">
       <DetailSection
@@ -75,16 +85,24 @@ export function FarmPanel<E extends FarmEntry>({
       >
         {entries.length === 0 ? (
           empty
-        ) : shown ? (
-          <div className="flex flex-col gap-4">
-            {groups.map((g) => (
-              <FarmGroup key={g.title} title={g.title} count={g.list.length}>
-                {g.list.map(renderCard)}
-              </FarmGroup>
-            ))}
-          </div>
         ) : (
-          <p className="text-muted-foreground text-sm">{FILTER_EMPTY[filter as keyof typeof FILTER_EMPTY]}</p>
+          <div className="flex flex-col gap-4">
+            {filters?.controls}
+            {hasCards(groups) ? (
+              groups.map((g) => (
+                <FarmGroup key={g.title} title={g.title} count={g.list.length}>
+                  {g.list.map(renderCard)}
+                </FarmGroup>
+              ))
+            ) : filters && hasCards(inTab) ? (
+              <p className="text-muted-foreground text-sm">
+                No {filter === "all" ? "" : `${filter} `}
+                {title.toLowerCase()} matches your filters.
+              </p>
+            ) : (
+              <p className="text-muted-foreground text-sm">{FILTER_EMPTY[filter as keyof typeof FILTER_EMPTY]}</p>
+            )}
+          </div>
         )}
       </DetailSection>
     </DetailCard>

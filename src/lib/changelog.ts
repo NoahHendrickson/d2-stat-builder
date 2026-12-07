@@ -12,6 +12,10 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-07",
+    changes: ["Farm list: filter your armor by set, slot, class, and archetype."],
+  },
+  {
     date: "2026-12-06",
     changes: [
       "Loadouts: applying an activity set on the In-game tab runs faster, skips slots that already match, and shows live slot progress.",

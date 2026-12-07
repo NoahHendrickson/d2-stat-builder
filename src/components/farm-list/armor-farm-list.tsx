@@ -2,6 +2,7 @@
 
 import { memo, useMemo } from "react";
 import { ArmorThumb } from "@/components/armor-thumb";
+import { useArmorFarmFilters } from "@/components/farm-list/armor-farm-filters";
 import { FarmCard, FarmEmpty, FarmField, FarmPanel, farmDate } from "@/components/farm-list/farm-list-card";
 import { ObtainedActions, RemoveButton } from "@/components/farm-list/farm-list-actions";
 import { StatGlyph } from "@/components/stat-glyph";
@@ -44,10 +45,12 @@ export function ArmorFarmPanel({
         out[key] = manifest.def("DestinyStatDefinition", STAT_HASHES[key])?.displayProperties?.icon;
     return out;
   }, [manifest]);
+  const filters = useArmorFarmFilters(entries, manifest);
   return (
     <FarmPanel
       title="Armor"
       entries={entries}
+      filters={filters}
       empty={
         <FarmEmpty title="No armor yet" href="/" action="Open Stat optimizer">
           Pick a set bonus, then add the pieces you need from Theoretical Builds or a Dream build.

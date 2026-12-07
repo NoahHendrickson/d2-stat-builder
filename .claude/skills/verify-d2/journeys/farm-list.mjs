@@ -439,4 +439,34 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await shot("armor-filtered");
     log(await page.evalJs(`[...document.querySelectorAll("section[aria-label=Armor] [data-entry]")].map(r => r.innerText.replace(/\\s+/g, " ")).join(" // ")`));
   });
+
+  await step("armor-filters: set and archetype narrow the armor with the header's filter, weapons stay", async () => {
+    const ARMOR = { css: 'section[aria-label="Armor"]' };
+    const armorCards = { css: 'section[aria-label="Armor"] [data-entry]' };
+    const weaponCards = { css: 'section[aria-label="Weapons"] [data-entry]' };
+    const choose = async (menu, option) => {
+      await page.click({ role: "button", name: menu }, { within: ARMOR });
+      await page.click({ role: "menuitemcheckbox", name: option });
+      await page.press("Escape");
+      await page.waitFor({ role: "menu" }, { gone: true });
+    };
+    await page.click({ role: "tab", name: "All" }, { within: ARMOR });
+    await page.waitFor({ css: 'section[aria-label="Armor"] [data-group="waiting"]' });
+    const all = await page.count(armorCards);
+    const weapons = await page.count(weaponCards);
+    const writes = stub.writes().length;
+    await choose("Set: All sets", /^TM Custom/);
+    await choose("Archetype: All archetypes", "Brawler");
+    await page.waitFor(async () => (await page.count(armorCards)) < all);
+    expect(/TM Custom/.test(await page.text(armorCards)), "the TM Custom Brawler record is what's left");
+    await shot("armor-set-filter");
+    await page.click({ role: "tab", name: "Waiting" }, { within: ARMOR });
+    await page.waitForText(/No waiting armor matches your filters/, { within: ARMOR });
+    await shot("armor-filters-empty");
+    await page.click({ role: "tab", name: "All" }, { within: ARMOR });
+    await page.click({ role: "button", name: "Clear all" }, { within: ARMOR });
+    await page.waitFor(async () => (await page.count(armorCards)) === all);
+    expect((await page.count(weaponCards)) === weapons, "the weapons never changed");
+    expect(stub.writes().length === writes, "filtering sent no writes");
+  });
 }
