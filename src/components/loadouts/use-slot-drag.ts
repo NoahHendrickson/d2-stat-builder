@@ -109,7 +109,10 @@ export function useSlotDrag(onMove: ((from: number, to: number) => void) | undef
         if (p && to !== undefined) onMove?.(p.from, to);
       },
       onPointerCancel: end,
-      onLostPointerCapture: end,
+      onLostPointerCapture: (e: PointerEvent<HTMLElement>) => {
+        // A pen's press is held by its tile until the grid takes it; that isn't the end.
+        if (e.target === e.currentTarget) end();
+      },
       // The emblems are images, which the browser would otherwise drag itself.
       onDragStart: (e: { preventDefault: () => void }) => {
         if (onMove) e.preventDefault();
