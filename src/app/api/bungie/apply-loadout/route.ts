@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import { createBungieHttp, BungieHttpError } from "@/lib/bungie/http";
 import { parseApplyTargets, parseEquipItems, parseSpares } from "@/lib/bungie/equip-route";
 import { isBungieId } from "@/lib/bungie/ids";
+import { parseSnapshotRequest, type SnapshotRequest } from "@/lib/bungie/ingame-loadouts";
 import {
   applyPlugTargets,
+  rereadMissingLiveItems,
+  startApplyLiveData,
   summarize,
   type PlugOutcome,
   type PlugSummary,
@@ -15,17 +18,19 @@ import {
   stageAndEquip,
   type ApplyStreamEvent,
 } from "@/lib/bungie/equip-server";
+import { snapshotAfterApply } from "@/lib/bungie/snapshot-after-apply";
 import { getValidAccessToken, readUser } from "@/lib/bungie/session";
 import { rejectCrossSite } from "@/lib/http/same-origin";
+import { watchApplyCancel } from "@/lib/loadouts/apply-cancel";
 import { isApplyCancelled, isApplyId } from "@/lib/loadouts/apply-cancel-store";
 
 /**
  * A full apply is long: up to 11 items × (2 vault hops + up to 3 spares vaulted, each
- * followed by a retry) transfers at 150 ms spacing, plus a character-inventory read
- * when the live fallback runs, then one batch of parallel item reads (each target item's
- * live sockets), then every plug one at a time. Bungie often takes ~2 s
- * to answer each plug insert, so a big loadout (armor mods, subclass, artifact) runs
- * well past a minute. At 60 s Vercel killed the stream mid-way and the last mods were
+ * followed by a retry) transfers at 110 ms start-to-start spacing, overlapped with
+ * parallel live-socket reads (missing items re-read after staging), plus a character-
+ * inventory read when the live fallback runs, then every plug one at a time. Bungie often
+ * takes ~2 s to answer each plug insert, so a big loadout (armor mods, subclass, artifact)
+ * runs well past a minute. At 60 s Vercel killed the stream mid-way and the last mods were
  * never sent (10 of 49 production applies on 2026-10-31/11-01). 300 s is within the
  * Pro plan's Fluid limit, and the time is spent waiting on Bungie, so it costs little.
  */
@@ -34,9 +39,12 @@ export const maxDuration = 300;
  * No plug insert starts later than this into the request. One insert can still take
  * ~16 s (three ~2 s attempts with two 5 s throttle waits), so this leaves room for it to
  * finish and for `done` to report the rest as not attempted, instead of the stream being
- * killed with no word on which plugs never went out.
+ * killed with no word on which plugs never went out. When a snapshot is also requested,
+ * `snapshotAfterApply` checks the remaining budget and skips itself if too little is left
+ * so `done` still lands cleanly.
  */
 const PLUG_DEADLINE_MS = (maxDuration - 30) * 1000;
+const STREAM_DEADLINE_MS = (maxDuration - 10) * 1000;
 
 /**
  * 5 armor + 1 subclass + 3 weapons + 1 legendary weapon swapped in to free the exotic
@@ -55,13 +63,20 @@ interface ApplyRequestBody {
   items: EquipItemState[];
   /**
    * The state each item's sockets should end in. The server reads the items' live
-   * sockets after equipping and works out the inserts itself (see apply-targets.ts).
+   * sockets overlapping staging (re-reading any missing item afterward) and works out
+   * the inserts itself (see apply-targets.ts).
    */
   targets: ApplyTargets;
   /** Same-slot pieces the server may vault when a character's slot is full. */
   spares: SpareItems;
   /** Client-made id the Cancel button flags (apply-loadout/cancel); none means no cancel. */
   applyId?: string;
+  /**
+   * Optional in-game slot to snapshot once every equip and plug lands. Running it here
+   * avoids a second browser↔server round trip and keeps the pre-snapshot wait off
+   * browser timers (which background tabs throttle).
+   */
+  snapshot?: SnapshotRequest;
 }
 
 /**
@@ -77,9 +92,15 @@ function parseBody(body: unknown): ApplyRequestBody | null {
   const targets = parseApplyTargets(b.targets, { maxItems: MAX_TARGETS });
   const spares = parseSpares(b.spares);
   if (!items || !targets || !spares) return null;
-  if (items.length === 0 && targets.items.length === 0) return null;
+  if (items.length === 0 && targets.items.length === 0 && !b.snapshot) return null;
   if (b.applyId !== undefined && !isApplyId(b.applyId)) return null;
-  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId };
+  let snapshot: SnapshotRequest | undefined;
+  if (b.snapshot !== undefined) {
+    const parsed = parseSnapshotRequest(b.snapshot);
+    if (!parsed || parsed.characterId !== b.characterId) return null;
+    snapshot = parsed;
+  }
+  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId, snapshot };
 }
 
 type ApplyOutcomeKind = "done" | "cancelled" | "error";
@@ -146,25 +167,15 @@ export async function POST(request: Request) {
   const http = createBungieHttp(token);
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
-  const { characterId, items, targets, spares, applyId } = body;
+  const { characterId, items, targets, spares, applyId, snapshot } = body;
   const encoder = new TextEncoder();
 
   // The cancel flag lives in the database (another instance takes the cancel request),
-  // so it's read at most once a second: a cancel lands within a step or two. The reads
-  // go through the shared cache (isApplyCancelled), so the database sees one per apply.
-  const cancelOwner = user.membershipId;
-  let cancelled = false;
-  let lastCancelCheck = 0;
-  const shouldStop = applyId
-    ? async () => {
-        if (cancelled) return true;
-        const now = Date.now();
-        if (now - lastCancelCheck < 1000) return false;
-        lastCancelCheck = now;
-        cancelled = await isApplyCancelled(cancelOwner, applyId).catch(() => false);
-        return cancelled;
-      }
-    : undefined;
+  // read through Vercel's shared cache at most once a second. `shouldStop` polls in the
+  // background for transfers/plugs; `confirm` awaits the read before EquipItems & SnapshotLoadout.
+  const cancel = watchApplyCancel(
+    applyId ? () => isApplyCancelled(user.membershipId, applyId) : undefined,
+  );
 
   // For the one summary line each apply logs (see logApply).
   let outcome: ApplyOutcomeKind = "error";
@@ -191,6 +202,17 @@ export async function POST(request: Request) {
         }
       };
       try {
+        // Live socket reads don't depend on equips: overlap them with transfers/equips
+        // (keeping protected-plug reads separate so EquipItems never waits on settings),
+        // and re-read any target id missing after staging before planning plugs.
+        const { livePromise, protectedPromise } = startApplyLiveData({
+          http,
+          membershipType,
+          membershipId,
+          characterId,
+          targets,
+        });
+
         const equip =
           items.length > 0
             ? await stageAndEquip({
@@ -200,7 +222,14 @@ export async function POST(request: Request) {
                 characterId,
                 items,
                 spares,
-                shouldStop,
+                alreadyWorn: async () => {
+                  const live = await livePromise;
+                  const worn = new Set<string>();
+                  for (const [id, item] of live) if (item.worn) worn.add(id);
+                  return worn;
+                },
+                shouldStop: cancel.shouldStop,
+                confirmStop: cancel.confirm,
                 onProgress: (event) => {
                   if (event.phase === "start") {
                     send({ type: "item-start", itemInstanceId: event.itemInstanceId });
@@ -213,6 +242,15 @@ export async function POST(request: Request) {
 
         const equipOk = equip.filter((r) => r.ok).length;
         equipCounts = { ok: equipOk, failed: equip.length - equipOk };
+        const [initialLive, protectedPlugs] = await Promise.all([livePromise, protectedPromise]);
+        const live = await rereadMissingLiveItems({
+          http,
+          membershipType,
+          membershipId,
+          characterId,
+          targets,
+          live: initialLive,
+        });
         const out = await applyPlugTargets({
           http,
           membershipType,
@@ -220,7 +258,8 @@ export async function POST(request: Request) {
           characterId,
           targets,
           equip,
-          shouldStop,
+          liveData: { live, protectedPlugs },
+          shouldStop: cancel.shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
             plan = p;
@@ -232,7 +271,26 @@ export async function POST(request: Request) {
             else send({ type: "plug", result: event.result });
           },
         });
-        send({ type: "done", equip, plugs: out.outcomes.map((o) => o.result) });
+
+        const plugsOut = out.outcomes.map((o) => o.result);
+        const snapshotOutcome = await snapshotAfterApply({
+          http,
+          membershipType,
+          snapshot,
+          equip,
+          plugs: plugsOut,
+          isClosed: () => closed,
+          confirmStop: cancel.confirm,
+          remainingMs: () => startedAt + STREAM_DEADLINE_MS - Date.now(),
+        });
+
+        send({
+          type: "done",
+          equip,
+          plugs: plugsOut,
+          items: out.items,
+          ...(snapshotOutcome ? { snapshot: snapshotOutcome } : {}),
+        });
         outcome = "done";
       } catch (err) {
         if (err instanceof ApplyCancelledError) {

@@ -47,3 +47,37 @@ export async function withThrottleRetry<T>(call: () => Promise<T>): Promise<T> {
     }
   }
 }
+
+/**
+ * Start-to-start pacer for Bungie write endpoints (110 ms item actions, 520 ms plugs).
+ * `run` waits out the spacing, stamps every attempt (including throttle retries), and
+ * retries short throttles; callers needing checkpoints between wait and send can use
+ * `wait`, `stamp`, and `markEnd` directly.
+ */
+export function createPacer(spacingMs: number) {
+  let lastStart = -Infinity;
+  let lastEnd = -Infinity;
+  const wait = async (restAfterEndMs = 0) => {
+    const now = Date.now();
+    const gap = Math.max(lastStart + spacingMs - now, restAfterEndMs > 0 ? lastEnd + restAfterEndMs - now : 0);
+    if (gap > 0) await sleep(gap);
+  };
+  const stamp = () => {
+    lastStart = Date.now();
+  };
+  const markEnd = () => {
+    lastEnd = Date.now();
+  };
+  const run = async <T>(call: () => Promise<T>): Promise<T> => {
+    await wait();
+    try {
+      return await withThrottleRetry(() => {
+        stamp();
+        return call();
+      });
+    } finally {
+      markEnd();
+    }
+  };
+  return { wait, stamp, markEnd, run };
+}

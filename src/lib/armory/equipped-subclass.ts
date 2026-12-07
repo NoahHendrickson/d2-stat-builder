@@ -39,6 +39,33 @@ export function visiblePlug(
   return socket.plugHash;
 }
 
+export type RawSocket = { plugHash?: number; isVisible?: boolean; isEnabled?: boolean };
+
+/**
+ * Project raw Bungie socket states into a subclass's ability, aspect, and fragment maps,
+ * dropping hidden/disabled/empty sockets. Shared by profile loading and live apply overlays.
+ */
+export function subclassSocketsFrom(
+  subclass: Subclass,
+  sockets: readonly RawSocket[],
+  abilityIndices: Iterable<number>,
+): Pick<SubclassItem, "abilitySockets" | "aspectSockets" | "fragmentSockets"> {
+  const start = FRAGMENT_SOCKET_START[subclass];
+  const fragmentSockets: Record<number, number> = {};
+  const aspectSockets: Record<number, number> = {};
+  const abilitySockets: Record<number, number> = {};
+  const keep = (into: Record<number, number>, i: number) => {
+    const plug = visiblePlug(sockets[i]);
+    if (plug) into[i] = plug;
+  };
+  for (const i of abilityIndices) keep(abilitySockets, i);
+  for (let i = aspectSocketStart(subclass); i < aspectSocketStart(subclass) + ASPECT_SOCKET_COUNT; i++) {
+    keep(aspectSockets, i);
+  }
+  for (let i = start; i < start + FRAGMENT_SOCKET_COUNT; i++) keep(fragmentSockets, i);
+  return { abilitySockets, aspectSockets, fragmentSockets };
+}
+
 /**
  * Every subclass item on a character (equipped + inventory) with its live fragment
  * sockets — what applying a loadout needs to equip the right subclass and plan
@@ -61,25 +88,12 @@ export function subclassItemsForCharacter(
       if (!subclass || !item.itemInstanceId) continue;
       const sockets =
         profile.itemComponents?.sockets?.data?.[item.itemInstanceId]?.sockets ?? [];
-      const start = FRAGMENT_SOCKET_START[subclass];
-      const fragmentSockets: Record<number, number> = {};
-      const aspectSockets: Record<number, number> = {};
-      const abilitySockets: Record<number, number> = {};
-      const keep = (into: Record<number, number>, i: number) => {
-        const plug = visiblePlug(sockets[i]);
-        if (plug) into[i] = plug;
-      };
-      for (const i of abilityIndicesFor?.(item.itemHash) ?? []) keep(abilitySockets, i);
-      for (let i = aspectSocketStart(subclass); i < aspectSocketStart(subclass) + ASPECT_SOCKET_COUNT; i++) keep(aspectSockets, i);
-      for (let i = start; i < start + FRAGMENT_SOCKET_COUNT; i++) keep(fragmentSockets, i);
       out.push({
         itemHash: item.itemHash,
         instanceId: item.itemInstanceId,
         subclass,
         equipped,
-        fragmentSockets,
-        aspectSockets,
-        abilitySockets,
+        ...subclassSocketsFrom(subclass, sockets, abilityIndicesFor?.(item.itemHash) ?? []),
       });
     }
   };

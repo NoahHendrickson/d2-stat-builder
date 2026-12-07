@@ -4,18 +4,18 @@ import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
 import { createStore, useStore } from "@/lib/create-store";
-import type {
-  InGameLoadoutsResponse,
-  SlotIdentifiers,
-  SlotRequest,
-  SnapshotRequest,
+import {
+  isFullyApplied,
+  LOADOUT_ACTION_GAP_MS,
+  type InGameLoadoutsResponse,
+  type InGameSlotChoice,
+  type SlotActionResult,
+  type SlotRequest,
+  type SnapshotRequest,
 } from "@/lib/bungie/ingame-loadouts";
 import { applySavedLoadout, type ApplyOutcome } from "./apply-client";
 
-/** Which in-game slot to save into, and what to label it. */
-export interface InGameSlotChoice extends SlotIdentifiers {
-  loadoutIndex: number;
-}
+export type { InGameSlotChoice, SlotActionResult };
 
 /**
  * Bungie can serve the old slots for a while after one changes, so a read is only taken
@@ -70,9 +70,6 @@ export async function rereadInGameSlots(
   }
 }
 
-/** Bungie asks for at least a second between loadout actions (snapshot, clear). */
-const LOADOUT_ACTION_GAP_MS = 1000;
-
 export const waitBetweenLoadoutActions = () =>
   new Promise((r) => setTimeout(r, LOADOUT_ACTION_GAP_MS));
 
@@ -110,15 +107,7 @@ export async function fetchInGameLoadouts(characterId: string): Promise<InGameLo
 }
 
 /** Every piece equipped and every planned mod socketed — what the slot is about to capture. */
-export function fullyApplied({
-  equip,
-  plugs,
-  cancelled,
-}: Pick<ApplyOutcome, "equip" | "plugs" | "cancelled">): boolean {
-  return !cancelled && equip.every((r) => r.ok) && plugs.every((r) => r.ok);
-}
-
-export type SlotActionResult = { ok: true } | { ok: false; error: string; reauth: boolean };
+export const fullyApplied = isFullyApplied;
 
 /** One action on the in-game loadouts route. Never throws. */
 async function slotAction(method: "POST" | "PATCH" | "DELETE", body: SlotRequest): Promise<SlotActionResult> {
@@ -226,6 +215,24 @@ export async function clearInGameSlots({
 }
 
 /**
+ * Return the settled snapshot outcome for an apply: uses the server-side snapshot result
+ * from the stream when present (stream reauth is already handled in `apply-client.ts`),
+ * or falls back to the standalone snapshot route (handling its reauth via `handleSessionExpired`).
+ */
+export async function settleSnapshot(
+  outcome: Pick<ApplyOutcome, "snapshot">,
+  characterId: string,
+  choice: InGameSlotChoice,
+  queryClient: QueryClient,
+): Promise<SlotActionResult> {
+  if (outcome.snapshot) return outcome.snapshot;
+  await waitBetweenLoadoutActions();
+  const snapshot = await snapshotInGame(characterId, choice);
+  if (!snapshot.ok && snapshot.reauth) void handleSessionExpired(queryClient);
+  return snapshot;
+}
+
+/**
  * Save a saved loadout into an in-game slot. Bungie can only snapshot what a character
  * is wearing, so this equips the loadout first and snapshots only if the whole apply
  * landed — a half-applied character would overwrite the slot with the wrong build.
@@ -239,10 +246,10 @@ export async function saveLoadoutInGame({
 }: Parameters<typeof applySavedLoadout>[0] & {
   choice: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
-  const outcome = await applySavedLoadout({ ...apply, queryClient });
+  const outcome = await applySavedLoadout({ ...apply, queryClient, snapshot: choice });
   if (!outcome) return null;
-  // Stopped from the progress card, which already says so; the slot is left alone.
-  if (outcome.cancelled) return outcome;
+  // Stopped from the progress card or lost connection (already reported); leave the slot alone.
+  if (outcome.cancelled || outcome.unknown) return outcome;
 
   const slot = `in-game loadout ${choice.loadoutIndex + 1}`;
   if (!fullyApplied(outcome)) {
@@ -253,12 +260,9 @@ export async function saveLoadoutInGame({
     return outcome;
   }
 
-  await waitBetweenLoadoutActions();
-  const snapshot = await snapshotInGame(apply.character.id, choice);
+  const snapshot = await settleSnapshot(outcome, apply.character.id, choice, queryClient);
   if (!snapshot.ok) {
     toast.error(`Couldn't save to ${slot}`, snapshot.error);
-    // The route cleared the dead session; forget the local player data too.
-    if (snapshot.reauth) void handleSessionExpired(queryClient);
     return outcome;
   }
 

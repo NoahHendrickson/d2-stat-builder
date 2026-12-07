@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import type { Armory } from "../armory/fetch";
 import { planSpares, planTransfers, type EquipItemState } from "../bungie/equip-plan";
-import { spotsAfterApply, withKnownSpots } from "./known-moves";
+import {
+  socketsAfterApply,
+  spotsAfterApply,
+  withKnownSockets,
+  withKnownSpots,
+} from "./known-moves";
 
 const CHAR = "c1";
 const piece = (instanceId: string, slot: string, location: string, characterId?: string) => ({
@@ -109,5 +114,124 @@ describe("a loadout planned after another one in the same run", () => {
       ["solar", false],
       ["arc", true],
     ]);
+  });
+
+  test("the artifact last equipped is the one that reads as equipped", () => {
+    const withArtifacts = {
+      ...stale,
+      characters: [
+        {
+          ...stale.characters[0],
+          artifacts: [
+            { instanceId: "art-1", itemHash: 10, equipped: true, perks: { 0: 50 } },
+            { instanceId: "art-2", itemHash: 11, equipped: false, perks: {} },
+          ],
+        },
+      ],
+    } as unknown as Armory;
+    const known = spotsAfterApply(new Map(), withArtifacts, [ok("art-2")], CHAR);
+    const { artifacts } = withKnownSpots(withArtifacts, known).characters[0];
+    expect(artifacts?.map((a) => [a.instanceId, a.equipped])).toEqual([
+      ["art-1", false],
+      ["art-2", true],
+    ]);
+  });
+
+  test("withKnownSockets updates armor mods, cosmetics, energy, subclass and artifact perks", () => {
+    const rich = {
+      characters: [
+        {
+          id: CHAR,
+          subclassItems: [
+            {
+              instanceId: "solar",
+              itemHash: 1,
+              subclass: "Solar",
+              equipped: true,
+              abilitySockets: { 2: 200 },
+              aspectSockets: { 5: 300 },
+              fragmentSockets: { 7: 400 },
+            },
+          ],
+          artifacts: [{ instanceId: "art-1", itemHash: 10, equipped: true, perks: { 0: 500 } }],
+        },
+      ],
+      pieces: [
+        {
+          ...piece("helm-a", "helmet", "equipped", CHAR),
+          energy: { capacity: 10, used: 3 },
+          armorSockets: [
+            { index: 0, kind: "general", category: "enhancements.v2_general", plugHash: 10 },
+            { index: 1, kind: "other", category: "enhancements.v2_head", plugHash: 20 },
+          ],
+          cosmeticSockets: {
+            ornament: { index: 10, plugHash: 900 },
+            shader: { index: 11, plugHash: 901 },
+          },
+        },
+      ],
+      weapons: [],
+    } as unknown as Armory;
+    const sparse = (map: Record<number, { plugHash: number; isVisible?: boolean; isEnabled?: boolean }>) => {
+      const max = Math.max(...Object.keys(map).map(Number));
+      return Array.from({ length: max + 1 }, (_, i) => map[i] ?? {});
+    };
+    const manifest = {
+      def: (table: string, hash: number | null | undefined) => {
+        if (table === "DestinyInventoryItemDefinition" && hash === 10) {
+          return {
+            sockets: {
+              socketEntries: [
+                { socketTypeHash: 100, singleInitialItemHash: 999, reusablePlugSetHash: 1 },
+                { socketTypeHash: 100, singleInitialItemHash: 999, reusablePlugSetHash: 1 },
+                { socketTypeHash: 100, singleInitialItemHash: 999, reusablePlugSetHash: 1 },
+              ],
+            },
+          };
+        }
+        if (table === "DestinySocketTypeDefinition" && hash === 100) {
+          return { plugWhitelist: [{ categoryIdentifier: "artifact_perks" }] };
+        }
+        if (table === "DestinyPlugSetDefinition" && hash === 1) {
+          return { reusablePlugItems: [{ plugItemHash: 501 }, { plugItemHash: 502 }] };
+        }
+        return undefined;
+      },
+    };
+    const knownSockets = socketsAfterApply(new Map(), {
+      "helm-a": {
+        sockets: sparse({
+          0: { plugHash: 11 },
+          1: { plugHash: 21 },
+          10: { plugHash: 910 },
+          11: { plugHash: 911 },
+        }),
+        energy: { capacity: 10, used: 7 },
+      },
+      solar: {
+        sockets: sparse({
+          2: { plugHash: 201 },
+          5: { plugHash: 301 },
+          6: { plugHash: 302 },
+          7: { plugHash: 401 },
+          8: { plugHash: 402 },
+          9: { plugHash: 499, isVisible: false },
+        }),
+      },
+      "art-1": {
+        sockets: [{ plugHash: 501 }, { plugHash: 502 }, { plugHash: 999 }],
+      },
+    });
+    const updated = withKnownSockets(rich, knownSockets, manifest as never);
+    expect(updated.pieces[0].energy).toEqual({ capacity: 10, used: 7 });
+    expect(updated.pieces[0].armorSockets?.map((s) => s.plugHash)).toEqual([11, 21]);
+    expect(updated.pieces[0].cosmeticSockets?.ornament?.plugHash).toBe(910);
+    expect(updated.pieces[0].cosmeticSockets?.shader?.plugHash).toBe(911);
+    expect(updated.characters[0].subclassItems[0]).toMatchObject({
+      abilitySockets: { 2: 201 },
+      aspectSockets: { 5: 301, 6: 302 },
+      fragmentSockets: { 7: 401, 8: 402 },
+    });
+    expect(updated.characters[0].artifacts?.[0].perks).toEqual({ 0: 501, 1: 502 });
   });
 });

@@ -1,7 +1,6 @@
 // Server half of the inventory manager's moves (POST /api/bungie/move): runs a planned
 // move against Bungie one call at a time, backing off when Bungie throttles us.
 import type { HttpClient } from "bungie-api-ts/http";
-import { sleep } from "../sleep";
 import {
   equipItem,
   pullFromPostmaster,
@@ -10,7 +9,7 @@ import {
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
 import { ACTION_SPACING_MS, EQUIP_MESSAGES, transferMessage } from "./equip-server";
-import { THROTTLED_MESSAGE, isThrottled, withThrottleRetry } from "./throttle";
+import { THROTTLED_MESSAGE, createPacer, isThrottled } from "./throttle";
 import { landingAfter, planMove, type Landing, type MoveRequest, type MoveStep } from "./move-plan";
 
 export type MoveResult =
@@ -75,10 +74,10 @@ export async function runMove({
   };
 
   let landed: Landing | null = null;
-  for (const [i, step] of steps.entries()) {
-    if (i > 0) await sleep(ACTION_SPACING_MS);
+  const pacer = createPacer(ACTION_SPACING_MS);
+  for (const step of steps) {
     try {
-      await withThrottleRetry(() => call(step));
+      await pacer.run(() => call(step));
     } catch (err) {
       if (err instanceof BungieHttpError && err.status === 401) throw err;
       return { ok: false, error: stepMessage(step, err), landed };

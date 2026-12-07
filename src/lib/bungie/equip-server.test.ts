@@ -15,7 +15,15 @@ vi.mock("bungie-api-ts/destiny2", () => ({
   insertSocketPlugFree: (...args: unknown[]) => insertSocketPlugFree(...args),
 }));
 
-const { ApplyCancelledError, PLUG_REST_MS, PLUG_SPACING_MS, insertPlugs, stageAndEquip } = await import("./equip-server");
+const {
+  ACTION_SPACING_MS,
+  ApplyCancelledError,
+  PLUG_REST_MS,
+  PLUG_SPACING_MS,
+  PLUG_THROTTLED_REST_MS,
+  insertPlugs,
+  stageAndEquip,
+} = await import("./equip-server");
 
 const http = (() => Promise.resolve({})) as unknown as HttpClient;
 const TARGET = "char-A";
@@ -427,9 +435,14 @@ describe("insertPlugs spacing", () => {
     expect(starts).toEqual([0, PLUG_SPACING_MS, 2 * PLUG_SPACING_MS]);
   });
 
-  test("a slow answer counts toward the spacing, with a short rest after it", async () => {
+  test("a slow answer counts toward the spacing, with adaptive rest only after throttling", async () => {
     const { starts } = await run(3, [2000, 2000, 2000]);
     expect(starts).toEqual([0, 2000 + PLUG_REST_MS, 2 * (2000 + PLUG_REST_MS)]);
+
+    const throttled = new BungieHttpError(200, "raw", 1672);
+    const afterThrottle = await run(2, [throttled, 2000, 2000]);
+    // 100 ms throttle + 1 s backoff → retry starts at 1100, ends at 3100 → next waits PLUG_THROTTLED_REST_MS.
+    expect(afterThrottle.starts).toEqual([0, 1100, 3100 + PLUG_THROTTLED_REST_MS]);
   });
 
   test("spacing restarts from a throttle retry", async () => {
@@ -445,6 +458,106 @@ describe("insertPlugs spacing", () => {
     expect(starts).toEqual([0, PLUG_SPACING_MS]);
     expect(results.map((r) => r.ok)).toEqual([true, true, false, false]);
     expect(results[2].message).toMatch(/ran out of time/);
+  });
+});
+
+describe("stageAndEquip spacing and alreadyWorn", () => {
+  test("transfers pace start-to-start without sleeping after slow transfers or the last one", async () => {
+    const starts: number[] = [];
+    const t0 = Date.now();
+    transferItem.mockImplementation(() => {
+      starts.push(Date.now() - t0);
+      return new Promise((resolve) => setTimeout(() => resolve({}), 300));
+    });
+    let equipAt = -1;
+    equipItems.mockImplementation((_http: unknown, body: { itemIds: string[] }) => {
+      equipAt = Date.now() - t0;
+      return Promise.resolve({
+        Response: { equipResults: body.itemIds.map((id) => ({ itemInstanceId: id, equipStatus: 1 })) },
+      });
+    });
+    const chest = { itemInstanceId: "chest", itemHash: 8, location: "vault" as const };
+    await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm, chest] });
+    // 300 ms transfers exceed ACTION_SPACING_MS, so transfer 2 and EquipItems fire immediately.
+    expect(starts).toEqual([0, 300]);
+    expect(equipAt).toBe(600);
+  });
+
+  test("fast transfers still wait ACTION_SPACING_MS start-to-start, including before EquipItems", async () => {
+    const starts: number[] = [];
+    const t0 = Date.now();
+    transferItem.mockImplementation(() => {
+      starts.push(Date.now() - t0);
+      return Promise.resolve({});
+    });
+    let equipAt = -1;
+    equipItems.mockImplementation((_http: unknown, body: { itemIds: string[] }) => {
+      equipAt = Date.now() - t0;
+      return Promise.resolve({
+        Response: { equipResults: body.itemIds.map((id) => ({ itemInstanceId: id, equipStatus: 1 })) },
+      });
+    });
+    const chest = { itemInstanceId: "chest", itemHash: 8, location: "vault" as const };
+    await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm, chest] });
+    expect(starts).toEqual([0, ACTION_SPACING_MS]);
+    expect(equipAt).toBe(2 * ACTION_SPACING_MS);
+  });
+
+  test("skips EquipItems for untransferred items confirmed worn live, avoiding a second exotic batch", async () => {
+    const exotic = { itemInstanceId: "exo", itemHash: 2, location: "equipped" as const, characterId: TARGET, isExotic: true };
+    const leg = { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET };
+    const events: string[] = [];
+    const results = await run({
+      http,
+      membershipType: 3,
+      membershipId: "m",
+      characterId: TARGET,
+      items: [exotic, leg],
+      alreadyWorn: async () => new Set(["exo"]),
+      onProgress: (e) => events.push(e.phase === "start" ? `start:${e.itemInstanceId}` : `ok:${e.result.itemInstanceId}`),
+    });
+    expect(equipItems).toHaveBeenCalledTimes(1);
+    expect(equipItems.mock.calls[0][1]).toMatchObject({ itemIds: ["leg"] });
+    expect(results).toEqual([
+      { itemInstanceId: "exo", ok: true },
+      { itemInstanceId: "leg", ok: true },
+    ]);
+    expect(events).toContain("start:exo");
+    expect(events).toContain("ok:exo");
+  });
+
+  test("never skips EquipItems for an item that had to be transferred or that client says is in inventory", async () => {
+    transferItem.mockResolvedValue({});
+    const inInventory = { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET };
+    const results = await run({
+      http,
+      membershipType: 3,
+      membershipId: "m",
+      characterId: TARGET,
+      items: [helm, inInventory],
+      alreadyWorn: async () => new Set(["helm", "leg"]),
+    });
+    expect(equipItems).toHaveBeenCalledTimes(1);
+    expect(equipItems.mock.calls[0][1]).toMatchObject({ itemIds: ["helm", "leg"] });
+    expect(results).toEqual([
+      { itemInstanceId: "helm", ok: true },
+      { itemInstanceId: "leg", ok: true },
+    ]);
+  });
+
+  test("awaits confirmStop right before EquipItems even when shouldStop is false", async () => {
+    const inInventory = { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET };
+    const p = stageAndEquip({
+      http,
+      membershipType: 3,
+      membershipId: "m",
+      characterId: TARGET,
+      items: [inInventory],
+      shouldStop: async () => false,
+      confirmStop: async () => true,
+    });
+    await expect(p).rejects.toThrow("Apply cancelled");
+    expect(equipItems).not.toHaveBeenCalled();
   });
 });
 

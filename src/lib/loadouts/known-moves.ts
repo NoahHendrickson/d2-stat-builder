@@ -1,11 +1,15 @@
-// Where a run of applies has put gear. Bungie's profile can lag several seconds behind a
-// move, and a loadout planned from an old profile asks to move a piece from where it
-// used to be, which Bungie refuses. A run is the only thing moving gear while it goes, so
-// what it did is more reliable than what the profile says.
+// Where a run of applies has put gear and what plugs it left in their sockets. Bungie's
+// profile can lag several seconds behind a move, and a loadout planned from an old profile
+// asks to move a piece from where it used to be, which Bungie refuses, or places mods in
+// sockets the previous slot just changed. A run is the only thing mutating gear while it
+// goes, so what it did is more reliable than a lagging profile.
 // Pure — runtime imports stay relative so the module runs under vitest.
+import { artifactPerksFrom, type ArtifactDefLookup } from "../armory/artifact-items";
+import { subclassSocketsFrom } from "../armory/equipped-subclass";
 import type { Armory } from "../armory/fetch";
 import type { ArmorLocation } from "../armory/normalize";
 import type { ItemResult } from "../bungie/equip-server";
+import type { LiveItem, LiveSocket } from "./apply-targets";
 
 export interface GearSpot {
   location: ArmorLocation;
@@ -14,6 +18,9 @@ export interface GearSpot {
 
 /** Instance id → where the run left it. */
 export type KnownSpots = ReadonlyMap<string, GearSpot>;
+
+/** Instance id → live sockets and energy after the run last read or modified it. */
+export type KnownSockets = ReadonlyMap<string, LiveItem>;
 
 /** `known`, plus everything one apply onto `characterId` moved. */
 export function spotsAfterApply(
@@ -24,8 +31,11 @@ export function spotsAfterApply(
 ): KnownSpots {
   const next = new Map(known);
   const gear = [...armory.pieces, ...(armory.weapons ?? [])];
-  const subclassIds =
-    armory.characters.find((c) => c.id === characterId)?.subclassItems.map((s) => s.instanceId) ?? [];
+  const char = armory.characters.find((c) => c.id === characterId);
+  const exclusiveGroups = [
+    char?.subclassItems.map((s) => s.instanceId) ?? [],
+    char?.artifacts?.map((a) => a.instanceId) ?? [],
+  ];
   const spotOf = (item: (typeof gear)[number]): GearSpot => next.get(item.instanceId) ?? item;
 
   for (const result of results) {
@@ -39,8 +49,9 @@ export function spotsAfterApply(
       }
       continue;
     }
-    if (subclassIds.includes(id)) {
-      for (const other of subclassIds) next.delete(other);
+    const group = exclusiveGroups.find((ids) => ids.includes(id));
+    if (group) {
+      for (const other of group) next.delete(other);
       next.set(id, { location: "equipped", characterId });
       continue;
     }
@@ -63,6 +74,29 @@ export function spotsAfterApply(
   return next;
 }
 
+/** `known`, plus every targeted item's post-apply live sockets and energy. */
+export function socketsAfterApply(
+  known: KnownSockets,
+  items: Readonly<Record<string, LiveItem>> | undefined,
+): KnownSockets {
+  if (!items) return known;
+  const entries = Object.entries(items);
+  if (entries.length === 0) return known;
+  const next = new Map(known);
+  for (const [id, item] of entries) next.set(id, item);
+  return next;
+}
+
+function markEquipped<T extends { instanceId: string; equipped: boolean }>(
+  items: T[] | undefined,
+  known: KnownSpots,
+): T[] | undefined {
+  if (!items) return items;
+  const equipped = items.find((item) => known.get(item.instanceId)?.location === "equipped");
+  if (!equipped) return items;
+  return items.map((item) => ({ ...item, equipped: item.instanceId === equipped.instanceId }));
+}
+
 /** `armory` with every piece the run has moved shown where the run left it. */
 export function withKnownSpots(armory: Armory, known: KnownSpots): Armory {
   const placed = <T extends { instanceId: string; postmaster?: boolean }>(item: T): T => {
@@ -80,16 +114,85 @@ export function withKnownSpots(armory: Armory, known: KnownSpots): Armory {
     pieces: armory.pieces.map(placed),
     weapons: armory.weapons?.map(placed),
     characters: armory.characters.map((character) => {
-      const equipped = character.subclassItems.find(
-        (s) => known.get(s.instanceId)?.location === "equipped",
-      );
-      if (!equipped) return character;
+      const subclassItems = markEquipped(character.subclassItems, known)!;
+      const artifacts = markEquipped(character.artifacts, known);
+      if (subclassItems === character.subclassItems && artifacts === character.artifacts) {
+        return character;
+      }
+      return { ...character, subclassItems, ...(artifacts ? { artifacts } : {}) };
+    }),
+  };
+}
+
+function withPlug<T extends { index: number; plugHash?: number }>(
+  socket: T,
+  sockets: readonly LiveSocket[],
+): T {
+  const plugHash = sockets[socket.index]?.plugHash;
+  return plugHash ? { ...socket, plugHash } : socket;
+}
+
+/** `armory` with every targeted item's sockets and energy updated from live apply snapshots. */
+export function withKnownSockets(
+  armory: Armory,
+  known: KnownSockets,
+  manifest: ArtifactDefLookup,
+): Armory {
+  if (known.size === 0) return armory;
+  return {
+    ...armory,
+    pieces: armory.pieces.map((piece) => {
+      const snap = known.get(piece.instanceId);
+      if (!snap) return piece;
+      const armorSockets = piece.armorSockets?.map((s) => withPlug(s, snap.sockets));
+      const cosmeticSockets = piece.cosmeticSockets && {
+        ...(piece.cosmeticSockets.ornament
+          ? { ornament: withPlug(piece.cosmeticSockets.ornament, snap.sockets) }
+          : {}),
+        ...(piece.cosmeticSockets.shader
+          ? { shader: withPlug(piece.cosmeticSockets.shader, snap.sockets) }
+          : {}),
+      };
+      return {
+        ...piece,
+        ...(armorSockets ? { armorSockets } : {}),
+        ...(cosmeticSockets ? { cosmeticSockets } : {}),
+        ...(snap.energy ? { energy: snap.energy } : {}),
+      };
+    }),
+    characters: armory.characters.map((character) => {
+      const hasSubclass = character.subclassItems.some((s) => known.has(s.instanceId));
+      const hasArtifact = character.artifacts?.some((a) => known.has(a.instanceId)) ?? false;
+      if (!hasSubclass && !hasArtifact) return character;
       return {
         ...character,
-        subclassItems: character.subclassItems.map((s) => ({
-          ...s,
-          equipped: s.instanceId === equipped.instanceId,
-        })),
+        ...(hasSubclass
+          ? {
+              subclassItems: character.subclassItems.map((s) => {
+                const snap = known.get(s.instanceId);
+                return snap
+                  ? {
+                      ...s,
+                      ...subclassSocketsFrom(
+                        s.subclass,
+                        snap.sockets,
+                        Object.keys(s.abilitySockets).map(Number),
+                      ),
+                    }
+                  : s;
+              }),
+            }
+          : {}),
+        ...(hasArtifact && character.artifacts
+          ? {
+              artifacts: character.artifacts.map((a) => {
+                const snap = known.get(a.instanceId);
+                return snap
+                  ? { ...a, perks: artifactPerksFrom(manifest, a.itemHash, snap.sockets) }
+                  : a;
+              }),
+            }
+          : {}),
       };
     }),
   };

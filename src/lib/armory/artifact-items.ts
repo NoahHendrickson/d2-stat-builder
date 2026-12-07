@@ -145,6 +145,20 @@ export interface OwnedArtifact {
   locked?: number[];
 }
 
+/** Project raw Bungie socket states into an artifact's active perk map (omitting empty sockets). */
+export function artifactPerksFrom(
+  manifest: ArtifactDefLookup,
+  itemHash: number,
+  sockets: readonly { plugHash?: number }[],
+): Record<number, number> {
+  const perks: Record<number, number> = {};
+  for (const socket of artifactPerkSockets(manifest, itemHash)) {
+    const plug = sockets[socket.index]?.plugHash;
+    if (plug && plug !== socket.emptyHash) perks[socket.index] = plug;
+  }
+  return perks;
+}
+
 /** The character's artifacts (equipped first), with their live perks. */
 export function artifactsForCharacter(
   profile: DestinyProfileResponse,
@@ -161,11 +175,9 @@ export function artifactsForCharacter(
       if (!isArtifactHash(manifest, item.itemHash)) continue;
       const live = profile.itemComponents?.sockets?.data?.[item.itemInstanceId]?.sockets ?? [];
       const reusable = profile.itemComponents?.reusablePlugs?.data?.[item.itemInstanceId]?.plugs;
-      const perks: Record<number, number> = {};
+      const perks = artifactPerksFrom(manifest, item.itemHash, live);
       const locked = new Set<number>();
       for (const socket of artifactPerkSockets(manifest, item.itemHash)) {
-        const plug = live[socket.index]?.plugHash;
-        if (plug && plug !== socket.emptyHash) perks[socket.index] = plug;
         for (const p of reusable?.[socket.index] ?? []) {
           if (!p.canInsert || !p.enabled) locked.add(p.plugItemHash);
         }

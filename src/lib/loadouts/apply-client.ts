@@ -13,7 +13,16 @@ import type { Manifest } from "@/lib/manifest/load";
 import { ABILITY_KINDS } from "@/lib/dim/subclasses";
 import { equipItemRef, vaultedNote } from "@/lib/bungie/equip-client";
 import { planSpares, type EquipItemState, type SpareItems } from "@/lib/bungie/equip-plan";
-import type { ItemResult, PlugRequest, PlugResult } from "@/lib/bungie/equip-server";
+import type {
+  ItemResult,
+  PlugRequest,
+  PlugResult,
+} from "@/lib/bungie/equip-server";
+import type {
+  InGameSlotChoice,
+  SlotActionResult,
+  SnapshotRequest,
+} from "@/lib/bungie/ingame-loadouts";
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import { planLoadoutPlugs, type ApplyPlan, type SubclassPlugGroup } from "./apply-plan";
@@ -31,6 +40,7 @@ import {
   plugCosts,
   type ApplyTargets,
   type ItemTarget,
+  type LiveItem,
   type PlannedPlug,
 } from "./apply-targets";
 import {
@@ -53,11 +63,20 @@ export interface ApplyOutcome {
   plugs: PlugResult[];
   /** Target plugs the server found already in place on the live items. */
   inPlace: PlugRequest[];
+  /** Final live sockets/energy of each targeted item, for multi-slot runs. */
+  items?: Record<string, LiveItem>;
+  /** Server-side SnapshotLoadout result when `snapshot` was requested. */
+  snapshot?: SlotActionResult;
   /**
    * The user stopped it from the progress card. Some steps may have run (the card shows
    * which), so gear has moved, but `equip` / `plugs` are empty: treat it as not applied.
    */
   cancelled?: boolean;
+  /**
+   * The stream dropped after the server started applying, so the character's live state
+   * is unknown and a best-effort cancel was sent. Multi-slot runs stop rather than racing.
+   */
+  unknown?: true;
 }
 
 /**
@@ -77,6 +96,7 @@ export async function applySavedLoadout({
   manifest,
   queryClient,
   batch,
+  snapshot,
 }: {
   saved: SavedLoadout;
   resolved: ResolvedLoadout;
@@ -94,6 +114,8 @@ export async function applySavedLoadout({
    * the run reports the result, so no outcome toast is shown here.
    */
   batch?: string;
+  /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
+  snapshot?: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
   const pieces = resolved.armor.map((a) => a.piece!);
   const items: EquipItemState[] = pieces.map(equipItemRef);
@@ -283,6 +305,7 @@ export async function applySavedLoadout({
     items,
     targets,
     spares,
+    snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,
     plugName,
     iconOf,
@@ -291,7 +314,15 @@ export async function applySavedLoadout({
   });
   if (!run) return null;
   if (run.cancelled) return { plan, equip: [], plugs: [], inPlace: [], cancelled: true };
-  const outcome: ApplyOutcome = { plan, equip: run.equip, plugs: run.plugs, inPlace: run.inPlace };
+  if (run.unknown) return { plan, equip: [], plugs: [], inPlace: [], unknown: true };
+  const outcome: ApplyOutcome = {
+    plan,
+    equip: run.equip,
+    plugs: run.plugs,
+    inPlace: run.inPlace,
+    ...(run.items ? { items: run.items } : {}),
+    ...(run.snapshot ? { snapshot: run.snapshot } : {}),
+  };
   if (!run.showCard && !batch) {
     toastOutcome(outcome, [...pieces, ...equipWeapons], character, pieceName, run.labelFor);
   }
@@ -357,7 +388,8 @@ export async function applyOutfit({
     queryClient,
   });
   if (!run) return null;
-  return run.cancelled ? { plugs: [], inPlace: [], cancelled: true } : { plugs: run.plugs, inPlace: run.inPlace };
+  if (run.cancelled || run.unknown) return { plugs: [], inPlace: [], ...(run.cancelled ? { cancelled: true } : {}) };
+  return { plugs: run.plugs, inPlace: run.inPlace };
 }
 
 /** What came back from one apply request, before the caller adds its own plan. */
@@ -365,7 +397,10 @@ interface StreamedApply {
   equip: ItemResult[];
   plugs: PlugResult[];
   inPlace: PlugRequest[];
+  items?: Record<string, LiveItem>;
+  snapshot?: SlotActionResult;
   cancelled?: true;
+  unknown?: true;
   /** The progress card was shown; without it the caller reports the result itself. */
   showCard: boolean;
   /** A plug step's name, with what the server said it replaces. */
@@ -386,6 +421,7 @@ async function streamApply({
   items,
   targets,
   spares,
+  snapshot,
   labelOf,
   plugName,
   iconOf,
@@ -400,6 +436,7 @@ async function streamApply({
   items: EquipItemState[];
   targets: ApplyTargets;
   spares: SpareItems;
+  snapshot?: SnapshotRequest;
   labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
   plugName: (hash: number | undefined) => string;
   iconOf: (hash: number | undefined) => string | undefined;
@@ -452,7 +489,14 @@ async function streamApply({
     res = await fetch("/api/bungie/apply-loadout", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ characterId, items, targets, spares, applyId }),
+      body: JSON.stringify({
+        characterId,
+        items,
+        targets,
+        spares,
+        applyId,
+        ...(snapshot ? { snapshot } : {}),
+      }),
     });
   } catch {
     failCard("Apply failed");
@@ -475,11 +519,14 @@ async function streamApply({
   let equip: ItemResult[] = [];
   let plugsOut: PlugResult[] = [];
   let inPlace: PlugRequest[] = [];
+  let itemsOut: Record<string, LiveItem> | undefined;
+  let snapshotOut: SlotActionResult | undefined;
   /** The inserts the server planned (with what each replaces), by step, to name them. */
   let planned: Map<string, PlannedPlug> | undefined;
   let streamError: string | undefined;
   let gotDone = false;
   let cancelled = false;
+  let dropped = false;
   try {
     for await (const line of readNdjsonLines(res.body)) {
       let event = parseApplyStreamEvent(line);
@@ -505,6 +552,11 @@ async function streamApply({
       if (event.type === "done") {
         equip = event.equip;
         plugsOut = event.plugs;
+        itemsOut = event.items;
+        snapshotOut = event.snapshot;
+        if (event.snapshot && !event.snapshot.ok && event.snapshot.reauth) {
+          void signOutForReauth(queryClient);
+        }
         gotDone = true;
       } else if (event.type === "cancelled") {
         cancelled = true;
@@ -514,8 +566,9 @@ async function streamApply({
       }
     }
   } catch {
-    // The connection dropped mid-stream. The server keeps going, so the character may
-    // be partially changed — say so rather than leave the card spinning.
+    // The connection dropped mid-stream. Ask the server to stop, and report unknown state
+    // so multi-slot runs don't start the next slot on top of an in-flight apply.
+    dropped = true;
     streamError = "Connection lost while applying — refresh your gear to see what changed";
     if (showCard) patchApplyProgress(session, { type: "error", error: streamError });
   }
@@ -532,20 +585,36 @@ async function streamApply({
     if (showCard) patchApplyProgress(session, { type: "error", error: streamError });
   }
 
+  const streamDropped = dropped || (!gotDone && !streamError);
+  if (streamDropped) {
+    void requestCancel().catch(() => {});
+  }
+
   if (streamError || !gotDone) {
-    const message = streamError ?? "Apply failed";
+    const message = streamError ?? "Connection lost while applying — refresh your gear to see what changed";
     if (showCard) {
       if (!streamError) patchApplyProgress(session, { type: "error", error: message });
       finishApplyProgress(session, "fail");
     } else {
       toast.error(message);
     }
+    if (streamDropped) {
+      return { equip: [], plugs: [], inPlace: [], unknown: true, showCard, labelFor: labelOf };
+    }
     return null;
   }
 
   if (showCard) finishApplyProgress(session, finishFromResults(equip, plugsOut));
   const labelFor = (p: PlugRequest) => labelOf(planned?.get(plugStepId(p)) ?? p);
-  return { equip, plugs: plugsOut, inPlace, showCard, labelFor };
+  return {
+    equip,
+    plugs: plugsOut,
+    inPlace,
+    ...(itemsOut ? { items: itemsOut } : {}),
+    ...(snapshotOut ? { snapshot: snapshotOut } : {}),
+    showCard,
+    labelFor,
+  };
 }
 
 

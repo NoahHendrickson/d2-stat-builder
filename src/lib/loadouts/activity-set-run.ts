@@ -15,10 +15,16 @@ import {
   fetchInGameLoadouts,
   fullyApplied,
   InGameLoadoutsError,
-  snapshotInGame,
-  waitBetweenLoadoutActions,
+  settleSnapshot,
 } from "./ingame-save";
-import { spotsAfterApply, withKnownSpots, type KnownSpots } from "./known-moves";
+import {
+  socketsAfterApply,
+  spotsAfterApply,
+  withKnownSockets,
+  withKnownSpots,
+  type KnownSockets,
+  type KnownSpots,
+} from "./known-moves";
 import { resolveLoadout } from "./resolve";
 import type { SavedLoadout } from "./types";
 
@@ -63,8 +69,8 @@ async function run(
   const total = set.slots.length;
 
   const results: SlotResult[] = [];
-  let current = armory;
   let known: KnownSpots = new Map();
+  let knownSockets: KnownSockets = new Map();
   let signedOut = false;
   let stopping = false;
   update({
@@ -74,6 +80,9 @@ async function run(
     },
   });
 
+  // Start both fetches in parallel, but await the slots first so a dead session or slots
+  // error reports immediately instead of waiting out freshArmory retries.
+  const armoryPromise = freshArmory(refreshArmory, 0, armory);
   let inGame: InGameLoadoutsResponse;
   try {
     inGame = await fetchInGameLoadouts(set.characterId);
@@ -82,8 +91,8 @@ async function run(
     if (err instanceof InGameLoadoutsError && err.reauth) void handleSessionExpired(queryClient);
     return;
   }
-  // The page's copy can be minutes old; the first loadout shouldn't plan from it.
-  current = await freshArmory(refreshArmory, 0, armory);
+  let baseArmory = await armoryPromise;
+  let current = baseArmory;
 
   for (const [i, assignment] of set.slots.entries()) {
     if (stopping) break;
@@ -114,6 +123,7 @@ async function run(
       continue;
     }
 
+    const choice = { loadoutIndex: assignment.index, ...identifiers };
     const outcome = await applySavedLoadout({
       saved,
       resolved,
@@ -124,36 +134,51 @@ async function run(
       manifest,
       queryClient,
       batch: `${set.name}: slot ${assignment.index + 1} (${i + 1} of ${total})`,
+      snapshot: choice,
     });
-    if (outcome) known = spotsAfterApply(known, current, outcome.equip, set.characterId);
+    if (outcome) {
+      known = spotsAfterApply(known, current, outcome.equip, set.characterId);
+      knownSockets = socketsAfterApply(knownSockets, outcome.items);
+    }
     // Cancel on the progress card stops the whole run; this slot counts as not run.
     if (outcome?.cancelled) break;
+    // A dropped stream leaves the character's live state unknown: stop rather than racing later slots.
+    if (outcome?.unknown) {
+      skip(`${saved.loadout.name} lost connection while applying`);
+      break;
+    }
+    let cleanSlot = false;
     if (!outcome) {
       skip(`${saved.loadout.name} couldn't be equipped`);
     } else if (!fullyApplied(outcome)) {
       skip(`${saved.loadout.name} didn't fully apply`);
     } else {
-      await waitBetweenLoadoutActions();
-      const snapshot = await snapshotInGame(set.characterId, {
-        loadoutIndex: assignment.index,
-        ...identifiers,
-      });
+      const snapshot = await settleSnapshot(outcome, set.characterId, choice, queryClient);
       if (snapshot.ok) {
         results.push({ index: assignment.index, ok: true });
+        cleanSlot = true;
       } else {
         skip(snapshot.error);
         if (snapshot.reauth) {
           signedOut = true;
-          void handleSessionExpired(queryClient);
           break;
         }
       }
     }
 
-    // Gear moved: the next loadout plans its equips from where things are now.
+    // Track every move and live socket change locally on clean slots instead of polling
+    // Bungie's cached GetProfile; after a failed/partial slot, re-read freshArmory so
+    // untracked mid-transfer moves can't poison later slots.
     const last = i === total - 1;
-    if (outcome && !last) {
-      current = withKnownSpots(await freshArmory(refreshArmory, Date.now(), current), known);
+    if (!last) {
+      if (cleanSlot) {
+        current = withKnownSockets(withKnownSpots(baseArmory, known), knownSockets, manifest);
+      } else {
+        baseArmory = await freshArmory(refreshArmory, 0, current);
+        known = new Map();
+        knownSockets = new Map();
+        current = baseArmory;
+      }
     }
   }
 

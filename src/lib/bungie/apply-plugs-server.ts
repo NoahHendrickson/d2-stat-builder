@@ -7,7 +7,6 @@ import {
   getItem,
   type BungieMembershipType,
   type DestinyComponentType,
-  type DestinyItemChangeResponse,
   type DestinyItemResponse,
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
@@ -102,14 +101,21 @@ function isWornBy(response: DestinyItemResponse | undefined, characterId: string
   return instance.isEquipped && response?.characterId === characterId;
 }
 
-/** The plug an insert's answer shows in `socketIndex`; undefined when it doesn't say. */
-export function plugInResponse(
-  response: DestinyItemChangeResponse | undefined,
-  socketIndex: number,
-): number | undefined {
-  const item = liveItemFrom(response?.item);
-  if (!item) return undefined;
-  return item.sockets[socketIndex]?.plugHash ?? 0;
+/** Whether `item`'s live sockets show `plug.plugItemHash` in `plug.socketIndex`. */
+function holds(item: LiveItem, plug: Pick<PlugRequest, "socketIndex" | "plugItemHash">): boolean {
+  return (item.sockets[plug.socketIndex]?.plugHash ?? 0) === plug.plugItemHash;
+}
+
+/** Trim Bungie's raw socket state to the `LiveItem` fields streamed back to the client. */
+function compactLiveItem(item: LiveItem): LiveItem {
+  return {
+    sockets: item.sockets.map((s) => ({
+      ...(s.plugHash !== undefined ? { plugHash: s.plugHash } : {}),
+      ...(s.isVisible !== undefined ? { isVisible: s.isVisible } : {}),
+      ...(s.isEnabled !== undefined ? { isEnabled: s.isEnabled } : {}),
+    })),
+    ...(item.energy ? { energy: item.energy } : {}),
+  };
 }
 
 /**
@@ -192,6 +198,95 @@ const SKIPPED_ITEM: Record<ItemTarget["kind"], string> = {
   cosmetic: "its armor piece",
 };
 
+/** Pre-fetched live item sockets and protected plug hashes for `applyPlugTargets`. */
+export interface LiveApplyData {
+  live: Map<string, LiveItem>;
+  protectedPlugs: ReadonlySet<number>;
+}
+
+/**
+ * Start reading every target item's live sockets and (when fashion is present) Bungie's
+ * protected plugs concurrently, keeping the two promises separate so `alreadyWorn` never
+ * waits on protected plugs. Safe to start before `stageAndEquip` (transfers and equips
+ * never change sockets or energy); makes no calls when `targets.items` is empty.
+ */
+export function startApplyLiveData({
+  http,
+  membershipType,
+  membershipId,
+  characterId,
+  targets,
+}: {
+  http: HttpClient;
+  membershipType: BungieMembershipType;
+  membershipId: string;
+  characterId: string;
+  targets: ApplyTargets;
+}): {
+  livePromise: Promise<Map<string, LiveItem>>;
+  protectedPromise: Promise<ReadonlySet<number>>;
+} {
+  const livePromise = readLiveItems({
+    http,
+    membershipType,
+    membershipId,
+    characterId,
+    itemInstanceIds: targets.items.map((t) => t.itemInstanceId),
+  });
+  const protectedPromise: Promise<ReadonlySet<number>> = targets.items.some((t) => t.kind === "cosmetic")
+    ? protectedPlugHashes(http)
+    : Promise.resolve(NO_PROTECTED_PLUGS);
+  // Avoid unhandled rejections if stageAndEquip throws (e.g. cancelled) before awaiting.
+  livePromise.catch(() => {});
+  protectedPromise.catch(() => {});
+  return { livePromise, protectedPromise };
+}
+
+/** Re-read any target ids missing from `live` (e.g., if a concurrent GetItem failed mid-transfer). */
+export async function rereadMissingLiveItems({
+  http,
+  membershipType,
+  membershipId,
+  characterId,
+  targets,
+  live,
+}: {
+  http: HttpClient;
+  membershipType: BungieMembershipType;
+  membershipId: string;
+  characterId: string;
+  targets: ApplyTargets;
+  live: Map<string, LiveItem>;
+}): Promise<Map<string, LiveItem>> {
+  const missing = [...new Set(targets.items.map((t) => t.itemInstanceId))].filter((id) => !live.has(id));
+  if (missing.length === 0) return live;
+  const recovered = await readLiveItems({
+    http,
+    membershipType,
+    membershipId,
+    characterId,
+    itemInstanceIds: missing,
+  });
+  for (const [id, item] of recovered) live.set(id, item);
+  return live;
+}
+
+/**
+ * Read every target item's live sockets (and Bungie's protected plugs when fashion is
+ * present), in parallel.
+ */
+export async function readApplyLiveData(params: {
+  http: HttpClient;
+  membershipType: BungieMembershipType;
+  membershipId: string;
+  characterId: string;
+  targets: ApplyTargets;
+}): Promise<LiveApplyData> {
+  const { livePromise, protectedPromise } = startApplyLiveData(params);
+  const [live, protectedPlugs] = await Promise.all([livePromise, protectedPromise]);
+  return { live, protectedPlugs };
+}
+
 /**
  * Plan and run the socket targets after equipping, given what the equips did (`equip`).
  * Inserts on an item whose equip failed are reported as skipped, not attempted; so is
@@ -204,6 +299,7 @@ export async function applyPlugTargets({
   targets,
   membershipId,
   equip,
+  liveData,
   onPlanned,
   onOutcome,
   onProgress,
@@ -213,18 +309,18 @@ export async function applyPlugTargets({
   membershipId: string;
   /** One result per item this request staged and equipped. */
   equip: readonly ItemResult[];
+  /** Pre-fetched live item reads (e.g. overlapped with `stageAndEquip`). */
+  liveData?: LiveApplyData;
   onPlanned?: (plan: LivePlan) => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
-}): Promise<{ plan: LivePlan; outcomes: PlugOutcome[] }> {
+}): Promise<{ plan: LivePlan; outcomes: PlugOutcome[]; items: Record<string, LiveItem> }> {
   const { http, membershipType, characterId } = inserter;
   const read = (ids: string[]) =>
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
-  // Only fashion reads Bungie's protected plugs; the read runs beside the item reads.
-  const [live, protectedPlugs] = await Promise.all([
-    read(targets.items.map((t) => t.itemInstanceId)),
-    targets.items.some((t) => t.kind === "cosmetic") ? protectedPlugHashes(http) : NO_PROTECTED_PLUGS,
-  ]);
+  const { live, protectedPlugs } =
+    liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
+  const finalLive = new Map<string, LiveItem>(live);
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
   const liveItem = (id: string) => {
@@ -242,27 +338,79 @@ export async function applyPlugTargets({
   };
 
   const insert = plugInserter(inserter);
+  /**
+   * Record the latest confirmed live item state after a successful insert.
+   * For armor mods, never pair updated sockets with stale energy: if Bungie omitted
+   * instance energy (or answered 1679 when our snapshot differed), re-read the item or
+   * adjust energy by the known plug cost delta.
+   */
+  const recordLive = async (plug: PlannedPlug, updated?: LiveItem) => {
+    const prev = finalLive.get(plug.itemInstanceId);
+    if (updated) {
+      if (updated.energy || !prev?.energy) {
+        finalLive.set(plug.itemInstanceId, updated);
+        return;
+      }
+      if (plug.kind !== "armor") {
+        finalLive.set(plug.itemInstanceId, { ...updated, energy: prev.energy });
+        return;
+      }
+      const fresh = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
+      if (fresh?.energy) {
+        finalLive.set(plug.itemInstanceId, fresh);
+        return;
+      }
+      const prevHash = prev.sockets[plug.socketIndex]?.plugHash ?? 0;
+      const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
+      const used = Math.max(0, Math.min(prev.energy.capacity, prev.energy.used + delta));
+      finalLive.set(plug.itemInstanceId, { ...updated, energy: { ...prev.energy, used } });
+      return;
+    }
+    if (!prev) return;
+    const prevHash = prev.sockets[plug.socketIndex]?.plugHash ?? 0;
+    if (plug.kind === "armor" && prev.energy && prevHash !== plug.plugItemHash) {
+      const fresh = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
+      if (fresh?.energy) {
+        finalLive.set(plug.itemInstanceId, fresh);
+        return;
+      }
+      const sockets = [...prev.sockets];
+      sockets[plug.socketIndex] = { ...sockets[plug.socketIndex], plugHash: plug.plugItemHash };
+      const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
+      const used = Math.max(0, Math.min(prev.energy.capacity, prev.energy.used + delta));
+      finalLive.set(plug.itemInstanceId, { ...prev, sockets, energy: { ...prev.energy, used } });
+      return;
+    }
+    const sockets = [...prev.sockets];
+    sockets[plug.socketIndex] = { ...sockets[plug.socketIndex], plugHash: plug.plugItemHash };
+    finalLive.set(plug.itemInstanceId, { ...prev, sockets });
+  };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
     plug: PlugRequest,
     attempt: Extract<PlugAttempt, { ok: true }>,
-  ): Promise<{ inPlace?: boolean; by: CheckedBy }> => {
+  ): Promise<{ inPlace?: boolean; by: CheckedBy; item?: LiveItem }> => {
     if (attempt.alreadyThere) return { inPlace: true, by: "already" };
-    const seen = plugInResponse(attempt.response, plug.socketIndex);
-    if (seen !== undefined) return { inPlace: seen === plug.plugItemHash, by: "response" };
+    const fromRes = liveItemFrom(attempt.response?.item);
+    if (fromRes) return { inPlace: holds(fromRes, plug), by: "response", item: fromRes };
     const item = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
     if (!item) return { by: "unchecked" };
-    return { inPlace: (item.sockets[plug.socketIndex]?.plugHash ?? 0) === plug.plugItemHash, by: "reread" };
+    return { inPlace: holds(item, plug), by: "reread", item };
   };
   const failed = (plug: PlugRequest, message: string): PlugResult => ({ ...plug, ok: false, message });
 
   /** Insert, check, and (once) retry one plug: done before the next, which may depend on it. */
-  const attemptPlug = async (plug: PlugRequest): Promise<PlugOutcome> => {
+  const attemptPlug = async (planned: PlannedPlug): Promise<PlugOutcome> => {
+    const { itemInstanceId, socketIndex, plugItemHash } = planned;
+    const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
     const first = await insert(plug, start);
     if (!first.ok) return { result: failed(plug, first.message), code: first.code, retried: false };
     const before = await check(plug, first);
-    if (before.inPlace) return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
+    if (before.inPlace) {
+      await recordLive(planned, before.item);
+      return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
+    }
 
     const second = await insert(plug, start);
     if (!second.ok) {
@@ -271,7 +419,10 @@ export async function applyPlugTargets({
       return { result: failed(plug, message), code: second.code, retried: true, checkedBy: before.by };
     }
     const after = await check(plug, second);
-    if (after.inPlace) return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
+    if (after.inPlace) {
+      await recordLive(planned, after.item);
+      return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
+    }
     const message = after.inPlace === false ? NOT_STUCK_MESSAGE : UNCHECKED_MESSAGE;
     return { result: failed(plug, message), retried: true, checkedBy: after.by };
   };
@@ -282,7 +433,7 @@ export async function applyPlugTargets({
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const message = skipMessage(planned);
     let outcome: PlugOutcome;
-    if (message === undefined) outcome = await attemptPlug(plug);
+    if (message === undefined) outcome = await attemptPlug(planned);
     else {
       onProgress?.({ phase: "start", plug });
       outcome = { result: failed(plug, message), retried: false, skipped: true };
@@ -291,5 +442,7 @@ export async function applyPlugTargets({
     onOutcome?.(outcome);
     onProgress?.({ phase: "result", result: outcome.result });
   }
-  return { plan, outcomes };
+  const items: Record<string, LiveItem> = {};
+  for (const [id, item] of finalLive) items[id] = compactLiveItem(item);
+  return { plan, outcomes, items };
 }
