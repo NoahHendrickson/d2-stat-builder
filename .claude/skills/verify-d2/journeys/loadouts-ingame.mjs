@@ -177,6 +177,56 @@ export default async function ({ page, app, stub, step, shot, expect }) {
     await page.click({ role: "button", name: "Include slot 3" });
     await page.waitFor({ role: "radio", name: /^Slot 3, Crucible: Crucible/i });
 
+    // lo-set-move. Both slots hold unsaved copies here, and slots 1 and 4 are empty.
+    const tile = (slot, rest) => ({ role: "radio", name: new RegExp(`^Slot ${slot}, ${rest}$`, "i") });
+    const art = (slot) =>
+      page.evalJs(`[...document.querySelectorAll('nav [data-slot-index="${slot - 1}"] img')].map((i) => i.getAttribute("src")).join()`);
+    const [art2, art3] = [await art(2), await art(3)];
+    await page.drag(tile(2, "Dungeon: Dungeon"), tile(3, "Crucible: Crucible"), {
+      during: async () => {
+        expect(await page.exists({ css: "[data-slot-dragged]" }), "the emblem follows the pointer");
+        await shot("set-slot-dragging");
+      },
+    });
+    await page.waitFor(tile(3, "Crucible: Dungeon"));
+    expect(await page.exists(tile(2, "Dungeon: Crucible")), "dropping on a filled slot swaps the two");
+    expect((await art(2)) === art3 && (await art(3)) === art2, "their emblems swap too");
+    expect((await page.attr(tile(3, "Crucible: Dungeon"), "aria-checked")) === "true", "the dragged loadout is selected where it landed");
+    await page.drag(tile(3, "Crucible: Dungeon"), tile(4, "Empty: not assigned"), { during: () => page.press("Escape") });
+    expect(await page.exists(tile(3, "Crucible: Dungeon")), "Escape cancels a drag");
+    await page.drag(tile(3, "Crucible: Dungeon"), tile(4, "Empty: not assigned"));
+    await page.waitFor(tile(4, "Empty: Dungeon"));
+    expect(await page.exists(tile(3, "Crucible: not assigned")), "dropping on a slot outside the set leaves the old one alone");
+    await page.drag(tile(3, "Crucible: not assigned"), tile(1, "Empty: not assigned"));
+    expect(await page.exists(tile(3, "Crucible: not assigned")), "a slot outside the set has nothing to drag");
+    await page.click(tile(2, "Dungeon: Crucible"));
+    expect((await page.attr(tile(2, "Dungeon: Crucible"), "aria-checked")) === "true", "a click still selects");
+
+    // The same from the keyboard: back to where they started.
+    const moveTo = async (from, to) => {
+      const button = { role: "button", name: `Move slot ${from} to another slot` };
+      await page.waitFor(button);
+      await page.evalJs(`document.querySelector('[aria-label="Move slot ${from} to another slot"]').focus()`);
+      await page.press("Enter");
+      const grid = { role: "radiogroup", name: "Move to slot" };
+      await page.waitFor(grid);
+      for (let i = 0; i < 12; i++) {
+        if ((await page.evalJs("document.activeElement?.closest('[data-slot-index]')?.dataset.slotIndex")) === String(to - 1)) break;
+        await page.press("Tab");
+      }
+      if (from === 2) await shot("set-slot-move");
+      await page.press("Enter");
+      await page.waitFor(grid, { gone: true });
+      await page.waitFor(() => page.evalJs(`!!document.activeElement?.closest('nav [data-slot-index="${to - 1}"]')`));
+    };
+    await moveTo(2, 3);
+    await page.click(tile(4, "Empty: Dungeon"));
+    await moveTo(4, 2);
+    await page.waitFor(tile(2, "Dungeon: Dungeon"));
+    expect(await page.exists(tile(3, "Crucible: Crucible")), "Move puts them back");
+    expect((await art(2)) === art2 && (await art(3)) === art3, "with their own emblems");
+    expect(stub.requests.filter((r) => r.method === "POST" && r.path === "/api/loadouts").length === 0, "moving stores nothing before Save");
+
     await page.fill({ role: "textbox", name: "Set name" }, "Trials");
     await page.click({ role: "button", name: "Save set" });
     await app.toast(/Trials saved/);

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { QueryClient } from "@tanstack/react-query";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
-import type { ActivitySet } from "./activity-sets";
+import { withSlotMoved, type ActivitySet } from "./activity-sets";
 import type { SetSlotPlan, SlotMatchKind } from "./slot-match";
 import type { SavedLoadout } from "./types";
 
@@ -206,6 +206,26 @@ describe("runActivitySet", () => {
     expect(relabelInGameSlot).toHaveBeenCalledTimes(1);
     expect(slotSnapshotLanded).toHaveBeenCalledTimes(1);
     expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 2);
+  });
+
+  test.each([
+    { name: "both swapped slots are re-applied", kinds: ["apply", "exact", "apply"], applied: ["c", "a"], equipped: [] },
+    { name: "the game already holds the new order", kinds: ["exact", "exact", "exact"], applied: [], equipped: [[CHAR, 2]] },
+  ] as const)("after a reorder, ends wearing the loadout now in the last slot: $name", async ({ kinds, applied, equipped }) => {
+    const three: ActivitySet = { ...set, slots: ["a", "b", "c"].map((loadoutId, index) => ({ index, loadoutId })) };
+    const reordered = withSlotMoved(three, 0, 2, () => undefined);
+    planSetSlots.mockReturnValue(planFor([...kinds], reordered));
+    await runActivitySet({
+      set: reordered,
+      loadouts,
+      armory: lagging,
+      refreshArmory: vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null })) as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
+    });
+    expect(applySavedLoadout.mock.calls.map(([arg]) => (arg as { saved: SavedLoadout }).saved.id)).toEqual(applied);
+    expect(equipInGameSlot.mock.calls).toEqual(equipped);
   });
 
   test("stops before the next slot when Cancel was pressed late (cancelRequested) during snapshot", async () => {

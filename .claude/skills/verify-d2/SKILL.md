@@ -96,7 +96,7 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
   - `{ css }` is the fallback for elements with no role or name (table rows, `[aria-label="Vault"]`).
   - Only elements a sighted user could see match: screen-reader-only (1 px or clipped), `opacity: 0`, and `visibility: hidden` boxes don't. Elements scrolled out of view do (clicks scroll them in). A target that matches more than one element throws unless you give `nth`.
 - **`page`:**
-  - Input: `click(t)`, `hover(t)`, `fill(t, text)` ("" clears), `type(text)` into the focused element, `press(key)` with `Enter`, `Escape`, `Tab`, `Backspace`, `Space`, arrows, `Home`, `End`, a digit or a letter.
+  - Input: `click(t)`, `hover(t)`, `drag(from, to, { during })` with the mouse, `fill(t, text)` ("" clears), `type(text)` into the focused element, `press(key)` with `Enter`, `Escape`, `Tab`, `Backspace`, `Space`, arrows, `Home`, `End`, a digit or a letter.
   - Waiting: `waitFor(t | fn, { gone, timeout })`, `waitForText(re, { within })`.
   - Reading: `name(t)` (accessible name), `text(t)` (innerText), `attr(t, "aria-pressed")` (`getAttribute`), `value(t)` (a control's current value), `count(t)`, `exists(t)`, `findAll(t)`, `evalJs(expr)`.
   - Navigation: `goto(url)`; prefer `app.open(route)`.

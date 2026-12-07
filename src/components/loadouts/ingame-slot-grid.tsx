@@ -10,6 +10,7 @@ import {
 } from "@/lib/bungie/ingame-loadouts";
 import { inGameImportName } from "@/lib/loadouts/ingame-import";
 import { Emblem } from "@/components/loadouts/ingame-save-dialog";
+import { useSlotDrag } from "@/components/loadouts/use-slot-drag";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -25,7 +26,8 @@ export const inGameSlotName = (slot: InGameLoadoutSlot, identifiers: InGameLoado
  * has been deleted (null) has a warning-coloured number. `peek` shows what the game holds
  * in the slots the set leaves alone, dimmed so they still read as outside the set. With
  * `onToggleSlot`, hovering a slot offers a minus to take it out of the set, or a plus to
- * put what the game holds there into it.
+ * put what the game holds there into it. With `onMoveSlot`, a slot in the set can be
+ * dragged to another with the mouse; the number stays with the slot.
  */
 export function InGameSlotGrid({
   slots,
@@ -36,6 +38,8 @@ export function InGameSlotGrid({
   labelsFor,
   peek = false,
   onToggleSlot,
+  onMoveSlot,
+  picksDestination = false,
 }: {
   slots: readonly InGameLoadoutSlot[];
   identifiers: InGameLoadoutIdentifiers;
@@ -48,12 +52,21 @@ export function InGameSlotGrid({
   peek?: boolean;
   /** Add or remove a slot; absent while the set can't be edited. */
   onToggleSlot?: (slot: InGameLoadoutSlot) => void;
+  /** Move a slot's loadout to another slot; absent while the set can't be edited. */
+  onMoveSlot?: (from: number, to: number) => void;
+  /** Choosing a slot moves the selected one's loadout there. */
+  picksDestination?: boolean;
 }) {
+  const { drag, startPress, gridProps } = useSlotDrag(onMoveSlot);
+  const draggedSlot = drag && slots.find((s) => s.index === drag.from);
+  const dragged =
+    draggedSlot && slotAppearanceInSet(draggedSlot, true, identifiers, labelsFor?.(drag.from));
   return (
     <div
       role="radiogroup"
-      aria-label="In-game slots"
-      className="grid w-full grid-cols-4 gap-1.5"
+      aria-label={picksDestination ? "Move to slot" : "In-game slots"}
+      className={cn("relative grid w-full grid-cols-4 gap-1.5", drag && "cursor-grabbing select-none")}
+      {...gridProps}
     >
       {slots.map((slot) => {
         const checked = slot.index === selectedIndex;
@@ -64,17 +77,17 @@ export function InGameSlotGrid({
           ? slotAppearanceInSet(slot, inSet, identifiers, labelsFor?.(slot.index))
           : slot;
         const peeking = !!assignments && peek && !inSet && !slot.empty;
-        const notInSet = peeking
-          ? `${name} is in-game. Not in this set, so it won't change`
-          : "Not in this set, so it won't change";
+        const outside = picksDestination ? "Not in this set yet" : "Not in this set, so it won't change";
+        const notInSet = peeking ? `${name} is in-game. ${outside}` : outside;
         const tooltip = assignments ? assigned ?? (inSet ? "Deleted loadout" : notInSet) : name;
         const description = assignments
           ? `: ${assigned ?? (inSet ? "a deleted loadout" : "not assigned")}`
           : "";
         // Nothing to add from a slot that's empty in the game; clicking it picks a loadout.
         const canToggle = !!onToggleSlot && (inSet || !slot.empty);
+        const dropTarget = drag?.over === slot.index;
         return (
-          <div key={slot.index} className="group/tile relative min-w-0">
+          <div key={slot.index} data-slot-index={slot.index} className="group/tile relative min-w-0">
           <TooltipLabel label={tooltip}>
             <button
               type="button"
@@ -82,6 +95,7 @@ export function InGameSlotGrid({
               aria-checked={checked}
               aria-label={`Slot ${slot.index + 1}, ${name}${description}`}
               onClick={() => onSelect(slot.index)}
+              onPointerDown={inSet ? (e) => startPress(e, slot.index) : undefined}
               className="group flex w-full min-w-0 cursor-pointer outline-none"
             >
               <span
@@ -89,7 +103,9 @@ export function InGameSlotGrid({
                 className={cn(
                   "d2-hover-ring relative flex aspect-square w-full items-center justify-center overflow-hidden transition-shadow group-focus-visible:ring-1 group-focus-visible:ring-outline-strong",
                   shown.empty ? "d2-brackets bg-black/25" : "bg-foreground/6",
-                  checked && "d2-tile-selected",
+                  // While dragging, only the slot it would land in is marked.
+                  (drag ? dropTarget : checked) && "d2-tile-selected",
+                  drag?.from === slot.index && "opacity-40",
                 )}
               >
                 {!shown.empty && (
@@ -141,6 +157,21 @@ export function InGameSlotGrid({
           </div>
         );
       })}
+      {drag && dragged && (
+        <span
+          aria-hidden
+          data-slot-dragged
+          className="bg-foreground/6 pointer-events-none absolute z-30 overflow-hidden shadow-[0_8px_20px_rgb(0_0_0/0.4)]"
+          style={{ left: drag.x, top: drag.y, width: drag.size, height: drag.size }}
+        >
+          <Emblem
+            identifiers={identifiers}
+            iconHash={dragged.iconHash}
+            colorHash={dragged.colorHash}
+            size={72}
+          />
+        </span>
+      )}
     </div>
   );
 }

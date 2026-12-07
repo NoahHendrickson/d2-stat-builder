@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
@@ -168,6 +168,26 @@ export function InGameLoadoutsView({
   const slotMoveTarget: GearMoveTarget | undefined =
     character && selectedSlot && { kind: "slot", characterId: character.id, index: selectedSlot.index };
 
+  const setColumnRef = useRef<HTMLElement>(null);
+  /** Move the selected slot's loadout from its card, which is replaced by the new slot's. */
+  const moveSelectedSlot = (from: number, to: number) => {
+    sets.moveSlot(from, to);
+    requestAnimationFrame(() =>
+      setColumnRef.current
+        ?.querySelector<HTMLElement>(`[data-slot-index="${to}"] [role="radio"]`)
+        ?.focus({ preventScroll: true }),
+    );
+  };
+
+  const gridProps: Omit<ComponentProps<typeof InGameSlotGrid>, "onSelect"> | undefined = inGame && {
+    slots,
+    identifiers: inGame.identifiers,
+    selectedIndex: selectedSlot?.index,
+    assignments,
+    labelsFor: (index) => activeSet?.slots.find((s) => s.index === index)?.labels,
+    peek,
+  };
+
   // Drawn inside whichever entry on the left is open.
   const slotGrid =
     activeSet && !activeSetCharacter ? (
@@ -181,7 +201,7 @@ export function InGameLoadoutsView({
           </Button>
         )}
       </div>
-    ) : !inGame || slots.length === 0 ? (
+    ) : !gridProps || slots.length === 0 ? (
       <SlotsState
         hasCharacter={!!character}
         data={inGame}
@@ -191,13 +211,9 @@ export function InGameLoadoutsView({
       />
     ) : (
       <InGameSlotGrid
-        slots={slots}
-        identifiers={inGame.identifiers}
-        selectedIndex={selectedSlot?.index}
+        {...gridProps}
         onSelect={sets.selectSlot}
-        assignments={assignments}
-        labelsFor={(index) => activeSet?.slots.find((s) => s.index === index)?.labels}
-        peek={peek}
+        onMoveSlot={activeSet && !setLocked ? sets.moveSlot : undefined}
         onToggleSlot={
           activeSet && activeSetCharacter && !setLocked && !copyLocked ? sets.toggleSlot : undefined
         }
@@ -218,6 +234,7 @@ export function InGameLoadoutsView({
           -m-1 p-1 here and on each column leave room for hover rings, which overflow would clip. */}
       <div className="d2-scroll -m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1 lg:flex-row lg:overflow-hidden">
         <nav
+          ref={setColumnRef}
           aria-label="Current slots and activity sets"
           className="d2-scroll flex w-full max-w-[22rem] shrink-0 flex-col gap-2 lg:-m-1 lg:w-[22rem] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
         >
@@ -305,6 +322,10 @@ export function InGameLoadoutsView({
                   disabled={setLocked}
                   copyDisabled={copyLocked}
                   onAssign={(loadoutId) => sets.assignSlot(selectedSlot.index, loadoutId)}
+                  renderMoveGrid={(onPick) =>
+                    gridProps && <InGameSlotGrid {...gridProps} picksDestination onSelect={onPick} />
+                  }
+                  onMove={(to) => moveSelectedSlot(selectedSlot.index, to)}
                   onCopySlot={() => sets.copySlotIntoSet(selectedSlot)}
                   onCustomize={(slot) => setDialog({ kind: "customize-set-slot", slot })}
                   onEditLoadout={editor.editSetLoadout}
