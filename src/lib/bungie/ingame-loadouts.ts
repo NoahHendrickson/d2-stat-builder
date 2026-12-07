@@ -44,6 +44,8 @@ export interface InGameLoadoutsResponse {
   identifiers: InGameLoadoutIdentifiers;
   /** When Bungie built the profile these came from (epoch ms), to tell a stale read. */
   mintedAt?: number;
+  /** Server UTC clock when this response was returned (epoch ms), avoiding browser clock skew. */
+  serverNow?: number;
 }
 
 export interface SlotIdentifiers {

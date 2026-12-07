@@ -16,6 +16,7 @@ import type { SavedLoadout } from "@/lib/loadouts/types";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { MoveGearButton } from "@/components/loadouts/move-gear-button";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -115,17 +116,23 @@ function RunConfirmDialog({
   open: boolean;
   loadouts: readonly SavedLoadout[];
   onOpenChange: (open: boolean) => void;
-  onConfirm: () => void;
+  onConfirm: (forceAll: boolean) => void;
 }) {
+  const [forceAll, setForceAll] = useState(false);
+  const handleOpenChange = (next: boolean) => {
+    if (!next) setForceAll(false);
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader className="pr-8">
           <DialogTitle>Apply {set.name} to the game?</DialogTitle>
           <DialogDescription>
-            Each loadout is equipped on your {CLASS_NAMES[set.classType] ?? "character"} in turn
-            and saved over its in-game slot. You&apos;ll end up wearing the last one. Weapons a
-            loadout doesn&apos;t set are saved as whatever you have on.
+            Each loadout is equipped on your {CLASS_NAMES[set.classType] ?? "character"} and
+            saved over its in-game slot. Slots that already match are skipped and keep their
+            saved weapons and fashion; for updated slots, unset weapons are saved as whatever
+            you have on. You&apos;ll end up wearing the last one.
           </DialogDescription>
         </DialogHeader>
         <ol className="flex flex-col gap-1.5 text-sm">
@@ -141,11 +148,23 @@ function RunConfirmDialog({
             );
           })}
         </ol>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox checked={forceAll} onCheckedChange={(v) => setForceAll(v === true)} />
+          <span>Re-save all slots (don&apos;t skip matching ones)</span>
+        </label>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={onConfirm}>Apply in-game</Button>
+          <Button
+            onClick={() => {
+              const force = forceAll;
+              setForceAll(false);
+              onConfirm(force);
+            }}
+          >
+            Apply in-game
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -178,7 +197,7 @@ export function ActivitySetFooter({
   onSaveAttentionEnd: () => void;
   onSave: () => void;
   onDiscard: () => void;
-  onRun: (set: ActivitySet) => void;
+  onRun: (set: ActivitySet, forceAll: boolean) => void;
   onStop: () => void;
   onMoveGear: (set: ActivitySet) => void;
 }) {
@@ -240,9 +259,9 @@ export function ActivitySetFooter({
             open={confirming}
             loadouts={loadouts}
             onOpenChange={setConfirming}
-            onConfirm={() => {
+            onConfirm={(forceAll) => {
               setConfirming(false);
-              onRun(set);
+              onRun(set, forceAll);
             }}
           />
         </>

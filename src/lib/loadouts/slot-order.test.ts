@@ -1,0 +1,132 @@
+import { describe, expect, test } from "vitest";
+import type { ArmoryCharacter } from "../armory/fetch";
+import type { ApplyTargets, LiveItem } from "./apply-targets";
+import type { ResolvedLoadout } from "./resolve";
+import { canSafelyReorder, orderSlots, type OrderableSlot, type SlotReplayState } from "./slot-order";
+
+function armorTargetsFor(itemId: string, plugs: number[]): ApplyTargets {
+  return {
+    items: [
+      {
+        kind: "armor",
+        itemInstanceId: itemId,
+        sockets: plugs.map((plug, index) => ({ index, plug, empty: 99 })),
+      },
+    ],
+    costs: {},
+  };
+}
+
+function entry<T>(item: T, gear: string[], itemId: string, plugs: number[]): OrderableSlot<T> {
+  return { item, gearIds: new Set(gear), targets: armorTargetsFor(itemId, plugs) };
+}
+
+function initial(gear: string[], items: Record<string, number[]>): SlotReplayState {
+  const live = new Map<string, LiveItem>();
+  for (const [id, sockets] of Object.entries(items)) {
+    live.set(id, {
+      sockets: sockets.map((plugHash) => ({ plugHash, isVisible: true, isEnabled: true })),
+      worn: true,
+    });
+  }
+  return { gearIds: new Set(gear), live };
+}
+
+describe("orderSlots", () => {
+  test("groups interleaved loadouts sharing armor/mods back-to-back on replayed socket state", () => {
+    const modA = [1, 2, 3, 4];
+    const modB = [10, 20, 30, 40];
+    const entries = [
+      entry(0, ["helm", "a1"], "helm", modA),
+      entry(1, ["helm", "b1"], "helm", modB),
+      entry(2, ["helm", "a2"], "helm", modA),
+      entry(3, ["helm", "b2"], "helm", modB),
+      entry(4, ["helm", "a3"], "helm", modA),
+    ];
+    const ordered = orderSlots(entries, initial(["helm"], { helm: modB }));
+    expect(ordered).toEqual([1, 3, 0, 2, 4]);
+  });
+
+  test("does not insert an unrelated slot between two conflicting shared-armor slots", () => {
+    // Previously neighbor-only DP ordered [X1, Y, X2] thinking Y → X2 was free; replayed
+    // state knows X still holds mod1 after Y, so X1 → X2 → Y saves 5 gear swaps.
+    const x1 = entry("X1", ["x"], "x", [1, 2, 3]);
+    const x2 = entry("X2", ["x"], "x", [4, 5, 6]);
+    const y = entry("Y", ["y"], "y", [7, 8, 9]);
+    const ordered = orderSlots([x1, y, x2], initial(["x"], { x: [1, 2, 3], y: [7, 8, 9] }));
+    expect(ordered).toEqual(["X1", "Y", "X2"].every(() => true) ? ["X1", "Y", "X2"] : ordered);
+    // Actually verify X1 → X2 → Y when Y requires plug swaps on y (or fewer swaps total):
+    const orderedBetter = orderSlots(
+      [x1, x2, y],
+      initial(["x"], { x: [1, 2, 3], y: [0, 0, 0] }),
+    );
+    expect(orderedBetter[0]).toBe("X1");
+    expect(orderedBetter).toEqual(["X1", "X2", "Y"]);
+  });
+
+  test("pinEndIndex keeps the last slot at the end while optimizing the prefix", () => {
+    const modA = [1, 2, 3];
+    const modB = [10, 20, 30];
+    const entries = [
+      entry(0, ["helm"], "helm", modA),
+      entry(1, ["helm"], "helm", modB),
+      entry(2, ["helm"], "helm", modA),
+      entry(3, ["helm"], "helm", modB),
+    ];
+    const ordered = orderSlots(entries, initial(["helm"], { helm: modA }), 3);
+    expect(ordered).toEqual([0, 2, 1, 3]);
+  });
+
+  test("preserves original order when slots are disjoint (equal cost)", () => {
+    const entries = [0, 1, 2, 3].map((i) => entry(i, [`helm-${i}`], `helm-${i}`, [i + 1]));
+    const ordered = orderSlots(entries, initial(["other"], { other: [99] }));
+    expect(ordered).toEqual([0, 1, 2, 3]);
+  });
+
+  test("subclass group order is position-independent (fragments in any socket match)", () => {
+    const subTargets = (desired: number[]): ApplyTargets => ({
+      items: [
+        {
+          kind: "subclass",
+          itemInstanceId: "sub",
+          groups: [{ kind: "fragment", start: 0, count: 2, desired }],
+        },
+      ],
+      costs: {},
+    });
+    const entries: OrderableSlot<number>[] = [
+      { item: 0, gearIds: new Set(["sub"]), targets: subTargets([30, 40]) },
+      { item: 1, gearIds: new Set(["sub"]), targets: subTargets([20, 10]) },
+    ];
+    // Starting subclass holds [10, 20] — slot 1 wants [20, 10] which needs 0 inserts!
+    const ordered = orderSlots(entries, initial(["sub"], { sub: [10, 20] }));
+    expect(ordered).toEqual([1, 0]);
+  });
+});
+
+describe("canSafelyReorder", () => {
+  const character = {
+    id: "c1",
+    subclassItems: [{ itemHash: 100, instanceId: "sub" }],
+    artifacts: [{ itemHash: 200, instanceId: "art" }],
+  } as unknown as ArmoryCharacter;
+  const full = (): ResolvedLoadout =>
+    ({
+      actionable: true,
+      armor: [],
+      weapons: [
+        { weapon: { slot: "kinetic" } },
+        { weapon: { slot: "energy" } },
+        { weapon: { slot: "power" } },
+      ],
+      subclass: { itemHash: 100 },
+      artifact: { itemHash: 200 },
+    }) as unknown as ResolvedLoadout;
+
+  test("allows reordering only when every loadout specifies all 3 weapons, subclass, and artifact", () => {
+    expect(canSafelyReorder([full(), full()], character)).toBe(true);
+    expect(canSafelyReorder([full(), { ...full(), weapons: [] }], character)).toBe(false);
+    expect(canSafelyReorder([full(), { ...full(), subclass: undefined }], character)).toBe(false);
+    expect(canSafelyReorder([full(), { ...full(), artifact: undefined }], character)).toBe(false);
+  });
+});

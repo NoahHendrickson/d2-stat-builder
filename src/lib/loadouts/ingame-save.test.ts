@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
-import { clearInGameSlots, inGameLoadoutsKey, relabelInGameSlot, rereadInGameSlots } from "./ingame-save";
+import {
+  clearInGameSlots,
+  equipInGameSlot,
+  inGameLoadoutsKey,
+  isMintedFresh,
+  relabelInGameSlot,
+  rereadInGameSlots,
+  SKIP_FRESHNESS_SLACK_MS,
+} from "./ingame-save";
 
 const signOut = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/auth/sign-out", () => ({ handleSessionExpired: signOut }));
@@ -136,18 +144,18 @@ describe("rereadInGameSlots", () => {
 
   test("drops reads from before the write, and takes the first one after it", async () => {
     const queryClient = new QueryClient();
-    queryClient.setQueryData(inGameLoadoutsKey("c1"), slots);
+    queryClient.setQueryData(inGameLoadoutsKey("c-reread"), slots);
     const since = Date.now();
-    const answers = [since - 60_000, since + 1000].map((mintedAt, i) => ({
+    const answers = [since - 60_000, since + 2500].map((mintedAt, i) => ({
       ...slots,
       slots: slots.slots.map((s) => ({ ...s, nameHash: 100 + i })),
       mintedAt,
     }));
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(answers.shift() ?? answers[0])));
-    const reading = rereadInGameSlots(queryClient, "c1", since);
+    const reading = rereadInGameSlots(queryClient, "c-reread", since);
     await vi.runAllTimersAsync();
     await reading;
-    expect(queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c1"))!.slots[0].nameHash).toBe(101);
+    expect(queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c-reread"))!.slots[0].nameHash).toBe(101);
   });
 
   test("a read that never catches up leaves the slots as they are", async () => {
@@ -158,5 +166,55 @@ describe("rereadInGameSlots", () => {
     await vi.runAllTimersAsync();
     await reading;
     expect(queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c1"))!.slots).toHaveLength(3);
+  });
+});
+
+describe("equipInGameSlot and isMintedFresh", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("equipInGameSlot sends PUT with characterId and loadoutIndex", async () => {
+    const fetchMock = bungie(200);
+    expect(await equipInGameSlot("c1", 4)).toEqual({ ok: true });
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init?.method).toBe("PUT");
+    expect(JSON.parse(String(init?.body))).toEqual({ characterId: "c1", loadoutIndex: 4 });
+  });
+
+  test("isMintedFresh refuses stale, settling, timestamp-less, or browser-clock-skewed reads", () => {
+    const t = 100_000;
+    expect(
+      isMintedFresh({ mintedAt: undefined, serverNow: t, receivedAt: t, lastWriteAt: undefined, isSettling: false }),
+    ).toBe(false);
+    expect(
+      isMintedFresh({ mintedAt: t, serverNow: t, receivedAt: t, lastWriteAt: undefined, isSettling: true }),
+    ).toBe(false);
+    // Cached profile older than SKIP_FRESHNESS_SLACK_MS before serverNow.
+    expect(
+      isMintedFresh({
+        mintedAt: t - SKIP_FRESHNESS_SLACK_MS - 1,
+        serverNow: t,
+        receivedAt: t,
+        lastWriteAt: undefined,
+        isSettling: false,
+      }),
+    ).toBe(false);
+    // Browser clock 60 s behind server clock: profile minted 40 s before serverNow must still be rejected!
+    expect(
+      isMintedFresh({
+        mintedAt: t - 40_000,
+        serverNow: t,
+        receivedAt: t - 60_000,
+        lastWriteAt: undefined,
+        isSettling: false,
+      }),
+    ).toBe(false);
+    // Not strictly minted after our last write (+ clock slack).
+    expect(
+      isMintedFresh({ mintedAt: t + 1000, serverNow: t + 2000, receivedAt: t + 2000, lastWriteAt: t, isSettling: false }),
+    ).toBe(false);
+    // Freshly minted after our last write + slack.
+    expect(
+      isMintedFresh({ mintedAt: t + 2500, serverNow: t + 2500, receivedAt: t + 2500, lastWriteAt: t, isSettling: false }),
+    ).toBe(true);
   });
 });

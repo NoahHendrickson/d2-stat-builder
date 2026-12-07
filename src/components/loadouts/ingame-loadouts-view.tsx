@@ -95,7 +95,7 @@ export function InGameLoadoutsView({
   const assignment = selectedSlot && activeSet?.slots.find((s) => s.index === selectedSlot.index);
   const setLocked = !!activeSet && (setRun?.setId === activeSet.id || sets.saving);
 
-  const runSet = (set: ActivitySet) =>
+  const runSet = (set: ActivitySet, forceAll: boolean) =>
     void runActivitySet({
       set,
       loadouts: sets.all,
@@ -103,7 +103,10 @@ export function InGameLoadoutsView({
       refreshArmory,
       manifest,
       queryClient,
-    }).finally(() => rereadInGameSlots(queryClient, set.characterId));
+      forceAll,
+    }).then((wrote) => {
+      if (wrote) void rereadInGameSlots(queryClient, set.characterId);
+    });
 
   const moveSetGear = (set: ActivitySet) => {
     const setCharacter = armory.characters.find((c) => c.id === set.characterId);
