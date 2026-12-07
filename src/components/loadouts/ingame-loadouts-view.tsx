@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
@@ -23,6 +23,7 @@ import { InGameSlotDialogs, type SlotDialog } from "@/components/loadouts/ingame
 import { CurrentSlotDetail, SetSlotDetail } from "@/components/loadouts/ingame-slot-detail";
 import { InGameSlotGrid, inGameSlotName } from "@/components/loadouts/ingame-slot-grid";
 import { LoadoutEditorDrawer } from "@/components/loadouts/loadout-editor-drawer";
+import { MoveSlotPopover } from "@/components/loadouts/move-slot-popover";
 import { SetCard, SetRowAction, SlotsState } from "@/components/loadouts/set-card";
 import { useSetEditor } from "@/components/loadouts/use-set-editor";
 import { useSlotActions } from "@/components/loadouts/use-slot-actions";
@@ -168,6 +169,15 @@ export function InGameLoadoutsView({
   const slotMoveTarget: GearMoveTarget | undefined =
     character && selectedSlot && { kind: "slot", characterId: character.id, index: selectedSlot.index };
 
+  const gridProps: Omit<ComponentProps<typeof InGameSlotGrid>, "onSelect"> | undefined = inGame && {
+    slots,
+    identifiers: inGame.identifiers,
+    selectedIndex: selectedSlot?.index,
+    assignments,
+    labelsFor: (index) => activeSet?.slots.find((s) => s.index === index)?.labels,
+    peek,
+  };
+
   // Drawn inside whichever entry on the left is open.
   const slotGrid =
     activeSet && !activeSetCharacter ? (
@@ -181,7 +191,7 @@ export function InGameLoadoutsView({
           </Button>
         )}
       </div>
-    ) : !inGame || slots.length === 0 ? (
+    ) : !gridProps || slots.length === 0 ? (
       <SlotsState
         hasCharacter={!!character}
         data={inGame}
@@ -191,13 +201,9 @@ export function InGameLoadoutsView({
       />
     ) : (
       <InGameSlotGrid
-        slots={slots}
-        identifiers={inGame.identifiers}
-        selectedIndex={selectedSlot?.index}
+        {...gridProps}
         onSelect={sets.selectSlot}
-        assignments={assignments}
-        labelsFor={(index) => activeSet?.slots.find((s) => s.index === index)?.labels}
-        peek={peek}
+        onMoveSlot={activeSet && !setLocked ? sets.moveSlot : undefined}
         onToggleSlot={
           activeSet && activeSetCharacter && !setLocked && !copyLocked ? sets.toggleSlot : undefined
         }
@@ -284,10 +290,11 @@ export function InGameLoadoutsView({
 
         <div className="d2-scroll flex min-w-0 flex-1 flex-col gap-3 lg:-m-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1">
           <div className="min-w-0 shrink-0">
-            {inGame && selectedSlot && character && slotMoveTarget && (!activeSet || activeSetCharacter) &&
+            {inGame && gridProps && selectedSlot && character && slotMoveTarget && (!activeSet || activeSetCharacter) &&
               (activeSet ? (
                 <SetSlotDetail
-                  key={`${activeSet.id}-${selectedSlot.index}`}
+                  // Not per slot: a move follows the loadout, and its Move button keeps focus.
+                  key={activeSet.id}
                   slot={selectedSlot}
                   identifiers={inGame.identifiers}
                   loadoutId={assignment?.loadoutId}
@@ -305,6 +312,14 @@ export function InGameLoadoutsView({
                   disabled={setLocked}
                   copyDisabled={copyLocked}
                   onAssign={(loadoutId) => sets.assignSlot(selectedSlot.index, loadoutId)}
+                  moveAction={
+                    <MoveSlotPopover
+                      grid={gridProps}
+                      from={selectedSlot.index}
+                      disabled={setLocked}
+                      onMove={sets.moveSlot}
+                    />
+                  }
                   onCopySlot={() => sets.copySlotIntoSet(selectedSlot)}
                   onCustomize={(slot) => setDialog({ kind: "customize-set-slot", slot })}
                   onEditLoadout={editor.editSetLoadout}

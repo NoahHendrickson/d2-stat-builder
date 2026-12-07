@@ -8,7 +8,8 @@ import { SUPER_SOCKET_CATEGORY_HASH } from "../dim/subclasses";
 import type { InGameLoadoutSlot, SlotIdentifiers } from "../bungie/ingame-loadouts";
 import type { Manifest } from "../manifest/load";
 import { resolveLoadout } from "./resolve";
-import { classifySlotMatch } from "./slot-match";
+import { withSlotMoved, type ActivitySet } from "./activity-sets";
+import { classifySlotMatch, planSetSlots } from "./slot-match";
 import type { SavedLoadout } from "./types";
 
 const CHAR = "2305843009200000001";
@@ -329,5 +330,63 @@ describe("classifySlotMatch", () => {
       i === 0 ? ({ ...p, location: "vault", characterId: undefined } as ArmorPiece) : p,
     );
     expect(classify(matchingSlot(), makeLoadout(), labels, vaulted)).toBe("apply");
+  });
+});
+
+describe("planSetSlots after a reorder", () => {
+  const other: SlotIdentifiers = { nameHash: 11, iconHash: 12, colorHash: 13 };
+  // Slots 1 and 3 hold Thundercrash; slot 2 holds Fist of Havoc under its own labels.
+  const havoc = { 0: 301, 5: 101, 7: 201 };
+  const havocSlot = matchingSlot({ index: 1, ...other });
+  havocSlot.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs = havoc;
+  const havocLoadout = makeLoadout();
+  havocLoadout.id = "l2";
+  havocLoadout.loadout.equipped.find((e) => e.hash === STRIKER)!.socketOverrides = havoc;
+  const set: ActivitySet = {
+    id: "s",
+    name: "Raid",
+    characterId: CHAR,
+    classType: 0,
+    slots: [
+      { index: 0, loadoutId: "l1", labels },
+      { index: 1, loadoutId: "l2", labels: other },
+      { index: 2, loadoutId: "l1", labels },
+    ],
+  };
+  const slots = [matchingSlot(), havocSlot, matchingSlot({ index: 2 })];
+  const plan = (planned: ActivitySet, inGameSlots = slots) =>
+    planSetSlots({
+      set: planned,
+      loadouts: [makeLoadout(), havocLoadout],
+      inGame: {
+        slots: inGameSlots,
+        identifiers: {
+          names: [{ hash: 1, name: "A" }, { hash: 11, name: "B" }],
+          icons: [{ hash: 2, path: "" }, { hash: 12, path: "" }],
+          colors: [{ hash: 3, path: "" }, { hash: 13, path: "" }],
+        },
+      } as never,
+      armory: {
+        characters: [character],
+        pieces,
+        weapons: [weapon],
+        fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]),
+      } as unknown as Armory,
+      character,
+      manifest,
+      trustSlots: true,
+    });
+
+  test("only the two swapped slots are re-applied, with the labels that moved along", () => {
+    expect(plan(set).map((p) => p.kind)).toEqual(["exact", "exact", "exact"]);
+    const swapped = plan(withSlotMoved(set, 0, 1, (s) => s.labels));
+    expect(swapped.map((p) => p.kind)).toEqual(["apply", "apply", "exact"]);
+    expect(swapped[0]).toMatchObject({ saved: { id: "l2" }, identifiers: other });
+    expect(swapped[1]).toMatchObject({ saved: { id: "l1" }, identifiers: labels });
+  });
+
+  test("once the game holds the new order, every slot matches", () => {
+    const applied = [{ ...havocSlot, index: 0 }, matchingSlot({ index: 1 }), slots[2]];
+    expect(plan(withSlotMoved(set, 0, 1, (s) => s.labels), applied).map((p) => p.kind)).toEqual(["exact", "exact", "exact"]);
   });
 });

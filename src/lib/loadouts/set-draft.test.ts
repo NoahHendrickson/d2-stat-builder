@@ -8,6 +8,7 @@ import {
   pendingCopies,
   savedSetFromDraft,
   setFooterStatus,
+  withDraftSlotMoved,
   withSlotCopy,
   withSlotLoadout,
   type SetDraft,
@@ -62,6 +63,16 @@ describe("slot copies", () => {
 });
 
 describe("saving", () => {
+  test("a copy moved to another slot before Save is stored for its new slot", () => {
+    const draft = withSlotCopy(draftFromSet(saved), { index: 3, data: data("A"), labels }, "temp");
+    const moved = withDraftSlotMoved(draft, 3, 1, (s) => s.labels);
+    expect(pendingCopies(moved).map((c) => c.id)).toEqual(["temp"]);
+    expect(savedSetFromDraft(moved, "Raid", new Map([["temp", "real"]])).slots).toEqual([
+      { index: 1, loadoutId: "real", labels },
+      { index: 3, loadoutId: "stored" },
+    ]);
+  });
+
   test("only the copies its slots use are stored, and get their real ids", () => {
     const draft = withSlotCopy(draftFromSet(saved), { index: 3, data: data("A") }, "temp");
     expect(pendingCopies(draft).map((c) => c.id)).toEqual(["temp"]);

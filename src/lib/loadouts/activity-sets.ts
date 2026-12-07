@@ -103,6 +103,31 @@ export function withSlotLabels(set: ActivitySet, index: number, labels: SlotIden
 }
 
 /**
+ * `set` with the loadout in slot `from` moved to slot `to`. The two swap: whatever the set
+ * had in `to` goes to `from`, and if it had nothing there `from` is left alone. No other
+ * slot changes, so a move never adds slots to re-apply. Each moved loadout keeps the labels
+ * it was showing (`shownLabels`), even if it was only borrowing its old slot's own.
+ */
+export function withSlotMoved(
+  set: ActivitySet,
+  from: number,
+  to: number,
+  shownLabels: (slot: ActivitySetSlot) => SlotIdentifiers | undefined,
+): ActivitySet {
+  if (from === to || !set.slots.some((s) => s.index === from)) return set;
+  return {
+    ...set,
+    slots: set.slots
+      .map((s) => {
+        if (s.index !== from && s.index !== to) return s;
+        const labels = shownLabels(s);
+        return { ...s, index: s.index === from ? to : from, ...(labels && { labels }) };
+      })
+      .sort((a, b) => a.index - b.index),
+  };
+}
+
+/**
  * The sets to list for a character: its own, plus any whose character has left the
  * account (so they can still be found and deleted).
  */

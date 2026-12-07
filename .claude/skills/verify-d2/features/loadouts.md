@@ -16,6 +16,7 @@ The Loadouts page has three tabs. Conflux lists the user's saved loadouts as car
 - `lo-set-labels` picks an assigned slot's name, icon and color with `button "Customize slot N"`, saves them on the set, and applying the set snapshots the slot with them.
 - `lo-set-from-slots` keeps a private copy of each filled slot as a new set with Save as set; the copies never reach the Conflux list and are deleted once no set uses them.
 - `lo-move-gear` moves an in-game loadout's or activity set's weapons and armor to its character without equipping them (journey `loadouts-move-gear.mjs`).
+- `lo-set-move` moves a loadout to another slot of an open set, by mouse drag or `button "Move slot N to another slot"` (a `radiogroup "Move to slot"`). Filled slots swap. It runs inside `lo-set-from-slots`.
 - `lo-ingame-customize` changes a filled slot's name, icon and color from the pencil beside its name, `button "Customize <name>"` (`PATCH /api/bungie/ingame-loadouts`), without equipping anything.
 - `lo-dim-import` turns a pasted DIM link (`dim.gg/<id>` through `GET /api/dim-share/<id>`, or DIM's full `?loadout=` link) into a reviewed copy (journey `loadouts-dim.mjs`).
 - `lo-fashion` picks an ornament and a shader for a piece in the editor, marks the piece on the card, and makes Equip send them as `cosmetic` targets after every mod (journey `loadouts-fashion.mjs`).

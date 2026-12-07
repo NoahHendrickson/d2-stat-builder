@@ -6,6 +6,7 @@ import { mostRecentCharacter } from "@/lib/armory/character-for-class";
 import type { Manifest } from "@/lib/manifest/load";
 import {
   defaultIdentifiers,
+  slotLabelsInSet,
   type InGameLoadoutSlot,
   type SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
@@ -24,6 +25,7 @@ import {
   savedSetFromDraft,
   withDraftName,
   withDraftSlotLabels,
+  withDraftSlotMoved,
   withSlotCopy,
   withSlotLoadout,
   type SetDraft,
@@ -322,6 +324,17 @@ export function useSetEditor({
       editSet((d) => withDraftSlotLabels(d, index, labels)),
 
     copySlotIntoSet,
+
+    /** Move a slot's loadout to another unlocked slot, swapping with what the set has there. */
+    moveSlot: (from: number, to: number) => {
+      if (!inGame || !slots.some((s) => s.index === to)) return;
+      editSet((d) =>
+        withDraftSlotMoved(d, from, to, ({ index, labels }) =>
+          slotLabelsInSet(slots.find((s) => s.index === index), labels, inGame.identifiers),
+        ),
+      );
+      setPickedSlot(to);
+    },
 
     /** Take a slot out of the open set, or put what the game holds there into it. */
     toggleSlot: (slot: InGameLoadoutSlot) => {

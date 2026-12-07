@@ -8,6 +8,7 @@ import {
   sameActivitySet,
   withSlotAssignment,
   withSlotLabels,
+  withSlotMoved,
   type ActivitySet,
 } from "./activity-sets";
 import { MAX_SETTING_BODY_LENGTH, mergeSettingValues, parseSettingValue } from "../settings/keys";
@@ -20,6 +21,49 @@ const set = (id: string, extra: Record<string, unknown> = {}) => ({
   classType: 1,
   slots: [{ index: 0, loadoutId: "a" }],
   ...extra,
+});
+
+describe("withSlotMoved", () => {
+  const chosen = { nameHash: 1, iconHash: 2, colorHash: 3 };
+  const own = { nameHash: 7, iconHash: 8, colorHash: 9 };
+  const base = set("1", {
+    slots: [
+      { index: 1, loadoutId: "a", labels: chosen },
+      { index: 2, loadoutId: "b" },
+      { index: 4, loadoutId: "c" },
+    ],
+  }) as ActivitySet;
+  const move = (from: number, to: number) => withSlotMoved(base, from, to, (s) => s.labels ?? own);
+
+  test("swaps two filled slots with their labels, and leaves the ones between alone", () => {
+    expect(move(1, 4).slots).toEqual([
+      { index: 1, loadoutId: "c", labels: own },
+      { index: 2, loadoutId: "b" },
+      { index: 4, loadoutId: "a", labels: chosen },
+    ]);
+    expect(move(4, 1)).toEqual(move(1, 4));
+  });
+
+  test("moving to a slot outside the set leaves the old one out of it", () => {
+    expect(move(1, 3).slots).toEqual([
+      { index: 2, loadoutId: "b" },
+      { index: 3, loadoutId: "a", labels: chosen },
+      { index: 4, loadoutId: "c" },
+    ]);
+  });
+
+  test("keeps its labels when none can be read from the game", () => {
+    const moved = withSlotMoved(base, 1, 2, () => undefined);
+    expect(moved.slots.slice(0, 2)).toEqual([
+      { index: 1, loadoutId: "b" },
+      { index: 2, loadoutId: "a", labels: chosen },
+    ]);
+  });
+
+  test("does nothing from a slot outside the set, or onto itself", () => {
+    expect(move(0, 1)).toBe(base);
+    expect(move(1, 1)).toBe(base);
+  });
 });
 
 describe("withSlotAssignment", () => {

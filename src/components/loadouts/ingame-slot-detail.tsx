@@ -306,6 +306,7 @@ export function SetSlotDetail({
   disabled,
   copyDisabled,
   onAssign,
+  moveAction,
   onCopySlot,
   onCustomize,
   onEditLoadout,
@@ -333,6 +334,8 @@ export function SetSlotDetail({
   /** Gear is still provisional, so a copy made now could lose its mods. */
   copyDisabled: boolean;
   onAssign: (loadoutId: string | undefined) => void;
+  /** Moves what's here to another slot; shown while the set fills this one. */
+  moveAction: ReactNode;
   onCopySlot: () => void;
   /** Called with the slot as the set will leave it. */
   onCustomize: (shown: InGameLoadoutSlot) => void;
@@ -457,6 +460,7 @@ export function SetSlotDetail({
         actions={
           <>
             {change}
+            {moveAction}
             {remove}
           </>
         }
@@ -489,6 +493,7 @@ export function SetSlotDetail({
             </Button>
           </TooltipLabel>
           {change}
+          {moveAction}
           <Button
             className={ACTION_CLASS}
             size="xs"

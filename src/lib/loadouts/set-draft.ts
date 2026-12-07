@@ -3,7 +3,13 @@
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { SlotIdentifiers } from "../bungie/ingame-loadouts";
 import type { SetRunJob } from "./gear-job";
-import { withSlotAssignment, withSlotLabels, type ActivitySet } from "./activity-sets";
+import {
+  withSlotAssignment,
+  withSlotLabels,
+  withSlotMoved,
+  type ActivitySet,
+  type ActivitySetSlot,
+} from "./activity-sets";
 import { transientLoadout, type SavedLoadout, type SavedLoadoutData } from "./types";
 
 export interface SetDraft {
@@ -80,6 +86,16 @@ export function withDraftSlotLabels(
   labels: SlotIdentifiers,
 ): SetDraft {
   return { ...draft, set: withSlotLabels(draft.set, index, labels) };
+}
+
+/** Move a slot's loadout to another slot (see withSlotMoved); copies go with their loadout. */
+export function withDraftSlotMoved(
+  draft: SetDraft,
+  from: number,
+  to: number,
+  shownLabels: (slot: ActivitySetSlot) => SlotIdentifiers | undefined,
+): SetDraft {
+  return { ...draft, set: withSlotMoved(draft.set, from, to, shownLabels) };
 }
 
 /** The draft's copies as loadouts, so they read like any other until Save stores them. */
