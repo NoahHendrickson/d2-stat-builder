@@ -261,8 +261,11 @@ export async function launchBrowser({ profileDir, fresh = true, keepProfile = fa
       },
       /** Press on one element and let go on another; `during` runs before letting go. */
       async drag(from, to, opts = {}) {
-        const a = await center(await resolve(from, opts.within));
-        const b = await center(await resolve(to, opts.within));
+        const ends = [await resolve(from, opts.within), await resolve(to, opts.within)];
+        // Measured only once both are in view: scrolling to one moves the other.
+        for (const el of ends) await center(el);
+        const [a, b] = [await center(ends[0]), await center(ends[1])];
+        if (a.covered || b.covered) throw new Error(`drag from ${show(from)} to ${show(to)} would land on ${a.covered || b.covered}`);
         await mouse("mouseMoved", a.x, a.y, { button: "none" });
         await mouse("mousePressed", a.x, a.y, { clickCount: 1, buttons: 1 });
         for (const t of [0.2, 0.6, 1]) await mouse("mouseMoved", a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, { buttons: 1 });

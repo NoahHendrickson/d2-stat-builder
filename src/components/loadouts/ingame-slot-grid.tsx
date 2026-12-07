@@ -30,6 +30,8 @@ export const inGameSlotName = (slot: InGameLoadoutSlot, identifiers: InGameLoado
  * dragged to another with the mouse; the number stays with the slot.
  */
 export function InGameSlotGrid({
+  label = "In-game slots",
+  outsideHint = "Not in this set, so it won't change",
   slots,
   identifiers,
   selectedIndex,
@@ -39,8 +41,10 @@ export function InGameSlotGrid({
   peek = false,
   onToggleSlot,
   onMoveSlot,
-  picksDestination = false,
 }: {
+  label?: string;
+  /** Tooltip for a slot the set leaves alone. */
+  outsideHint?: string;
   slots: readonly InGameLoadoutSlot[];
   identifiers: InGameLoadoutIdentifiers;
   selectedIndex: number | undefined;
@@ -54,8 +58,6 @@ export function InGameSlotGrid({
   onToggleSlot?: (slot: InGameLoadoutSlot) => void;
   /** Move a slot's loadout to another slot; absent while the set can't be edited. */
   onMoveSlot?: (from: number, to: number) => void;
-  /** Choosing a slot moves the selected one's loadout there. */
-  picksDestination?: boolean;
 }) {
   const { drag, startPress, gridProps } = useSlotDrag(onMoveSlot);
   const draggedSlot = drag && slots.find((s) => s.index === drag.from);
@@ -64,7 +66,7 @@ export function InGameSlotGrid({
   return (
     <div
       role="radiogroup"
-      aria-label={picksDestination ? "Move to slot" : "In-game slots"}
+      aria-label={label}
       className={cn("relative grid w-full grid-cols-4 gap-1.5", drag && "cursor-grabbing select-none")}
       {...gridProps}
     >
@@ -77,8 +79,7 @@ export function InGameSlotGrid({
           ? slotAppearanceInSet(slot, inSet, identifiers, labelsFor?.(slot.index))
           : slot;
         const peeking = !!assignments && peek && !inSet && !slot.empty;
-        const outside = picksDestination ? "Not in this set yet" : "Not in this set, so it won't change";
-        const notInSet = peeking ? `${name} is in-game. ${outside}` : outside;
+        const notInSet = peeking ? `${name} is in-game. ${outsideHint}` : outsideHint;
         const tooltip = assignments ? assigned ?? (inSet ? "Deleted loadout" : notInSet) : name;
         const description = assignments
           ? `: ${assigned ?? (inSet ? "a deleted loadout" : "not assigned")}`
@@ -101,7 +102,7 @@ export function InGameSlotGrid({
               <span
                 aria-hidden
                 className={cn(
-                  "d2-hover-ring relative flex aspect-square w-full items-center justify-center overflow-hidden transition-shadow group-focus-visible:ring-1 group-focus-visible:ring-outline-strong",
+                  "d2-hover-ring relative flex aspect-square w-full items-center justify-center transition-shadow group-focus-visible:ring-1 group-focus-visible:ring-outline-strong",
                   shown.empty ? "d2-brackets bg-black/25" : "bg-foreground/6",
                   // While dragging, only the slot it would land in is marked.
                   (drag ? dropTarget : checked) && "d2-tile-selected",
@@ -109,12 +110,15 @@ export function InGameSlotGrid({
                 )}
               >
                 {!shown.empty && (
-                  <Emblem
-                    identifiers={identifiers}
-                    iconHash={shown.iconHash}
-                    colorHash={shown.colorHash}
-                    size={72}
-                  />
+                  // Its own layer, so a drop can slide it in from another tile.
+                  <span data-slot-emblem className="absolute inset-0">
+                    <Emblem
+                      identifiers={identifiers}
+                      iconHash={shown.iconHash}
+                      colorHash={shown.colorHash}
+                      size={72}
+                    />
+                  </span>
                 )}
                 {peeking && (
                   <>
@@ -132,7 +136,7 @@ export function InGameSlotGrid({
                 )}
                 <span
                   className={cn(
-                    "absolute bottom-1 left-1 flex h-4 min-w-4 items-center justify-center bg-black/50 px-1 text-[11px] leading-none font-medium tabular-nums backdrop-blur-sm",
+                    "absolute bottom-1 left-1 z-20 flex h-4 min-w-4 items-center justify-center bg-black/50 px-1 text-[11px] leading-none font-medium tabular-nums backdrop-blur-sm",
                     inSet && assigned === null ? "text-warning" : "text-white",
                   )}
                 >

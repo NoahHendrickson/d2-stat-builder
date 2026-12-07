@@ -14,7 +14,6 @@ import {
   activitySetsForCharacter,
   loadoutClassType,
   sameActivitySet,
-  withSlotMoved,
   type ActivitySet,
 } from "@/lib/loadouts/activity-sets";
 import { inGameSlotAsLoadout } from "@/lib/loadouts/ingame-import";
@@ -26,6 +25,7 @@ import {
   savedSetFromDraft,
   withDraftName,
   withDraftSlotLabels,
+  withDraftSlotMoved,
   withSlotCopy,
   withSlotLoadout,
   type SetDraft,
@@ -328,12 +328,11 @@ export function useSetEditor({
     /** Move a slot's loadout to another unlocked slot, swapping with what the set has there. */
     moveSlot: (from: number, to: number) => {
       if (!inGame || !slots.some((s) => s.index === to)) return;
-      editSet((d) => ({
-        ...d,
-        set: withSlotMoved(d.set, from, to, ({ index, labels }) =>
+      editSet((d) =>
+        withDraftSlotMoved(d, from, to, ({ index, labels }) =>
           slotLabelsInSet(slots.find((s) => s.index === index), labels, inGame.identifiers),
         ),
-      }));
+      );
       setPickedSlot(to);
     },
 

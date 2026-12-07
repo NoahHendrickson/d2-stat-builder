@@ -8,7 +8,6 @@ import {
   Cancel01Icon,
   Copy01Icon,
   Delete02Icon,
-  DragDropIcon,
   FloppyDiskIcon,
   PaintBrush01Icon,
   PencilEdit02Icon,
@@ -37,13 +36,7 @@ import { MoveGearButton } from "@/components/loadouts/move-gear-button";
 import { EmptySlotIcon, LOADOUT_SLOT_CLASS } from "@/components/loadouts/loadout-weapons-editor";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from "@/components/ui/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -294,48 +287,6 @@ function LoadoutPickPopover({
   );
 }
 
-/** Moves a slot's loadout without dragging: for the keyboard and touch. */
-function MoveSlotPopover({
-  slotNumber,
-  disabled,
-  renderGrid,
-  onMove,
-}: {
-  slotNumber: number;
-  disabled: boolean;
-  renderGrid: (onPick: (index: number) => void) => ReactNode;
-  onMove: (to: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        render={
-          <Button
-            className={ACTION_CLASS}
-            size="xs"
-            aria-label={`Move slot ${slotNumber} to another slot`}
-            disabled={disabled}
-          />
-        }
-      >
-        <HugeiconsIcon icon={DragDropIcon} aria-hidden />
-        Move
-      </PopoverTrigger>
-      <PopoverContent align="end" className="d2-frost w-72 gap-2 p-3">
-        <PopoverTitle>Move to slot</PopoverTitle>
-        {renderGrid((to) => {
-          setOpen(false);
-          if (to !== slotNumber - 1) onMove(to);
-        })}
-        <PopoverDescription className="text-xs">
-          If the set already has a loadout there, the two swap.
-        </PopoverDescription>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 /**
  * A slot within an activity set: the loadout assigned to it and what can be done to it,
  * or a list to assign one. `loadoutId` may point at a loadout that's since been deleted.
@@ -355,8 +306,7 @@ export function SetSlotDetail({
   disabled,
   copyDisabled,
   onAssign,
-  renderMoveGrid,
-  onMove,
+  moveAction,
   onCopySlot,
   onCustomize,
   onEditLoadout,
@@ -384,9 +334,8 @@ export function SetSlotDetail({
   /** Gear is still provisional, so a copy made now could lose its mods. */
   copyDisabled: boolean;
   onAssign: (loadoutId: string | undefined) => void;
-  /** The set's slots, for picking where to move this one's loadout. */
-  renderMoveGrid: (onPick: (index: number) => void) => ReactNode;
-  onMove: (to: number) => void;
+  /** Moves what's here to another slot; shown while the set fills this one. */
+  moveAction: ReactNode;
   onCopySlot: () => void;
   /** Called with the slot as the set will leave it. */
   onCustomize: (shown: InGameLoadoutSlot) => void;
@@ -511,6 +460,7 @@ export function SetSlotDetail({
         actions={
           <>
             {change}
+            {moveAction}
             {remove}
           </>
         }
@@ -543,12 +493,7 @@ export function SetSlotDetail({
             </Button>
           </TooltipLabel>
           {change}
-          <MoveSlotPopover
-            slotNumber={slot.index + 1}
-            disabled={disabled}
-            renderGrid={renderMoveGrid}
-            onMove={onMove}
-          />
+          {moveAction}
           <Button
             className={ACTION_CLASS}
             size="xs"

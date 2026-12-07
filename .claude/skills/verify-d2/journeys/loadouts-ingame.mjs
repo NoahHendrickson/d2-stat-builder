@@ -182,6 +182,8 @@ export default async function ({ page, app, stub, step, shot, expect }) {
     const art = (slot) =>
       page.evalJs(`[...document.querySelectorAll('nav [data-slot-index="${slot - 1}"] img')].map((i) => i.getAttribute("src")).join()`);
     const [art2, art3] = [await art(2), await art(3)];
+    await page.evalJs(`(() => { window.slides = 0; const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) { if (this.matches("[data-slot-emblem]")) window.slides++; return animate.apply(this, args); }; })()`);
     await page.drag(tile(2, "Dungeon: Dungeon"), tile(3, "Crucible: Crucible"), {
       during: async () => {
         expect(await page.exists({ css: "[data-slot-dragged]" }), "the emblem follows the pointer");
@@ -189,6 +191,7 @@ export default async function ({ page, app, stub, step, shot, expect }) {
       },
     });
     await page.waitFor(tile(3, "Crucible: Dungeon"));
+    expect((await page.evalJs("window.slides")) === 2, "both emblems slide to their new slots");
     expect(await page.exists(tile(2, "Dungeon: Crucible")), "dropping on a filled slot swaps the two");
     expect((await art(2)) === art3 && (await art(3)) === art2, "their emblems swap too");
     expect((await page.attr(tile(3, "Crucible: Dungeon"), "aria-checked")) === "true", "the dragged loadout is selected where it landed");
@@ -217,7 +220,7 @@ export default async function ({ page, app, stub, step, shot, expect }) {
       if (from === 2) await shot("set-slot-move");
       await page.press("Enter");
       await page.waitFor(grid, { gone: true });
-      await page.waitFor(() => page.evalJs(`!!document.activeElement?.closest('nav [data-slot-index="${to - 1}"]')`));
+      await page.waitFor(() => page.evalJs(`document.activeElement?.getAttribute('aria-label') === 'Move slot ${to} to another slot'`));
     };
     await moveTo(2, 3);
     await page.click(tile(4, "Empty: Dungeon"));

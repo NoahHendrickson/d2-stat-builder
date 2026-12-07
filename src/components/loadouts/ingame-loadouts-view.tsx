@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type ComponentProps } from "react";
+import { useMemo, useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
@@ -23,6 +23,7 @@ import { InGameSlotDialogs, type SlotDialog } from "@/components/loadouts/ingame
 import { CurrentSlotDetail, SetSlotDetail } from "@/components/loadouts/ingame-slot-detail";
 import { InGameSlotGrid, inGameSlotName } from "@/components/loadouts/ingame-slot-grid";
 import { LoadoutEditorDrawer } from "@/components/loadouts/loadout-editor-drawer";
+import { MoveSlotPopover } from "@/components/loadouts/move-slot-popover";
 import { SetCard, SetRowAction, SlotsState } from "@/components/loadouts/set-card";
 import { useSetEditor } from "@/components/loadouts/use-set-editor";
 import { useSlotActions } from "@/components/loadouts/use-slot-actions";
@@ -168,17 +169,6 @@ export function InGameLoadoutsView({
   const slotMoveTarget: GearMoveTarget | undefined =
     character && selectedSlot && { kind: "slot", characterId: character.id, index: selectedSlot.index };
 
-  const setColumnRef = useRef<HTMLElement>(null);
-  /** Move the selected slot's loadout from its card, which is replaced by the new slot's. */
-  const moveSelectedSlot = (from: number, to: number) => {
-    sets.moveSlot(from, to);
-    requestAnimationFrame(() =>
-      setColumnRef.current
-        ?.querySelector<HTMLElement>(`[data-slot-index="${to}"] [role="radio"]`)
-        ?.focus({ preventScroll: true }),
-    );
-  };
-
   const gridProps: Omit<ComponentProps<typeof InGameSlotGrid>, "onSelect"> | undefined = inGame && {
     slots,
     identifiers: inGame.identifiers,
@@ -234,7 +224,6 @@ export function InGameLoadoutsView({
           -m-1 p-1 here and on each column leave room for hover rings, which overflow would clip. */}
       <div className="d2-scroll -m-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-1 lg:flex-row lg:overflow-hidden">
         <nav
-          ref={setColumnRef}
           aria-label="Current slots and activity sets"
           className="d2-scroll flex w-full max-w-[22rem] shrink-0 flex-col gap-2 lg:-m-1 lg:w-[22rem] lg:overflow-y-auto lg:overscroll-contain lg:p-1"
         >
@@ -301,10 +290,11 @@ export function InGameLoadoutsView({
 
         <div className="d2-scroll flex min-w-0 flex-1 flex-col gap-3 lg:-m-1 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1">
           <div className="min-w-0 shrink-0">
-            {inGame && selectedSlot && character && slotMoveTarget && (!activeSet || activeSetCharacter) &&
+            {inGame && gridProps && selectedSlot && character && slotMoveTarget && (!activeSet || activeSetCharacter) &&
               (activeSet ? (
                 <SetSlotDetail
-                  key={`${activeSet.id}-${selectedSlot.index}`}
+                  // Not per slot: a move follows the loadout, and its Move button keeps focus.
+                  key={activeSet.id}
                   slot={selectedSlot}
                   identifiers={inGame.identifiers}
                   loadoutId={assignment?.loadoutId}
@@ -322,10 +312,14 @@ export function InGameLoadoutsView({
                   disabled={setLocked}
                   copyDisabled={copyLocked}
                   onAssign={(loadoutId) => sets.assignSlot(selectedSlot.index, loadoutId)}
-                  renderMoveGrid={(onPick) =>
-                    gridProps && <InGameSlotGrid {...gridProps} picksDestination onSelect={onPick} />
+                  moveAction={
+                    <MoveSlotPopover
+                      grid={gridProps}
+                      from={selectedSlot.index}
+                      disabled={setLocked}
+                      onMove={sets.moveSlot}
+                    />
                   }
-                  onMove={(to) => moveSelectedSlot(selectedSlot.index, to)}
                   onCopySlot={() => sets.copySlotIntoSet(selectedSlot)}
                   onCustomize={(slot) => setDialog({ kind: "customize-set-slot", slot })}
                   onEditLoadout={editor.editSetLoadout}
