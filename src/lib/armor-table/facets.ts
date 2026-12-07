@@ -41,6 +41,24 @@ export const TUNING_FILTER_OPTIONS: FilterOption<TuningFilter>[] = [
   { value: "none", label: "Not tunable" },
 ];
 
+/** The sets among some armor, by name, each with how many pieces it has there. */
+export function setOptions(pieces: Iterable<{ setHash: number; name: string }>): FilterOption<number>[] {
+  const seen = new Map<number, { name: string; count: number }>();
+  for (const { setHash, name } of pieces) {
+    const set = seen.get(setHash);
+    if (set) set.count++;
+    else seen.set(setHash, { name, count: 1 });
+  }
+  return [...seen]
+    .sort((a, b) => a[1].name.localeCompare(b[1].name))
+    .map(([value, { name, count }]) => ({ value, label: name, count }));
+}
+
+/** The archetypes among some armor, by name. */
+export function archetypeOptions(names: Iterable<string>): FilterOption<string>[] {
+  return [...new Set(names)].sort().map((name) => ({ value: name, label: name }));
+}
+
 /** How each facet's menu reads. */
 export const FACETS: Record<FacetKey, { label: string; allLabel: string }> = {
   classes: { label: "Class", allLabel: "All classes" },

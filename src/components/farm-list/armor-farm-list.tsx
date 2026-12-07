@@ -11,7 +11,7 @@ import { armorPipTier, type ArmorPiece } from "@/lib/armory/normalize";
 import { setIcon, setSlotIcons } from "@/lib/armory/sets";
 import { CLASS_NAMES, STAT_HASHES, STAT_LABELS, STAT_ORDER, type StatIconMap } from "@/lib/armory/stats";
 import { useArmory } from "@/lib/armory/use-armory";
-import { armorFarmTitle } from "@/lib/farm-list/armor";
+import { armorFarmSetName, armorFarmTitle } from "@/lib/farm-list/armor";
 import type { ArmorFarmEntry, ArmorFarmRoll } from "@/lib/farm-list/types";
 import type { Manifest } from "@/lib/manifest/load";
 
@@ -45,7 +45,7 @@ export function ArmorFarmPanel({
         out[key] = manifest.def("DestinyStatDefinition", STAT_HASHES[key])?.displayProperties?.icon;
     return out;
   }, [manifest]);
-  const filters = useArmorFarmFilters(entries, manifest);
+  const filters = useArmorFarmFilters(entries, fresh, manifest);
   return (
     <FarmPanel
       title="Armor"
@@ -87,6 +87,7 @@ const ArmorCard = memo(function ArmorCard({
   const status = entry.obtained
     ? `Dropped ${farmDate.format(entry.obtained.at)}${drop === null ? ", since removed" : ""}`
     : `Added ${farmDate.format(entry.createdAt)}`;
+  const setName = armorFarmSetName(entry, manifest);
   const anyRoll = entry.rolls.length >= ALL_TERTIARIES && entry.rolls.every((r) => r.tuned === null);
   return (
     <FarmCard
@@ -106,10 +107,10 @@ const ArmorCard = memo(function ArmorCard({
       <FarmField label="Class" column="class">
         <span>{CLASS_NAMES[entry.classType]}</span>
       </FarmField>
-      {entry.setName && (
+      {setName && (
         <FarmField label="Set" column="set">
-          <span className="truncate" title={entry.setName}>
-            {entry.setName}
+          <span className="truncate" title={setName}>
+            {setName}
           </span>
         </FarmField>
       )}

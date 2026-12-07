@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Manifest } from "@/lib/manifest/load";
 import { emptyFacets, pieceMatchesFilters, type FacetFilters } from "../armor-table/filters";
 import { armorFarmOptions, dropMissingPicks } from "./armor-filters";
 import type { ArmorFarmEntry } from "./types";
@@ -26,7 +27,6 @@ const LIST = [
   entry("c", { setHash: 20, setName: "AION Renewal", archetype: "Brawler" }),
   entry("d", { setHash: 20, setName: "AION Renewal", slot: "arms", classType: 0 }),
 ];
-const noName = () => undefined;
 const shown = (over: Partial<FacetFilters>) =>
   LIST.filter((e) => pieceMatchesFilters(e, undefined, { ...emptyFacets(), ...over })).map((e) => e.id);
 
@@ -47,7 +47,7 @@ describe("armor Farm list filters", () => {
 
 describe("armorFarmOptions", () => {
   it("offers only what's on the list, sets and archetypes by name, slots and classes in game order", () => {
-    expect(armorFarmOptions(LIST, noName)).toEqual({
+    expect(armorFarmOptions(LIST, undefined)).toEqual({
       setHashes: [
         { value: 20, label: "AION Renewal", count: 2 },
         { value: 10, label: "Techsec", count: 2 },
@@ -69,25 +69,23 @@ describe("armorFarmOptions", () => {
     });
   });
 
-  it("names a set whose entry was saved without one", () => {
-    const unnamed = entry("x", { setName: undefined });
-    const label = (entries: ArmorFarmEntry[], name: (hash: number) => string | undefined) =>
-      armorFarmOptions(entries, name).setHashes.map((o) => o.label);
-    expect(label([unnamed, entry("a")], noName)).toEqual(["Techsec"]);
-    expect(label([unnamed], () => "From the manifest")).toEqual(["From the manifest"]);
-    expect(label([unnamed], noName)).toEqual(["Unknown set"]);
+  it("names a set saved without one from the manifest", () => {
+    const unnamed = [entry("x", { setName: undefined })];
+    const manifest = { def: () => ({ displayProperties: { name: "Techsec" } }) } as unknown as Manifest;
+    expect(armorFarmOptions(unnamed, manifest).setHashes[0].label).toBe("Techsec");
+    expect(armorFarmOptions(unnamed, undefined).setHashes[0].label).toBe("Unknown set");
   });
 });
 
 describe("dropMissingPicks", () => {
   it("drops a pick once its last entry is gone, and keeps the rest", () => {
     const filters = { ...emptyFacets(), setHashes: [10, 20], classes: [1], archetypes: ["Brawler"] };
-    const left = armorFarmOptions([entry("a")], noName);
+    const left = armorFarmOptions([entry("a")], undefined);
     expect(dropMissingPicks(filters, left)).toEqual({ ...emptyFacets(), setHashes: [10], classes: [1] });
   });
 
   it("returns the same filters while every pick is still on the list", () => {
     const filters = { ...emptyFacets(), setHashes: [20], slots: ["arms" as const] };
-    expect(dropMissingPicks(filters, armorFarmOptions(LIST, noName))).toBe(filters);
+    expect(dropMissingPicks(filters, armorFarmOptions(LIST, undefined))).toBe(filters);
   });
 });
