@@ -3,19 +3,31 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
-import { fetchInGameLoadouts, inGameLoadoutsKey, InGameLoadoutsError } from "./ingame-save";
+import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
+import {
+  fetchInGameLoadouts,
+  inGameLoadoutsKey,
+  InGameLoadoutsError,
+  isReadNewerThanWrite,
+} from "./ingame-save";
 
 /**
  * A character's in-game loadout slots, for the dialogs that show them. Always refetched
  * and never kept once closed: the slots are whatever the game holds right now, and a
  * pick there decides what gets overwritten or deleted. A load that finds the session
- * gone signs out.
+ * gone signs out. Drops a pre-write Bungie read so optimistic slot updates don't revert
+ * mid-run.
  */
 export function useInGameLoadouts(characterId: string | undefined, enabled: boolean) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: inGameLoadoutsKey(characterId),
-    queryFn: () => fetchInGameLoadouts(characterId!),
+    queryFn: async () => {
+      const fresh = await fetchInGameLoadouts(characterId!);
+      const cached = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId));
+      if (cached && !isReadNewerThanWrite(characterId!, fresh)) return cached;
+      return fresh;
+    },
     enabled: enabled && !!characterId,
     staleTime: 0,
     gcTime: 0,

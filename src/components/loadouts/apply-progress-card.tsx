@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Cancel01Icon, Loading03Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
@@ -10,11 +10,14 @@ import { toast } from "@/lib/toast";
 import {
   cancelApplyProgress,
   dismissApplyProgress,
+  estimateRemainingMs,
+  formatEta,
   getApplyProgress,
   subscribeApplyProgress,
   type ApplyProgressState,
   type ApplyStep,
 } from "@/lib/loadouts/apply-progress";
+import { useGearJob, type SetRunJob, type SetSlotProgress } from "@/lib/loadouts/gear-job";
 import { cn } from "@/lib/utils";
 
 const SUCCESS_DISMISS_MS = 2800;
@@ -122,22 +125,100 @@ function publishCardLift(el: HTMLDivElement) {
   };
 }
 
-/** Apply-loadout progress — floats on the main column so it outlives a collapsed sidebar / closed drawer. */
-export function ApplyProgressSection() {
-  const state = useSyncExternalStore(subscribeApplyProgress, getApplyProgress, () => null);
+const SLOT_STATUS_LABEL: Record<SetSlotProgress["status"], string> = {
+  pending: "waiting",
+  active: "applying",
+  updated: "saved",
+  relabeled: "relabeled",
+  matched: "already matched",
+  failed: "failed",
+};
 
-  useEffect(() => {
-    if (state?.finished !== "ok" || state.notes.length > 0) return;
-    const t = window.setTimeout(dismissApplyProgress, SUCCESS_DISMISS_MS);
-    return () => window.clearTimeout(t);
-  }, [state?.finished, state?.session, state?.notes.length]);
+function SetRunHeader({ setRun }: { setRun: SetRunJob }) {
+  return (
+    <div className="flex shrink-0 flex-col gap-1.5">
+      <div className="min-w-0">
+        <p className="text-muted-foreground truncate text-xs">
+          {setRun.setName}
+          {setRun.position > 0 && ` · ${setRun.position} of ${setRun.total}`}
+        </p>
+        {setRun.phase && (
+          <p className="text-muted-foreground truncate text-xs">{setRun.phase}</p>
+        )}
+      </div>
+      {setRun.slots.length > 0 && (
+        <div role="list" aria-label="Activity set slots" className="flex flex-wrap gap-1">
+          {setRun.slots.map((slot) => {
+            const detail =
+              slot.status === "failed" ? `failed · ${slot.reason}` : SLOT_STATUS_LABEL[slot.status];
+            const label = `Slot ${slot.index + 1} · ${slot.name} · ${detail}`;
+            const done =
+              slot.status === "updated" || slot.status === "relabeled" || slot.status === "matched";
+            return (
+              <TooltipLabel key={slot.index} label={label}>
+                <span
+                  role="listitem"
+                  aria-label={label}
+                  className={cn(
+                    "flex h-5 min-w-6 items-center justify-center border border-input px-1 text-[10px] font-medium tabular-nums",
+                    slot.status === "pending" && "opacity-40",
+                    slot.status === "active" && "border-foreground d2-tile-selected",
+                    done && "border-positive text-positive",
+                    slot.status === "matched" && "opacity-75",
+                    slot.status === "failed" && "border-destructive text-destructive",
+                  )}
+                >
+                  {slot.index + 1}
+                </span>
+              </TooltipLabel>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
-  if (!state || state.steps.length === 0) return null;
-
-  const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
+function ApplySteps({ state }: { state: ApplyProgressState }) {
   const words = WORDS[state.action];
-  const title = titleFor(state.name, state.finished, words);
+  const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
+  const eta = formatEta(estimateRemainingMs(state));
+  const subtitle = state.phase ?? `${done}/${state.steps.length}${eta ? ` · ${eta}` : ""}`;
 
+  return (
+    <>
+      <p className="text-muted-foreground shrink-0 truncate text-xs tabular-nums">{subtitle}</p>
+      {/* -m-1 p-1 leaves room for the status badges, which scrolling would clip. */}
+      <div className="d2-scroll -m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">
+        <div role="list" className="grid grid-cols-6 gap-1.5">
+          {state.steps.map((step) => (
+            <Cell key={step.id} step={step} words={words} />
+          ))}
+        </div>
+        {state.finished === "cancelled" && (
+          <p className="text-muted-foreground text-xs">{words.cancelled}</p>
+        )}
+        {state.finished && state.notes.length > 0 && (
+          <p className="text-muted-foreground text-xs whitespace-pre-line">
+            {state.notes.join(words.noteSeparator)}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+function ProgressCard({
+  title,
+  onDismiss,
+  footer,
+  children,
+}: {
+  title: string;
+  onDismiss: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div
       ref={publishCardLift}
@@ -158,58 +239,89 @@ export function ApplyProgressSection() {
       )}
     >
       <div className="flex shrink-0 items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-medium">{title}</h2>
-          {state.batch && (
-            <p className="text-muted-foreground truncate text-xs">{state.batch}</p>
-          )}
-          <p className="text-muted-foreground text-xs tabular-nums">
-            {done}/{state.steps.length}
-          </p>
-        </div>
+        <h2 className="min-w-0 truncate text-sm font-medium">{title}</h2>
         <Button
           type="button"
           variant="ghost"
           size="icon-xs"
           aria-label="Dismiss"
-          onClick={dismissApplyProgress}
+          onClick={onDismiss}
         >
           <HugeiconsIcon icon={Cancel01Icon} aria-hidden />
         </Button>
       </div>
-      {/* -m-1 p-1 leaves room for the status badges, which scrolling would clip. */}
-      <div className="d2-scroll -m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">
-        <div role="list" className="grid grid-cols-6 gap-1.5">
-          {state.steps.map((step) => (
-            <Cell key={step.id} step={step} words={words} />
-          ))}
-        </div>
-        {state.finished === "cancelled" && (
-          <p className="text-muted-foreground text-xs">{words.cancelled}</p>
-        )}
-        {state.finished && state.notes.length > 0 && (
-          <p className="text-muted-foreground text-xs whitespace-pre-line">
-            {state.notes.join(words.noteSeparator)}
-          </p>
-        )}
-      </div>
-      {state.cancellable && !state.finished && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          disabled={state.cancelling}
-          onClick={() =>
-            cancelApplyProgress().catch(() => toast.error("Couldn't cancel — try again"))
-          }
-        >
-          {state.cancelling && (
-            <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
-          )}
-          {state.cancelling ? "Cancelling" : "Cancel"}
-        </Button>
-      )}
+      {children}
+      {footer}
     </div>
+  );
+}
+
+/** Apply-loadout progress — floats on the main column so it outlives a collapsed sidebar / closed drawer. */
+export function ApplyProgressSection() {
+  const state = useSyncExternalStore(subscribeApplyProgress, getApplyProgress, () => null);
+  const setRun = useGearJob("set-run");
+  // Lets the player close the card during a set run without stopping the run itself;
+  // automatically resets once the run finishes so the next run always shows.
+  const [hiddenDuringRun, setHiddenDuringRun] = useState(false);
+  if (hiddenDuringRun && !setRun) setHiddenDuringRun(false);
+
+  useEffect(() => {
+    if (setRun || state?.finished !== "ok" || state.notes.length > 0) return;
+    const t = window.setTimeout(dismissApplyProgress, SUCCESS_DISMISS_MS);
+    return () => window.clearTimeout(t);
+  }, [setRun, state?.finished, state?.session, state?.notes.length]);
+
+  const setHidden = setRun !== null && hiddenDuringRun;
+  const activeSetRun = setHidden ? null : setRun;
+  const activeApply = !setHidden && state && state.steps.length > 0 ? state : null;
+  if (!activeApply && !activeSetRun) return null;
+
+  const title = activeApply
+    ? titleFor(activeApply.name, activeApply.finished, WORDS[activeApply.action])
+    : `Applying ${activeSetRun!.setName}`;
+
+  const onDismiss = () => {
+    if (setRun) setHiddenDuringRun(true);
+    dismissApplyProgress();
+  };
+
+  const footer =
+    activeApply && activeApply.cancellable && !activeApply.finished ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        disabled={activeApply.cancelling}
+        onClick={() =>
+          cancelApplyProgress().catch(() => toast.error("Couldn't cancel — try again"))
+        }
+      >
+        {activeApply.cancelling && (
+          <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
+        )}
+        {activeApply.cancelling ? "Cancelling" : "Cancel"}
+      </Button>
+    ) : activeSetRun?.stop ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="shrink-0"
+        disabled={activeSetRun.stopping}
+        onClick={activeSetRun.stop}
+      >
+        {activeSetRun.stopping && (
+          <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
+        )}
+        {activeSetRun.stopping ? "Stopping" : "Stop"}
+      </Button>
+    ) : undefined;
+
+  return (
+    <ProgressCard title={title} onDismiss={onDismiss} footer={footer}>
+      {activeSetRun && <SetRunHeader setRun={activeSetRun} />}
+      {activeApply && <ApplySteps state={activeApply} />}
+    </ProgressCard>
   );
 }

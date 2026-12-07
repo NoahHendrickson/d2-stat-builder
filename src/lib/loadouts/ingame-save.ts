@@ -1,12 +1,16 @@
 "use client";
 
 import type { QueryClient } from "@tanstack/react-query";
+import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
+import type { ArmorPiece } from "@/lib/armory/normalize";
+import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import { toast } from "@/lib/toast";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
 import { createStore, useStore } from "@/lib/create-store";
 import {
   isFullyApplied,
   LOADOUT_ACTION_GAP_MS,
+  type InGameLoadoutSlot,
   type InGameLoadoutsResponse,
   type InGameSlotChoice,
   type SlotActionResult,
@@ -14,6 +18,13 @@ import {
   type SnapshotRequest,
 } from "@/lib/bungie/ingame-loadouts";
 import { applySavedLoadout, type ApplyOutcome } from "./apply-client";
+import { equippedGearItems } from "./equipped-gear";
+import {
+  socketsAfterApply,
+  spotsAfterApply,
+  withKnownSockets,
+  withKnownSpots,
+} from "./known-moves";
 
 export type { InGameSlotChoice, SlotActionResult };
 
@@ -100,12 +111,105 @@ export function isSlotsFreshForSkip(
   });
 }
 
+function clockOffsetFor(
+  response: Pick<InGameLoadoutsResponse, "serverNow">,
+  receivedAt: number,
+): number {
+  return typeof response.serverNow === "number" && Number.isFinite(response.serverNow)
+    ? response.serverNow - receivedAt
+    : 0;
+}
+
+/** Whether `response` was clearly minted after the last slot write we made on `characterId`. */
+export function isReadNewerThanWrite(
+  characterId: string,
+  response: Pick<InGameLoadoutsResponse, "mintedAt" | "serverNow">,
+  receivedAt: number = Date.now(),
+): boolean {
+  return mintedAfterWrite(
+    response.mintedAt,
+    lastSlotWriteAt.get(characterId),
+    clockOffsetFor(response, receivedAt),
+  );
+}
+
+/**
+ * Whether cached slots on the page are safe to preview match badges against before a run
+ * starts. Shares the exact `mintedAfterWrite` rule used by `rereadInGameSlots` and
+ * `isSlotsFreshForSkip`, so a settled read is always fresh for preview too.
+ */
+export function isSlotsFreshForPreview(
+  characterId: string,
+  response: Pick<InGameLoadoutsResponse, "mintedAt" | "serverNow">,
+  receivedAt: number = Date.now(),
+): boolean {
+  if (settling.get().has(characterId)) return false;
+  return isReadNewerThanWrite(characterId, response, receivedAt);
+}
+
+/** Patch one slot in the shared in-game loadouts cache without touching `mintedAt`. */
+function patchCachedSlot(
+  queryClient: QueryClient,
+  characterId: string,
+  loadoutIndex: number,
+  patch: Partial<InGameLoadoutSlot>,
+): void {
+  queryClient.setQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId), (prev) =>
+    prev && {
+      ...prev,
+      slots: prev.slots.map((s) => (s.index === loadoutIndex ? { ...s, ...patch } : s)),
+    },
+  );
+}
+
+/**
+ * Record a landed snapshot and optimistically update the shared in-game slots cache so
+ * every view reflects the new gear and labels immediately. Preserves `mintedAt` untouched
+ * so freshness checks still require a real post-write read from Bungie.
+ */
+export function slotSnapshotLanded({
+  queryClient,
+  character,
+  choice,
+  pieces,
+  weapons = [],
+}: {
+  queryClient: QueryClient;
+  character: ArmoryCharacter;
+  choice: InGameSlotChoice;
+  pieces: readonly ArmorPiece[];
+  weapons?: readonly LoadoutWeapon[];
+}): void {
+  recordSlotWrite(character.id);
+  const { loadoutIndex, ...labels } = choice;
+  const items = equippedGearItems(character, pieces, weapons);
+  patchCachedSlot(queryClient, character.id, loadoutIndex, {
+    ...labels,
+    empty: false,
+    ...(items.length > 0 ? { items } : {}),
+  });
+}
+
 function markSettling(characterId: string, change: 1 | -1) {
   const next = new Map(settling.get());
   const count = (next.get(characterId) ?? 0) + change;
   if (count > 0) next.set(characterId, count);
   else next.delete(characterId);
   settling.set(next);
+}
+
+/**
+ * Mark `characterId`'s slots as settling (locking slot copying while writes are in flight)
+ * and return an idempotent release function.
+ */
+export function holdSlotsSettling(characterId: string): () => void {
+  markSettling(characterId, 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    markSettling(characterId, -1);
+  };
 }
 
 const NONE_SETTLING: ReadonlyMap<string, number> = new Map();
@@ -262,12 +366,7 @@ export async function relabelInGameSlot({
   const { loadoutIndex, ...labels } = choice;
   const result = await slotWrite("PATCH", { characterId, ...choice } satisfies SnapshotRequest);
   if (result.ok) {
-    queryClient.setQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId), (prev) =>
-      prev && {
-        ...prev,
-        slots: prev.slots.map((s) => (s.index === loadoutIndex ? { ...s, ...labels } : s)),
-      },
-    );
+    patchCachedSlot(queryClient, characterId, loadoutIndex, labels);
   } else if (result.reauth) {
     // The route cleared the dead session; forget the local player data too.
     void handleSessionExpired(queryClient);
@@ -300,7 +399,6 @@ export async function clearInGameSlots({
   queryClient: QueryClient;
   onProgress?: (cleared: number) => void;
 }): Promise<ClearSlotsResult> {
-  const key = inGameLoadoutsKey(characterId);
   let cleared = 0;
   let failure: ClearSlotsResult["failure"];
   for (const index of indexes) {
@@ -311,12 +409,7 @@ export async function clearInGameSlots({
       break;
     }
     cleared++;
-    queryClient.setQueryData<InGameLoadoutsResponse>(key, (prev) =>
-      prev && {
-        ...prev,
-        slots: prev.slots.map((s) => (s.index === index ? { ...s, items: [], empty: true } : s)),
-      },
-    );
+    patchCachedSlot(queryClient, characterId, index, { items: [], empty: true });
     onProgress?.(cleared);
   }
   // The route cleared the dead session; forget the local player data too.
@@ -378,6 +471,23 @@ export async function saveLoadoutInGame({
     toast.error(`Couldn't save to ${slot}`, snapshot.error);
     return outcome;
   }
+
+  const ownedPieces = Array.isArray(apply.armory) ? (apply.armory as ArmorPiece[]) : [...apply.armory];
+  const base = {
+    characters: [apply.character],
+    pieces: ownedPieces,
+    weapons: [...(apply.weapons ?? [])],
+  } as unknown as Armory;
+  const spots = spotsAfterApply(new Map(), base, outcome.equip, apply.character.id);
+  const sockets = socketsAfterApply(new Map(), outcome.items);
+  const updated = withKnownSockets(withKnownSpots(base, spots), sockets, apply.manifest);
+  slotSnapshotLanded({
+    queryClient,
+    character: updated.characters[0],
+    choice,
+    pieces: updated.pieces,
+    weapons: updated.weapons ?? [],
+  });
 
   // Skips are known before anything is sent (a mod with no socket, a subclass this
   // character lacks); retrying wouldn't place them, so the slot is saved without them.

@@ -83,8 +83,10 @@ describe("setFooterStatus", () => {
   const run = (setId: string): SetRunJob => ({
     kind: "set-run",
     setId,
+    setName: "Raid",
     position: 1,
     total: 2,
+    slots: [],
     stopping: false,
   });
 

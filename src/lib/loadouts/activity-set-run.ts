@@ -10,18 +10,21 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import type { ActivitySet } from "./activity-sets";
 import { applySavedLoadout } from "./apply-client";
+import { dismissApplyProgress } from "./apply-progress";
 import { compileLoadout } from "./compile-loadout";
-import { runGearJob, type SetRunJob } from "./gear-job";
+import { runGearJob, type SetRunJob, type SetSlotProgress } from "./gear-job";
 import {
   createLoadoutActionGap,
   equipInGameSlot,
   fetchInGameLoadouts,
   fullyApplied,
+  holdSlotsSettling,
   InGameLoadoutsError,
   isSlotsFreshForSkip,
   recordSlotWrite,
   relabelInGameSlot,
   settleSnapshot,
+  slotSnapshotLanded,
 } from "./ingame-save";
 import {
   socketsAfterApply,
@@ -55,26 +58,25 @@ interface SetRunRequest {
   forceAll: boolean;
 }
 
-export interface SlotResult {
-  index: number;
-  kind: "updated" | "relabeled" | "matched" | "failed";
-  reason?: string;
-}
-
 type RunnableSlot = Exclude<SetSlotPlan, { kind: "blocked" }>;
+type SlotOutcome =
+  | { status: "pending" | "active" | "updated" | "relabeled" | "matched" }
+  | { status: "failed"; reason: string };
 
-/** Pure summary message for the end-of-run toast. */
+/** Pure summary message for the end-of-run toast, derived directly from the slot list. */
 export function summarizeRun(
   setName: string,
-  total: number,
-  results: readonly SlotResult[],
+  slots: readonly SetSlotProgress[],
   lastEquipFailure?: string,
 ): { level: "success" | "warning" | "error"; title: string; description?: string } {
-  const updated = results.filter((r) => r.kind === "updated").length;
-  const relabeled = results.filter((r) => r.kind === "relabeled").length;
-  const matched = results.filter((r) => r.kind === "matched").length;
-  const failed = results.filter((r) => r.kind === "failed");
-  const notRun = total - results.length;
+  const total = slots.length;
+  const updated = slots.filter((s) => s.status === "updated").length;
+  const relabeled = slots.filter((s) => s.status === "relabeled").length;
+  const matched = slots.filter((s) => s.status === "matched").length;
+  const failed = slots.filter(
+    (s): s is Extract<SetSlotProgress, { status: "failed" }> => s.status === "failed",
+  );
+  const notRun = slots.filter((s) => s.status === "pending" || s.status === "active").length;
   const succeeded = updated + relabeled + matched;
   const summaryParts = [
     updated > 0 ? `${updated} ${updated === 1 ? "slot" : "slots"} updated` : null,
@@ -121,17 +123,39 @@ export function summarizeRun(
  * caller knows whether to re-read slots.
  */
 export async function runActivitySet(request: SetRunRequest): Promise<boolean> {
-  const { set } = request;
+  const { set, loadouts } = request;
   if (set.slots.length === 0) return false;
-  const job: SetRunJob = { kind: "set-run", setId: set.id, position: 0, total: set.slots.length, stopping: false };
-  return (await runGearJob(job, (update) => run(request, update))) === true;
+  const slots: SetSlotProgress[] = set.slots.map((s) => ({
+    index: s.index,
+    name: loadouts.find((l) => l.id === s.loadoutId)?.loadout.name ?? `Slot ${s.index + 1}`,
+    status: "pending",
+  }));
+  const job: SetRunJob = {
+    kind: "set-run",
+    setId: set.id,
+    setName: set.name,
+    position: 0,
+    total: set.slots.length,
+    phase: "Checking in-game slots…",
+    slots,
+    stopping: false,
+  };
+  return (await runGearJob(job, (update) => run(request, slots, update))) === true;
 }
 
 async function run(
   { set, loadouts, armory, refreshArmory, manifest, queryClient, forceAll }: SetRunRequest,
+  initialSlots: readonly SetSlotProgress[],
   update: (patch: Partial<SetRunJob>) => void,
 ): Promise<boolean> {
-  const results: SlotResult[] = [];
+  let slots: SetSlotProgress[] = [...initialSlots];
+  const settle = (index: number, outcome: SlotOutcome) => {
+    slots = slots.map((s) =>
+      s.index === index ? ({ index: s.index, name: s.name, ...outcome } as SetSlotProgress) : s,
+    );
+    update({ slots });
+  };
+
   let known: KnownSpots = new Map();
   let knownSockets: KnownSockets = new Map();
   let signedOut = false;
@@ -139,6 +163,7 @@ async function run(
   let cancelled = false;
   let attemptedWrite = false;
   let touchedGear = false;
+  dismissApplyProgress();
   update({
     stop: () => {
       stopping = true;
@@ -181,16 +206,15 @@ async function run(
   const toRelabel: RunnableSlot[] = [];
   const toApply: RunnableSlot[] = [];
   let lastRunnable: RunnableSlot | undefined;
-  const fail = (index: number, reason: string) => results.push({ index, kind: "failed", reason });
 
   for (const entry of plans) {
     if (entry.kind === "blocked") {
-      fail(entry.index, entry.reason);
+      settle(entry.index, { status: "failed", reason: entry.reason });
       continue;
     }
     lastRunnable = entry;
     if (entry.kind === "exact") {
-      results.push({ index: entry.index, kind: "matched" });
+      settle(entry.index, { status: "matched" });
     } else if (entry.kind === "relabel-only") {
       toRelabel.push(entry);
     } else {
@@ -221,18 +245,27 @@ async function run(
       : toApply;
 
   const workTotal = toRelabel.length + orderedApply.length;
-  update({ total: Math.max(workTotal, 1), position: 0 });
+  update({ total: Math.max(workTotal, 1), position: 0, phase: undefined });
   const actionGap = createLoadoutActionGap();
   let stepPos = 0;
   let lastEquipFailure: string | undefined;
+
+  // Hold the character as settling while this run mutates slots so "Save as set" and
+  // slot copying stay locked until the end-of-run re-read confirms with Bungie.
+  const releaseSettling = workTotal > 0 ? holdSlotsSettling(set.characterId) : undefined;
 
   try {
     // Phase 1: fast relabel-only updates (1 PATCH each, no gear or mod changes).
     for (const { index, identifiers } of toRelabel) {
       if (stopping) break;
       stepPos++;
-      update({ position: stepPos });
+      settle(index, { status: "active" });
+      update({ position: stepPos, phase: `Relabeling slot ${index + 1}…` });
       await actionGap.wait();
+      if (stopping) {
+        settle(index, { status: "pending" });
+        break;
+      }
       attemptedWrite = true;
       const relabel = await relabelInGameSlot({
         characterId: set.characterId,
@@ -241,9 +274,9 @@ async function run(
       });
       actionGap.mark();
       if (relabel.ok) {
-        results.push({ index, kind: "relabeled" });
+        settle(index, { status: "relabeled" });
       } else {
-        fail(index, relabel.error);
+        settle(index, { status: "failed", reason: relabel.error });
         if (relabel.reauth) {
           signedOut = true;
           break;
@@ -255,7 +288,8 @@ async function run(
     for (const [i, { index, saved, identifiers }] of orderedApply.entries()) {
       if (stopping || signedOut) break;
       stepPos++;
-      update({ position: stepPos });
+      settle(index, { status: "active" });
+      update({ position: stepPos, phase: undefined });
       const character = current.characters.find((c) => c.id === set.characterId)!;
       const pieceMap = new Map(current.pieces.map((p) => [p.instanceId, p]));
       const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
@@ -274,7 +308,7 @@ async function run(
         fashionUnlocks: current.fashionUnlocks,
         manifest,
         queryClient,
-        batch: `${set.name}: slot ${index + 1} (${stepPos} of ${workTotal})`,
+        quiet: true,
         snapshot: choice,
       });
       recordSlotWrite(set.characterId);
@@ -283,26 +317,42 @@ async function run(
         knownSockets = socketsAfterApply(knownSockets, outcome.items);
       }
       if (outcome?.cancelled) {
+        settle(index, { status: "pending" });
         cancelled = true;
         break;
       }
       if (outcome?.unknown) {
-        fail(index, `${saved.loadout.name} lost connection while applying`);
+        settle(index, { status: "failed", reason: `${saved.loadout.name} lost connection while applying` });
         break;
+      }
+      if (outcome?.cancelRequested) {
+        // Cancel was pressed after SnapshotLoadout had already started: finish recording
+        // this slot, then stop before touching the next one.
+        stopping = true;
+        update({ stopping: true });
       }
       let cleanSlot = false;
       if (!outcome) {
-        fail(index, `${saved.loadout.name} couldn't be equipped`);
+        settle(index, { status: "failed", reason: `${saved.loadout.name} couldn't be equipped` });
       } else if (!fullyApplied(outcome)) {
-        fail(index, `${saved.loadout.name} didn't fully apply`);
+        settle(index, { status: "failed", reason: `${saved.loadout.name} didn't fully apply` });
       } else {
         const snapshot = await settleSnapshot(outcome, set.characterId, choice, queryClient);
         actionGap.mark();
         if (snapshot.ok) {
-          results.push({ index, kind: "updated" });
+          current = withKnownSockets(withKnownSpots(baseArmory, known), knownSockets, manifest);
+          const updatedChar = current.characters.find((c) => c.id === set.characterId)!;
+          slotSnapshotLanded({
+            queryClient,
+            character: updatedChar,
+            choice,
+            pieces: current.pieces,
+            weapons: current.weapons ?? [],
+          });
+          settle(index, { status: "updated" });
           cleanSlot = true;
         } else {
-          fail(index, snapshot.error);
+          settle(index, { status: "failed", reason: snapshot.error });
           if (snapshot.reauth) {
             signedOut = true;
             break;
@@ -311,9 +361,7 @@ async function run(
       }
 
       const last = i === orderedApply.length - 1;
-      if (cleanSlot) {
-        current = withKnownSockets(withKnownSpots(baseArmory, known), knownSockets, manifest);
-      } else if (!last) {
+      if (!cleanSlot && !last) {
         baseArmory = await freshArmory(refreshArmory, 0, current);
         known = new Map();
         knownSockets = new Map();
@@ -331,20 +379,26 @@ async function run(
       const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
       const onCharacter = allSlotItemsOnCharacter(lastRunnable.slot, set.characterId, pieceMap, weaponMap);
       if (onCharacter) {
+        update({ phase: `Equipping slot ${lastRunnable.index + 1}…` });
         await actionGap.wait();
-        const equipped = await equipInGameSlot(set.characterId, lastRunnable.index);
-        actionGap.mark();
-        if (equipped.ok) {
-          touchedGear = true;
-        } else if (equipped.reauth) {
-          signedOut = true;
-          void handleSessionExpired(queryClient);
-        } else {
-          lastEquipFailure = `Couldn't equip slot ${lastRunnable.index + 1}: ${equipped.error}`;
+        if (!stopping) {
+          // Once the single equip request goes out it cannot be aborted — hide Stop.
+          update({ stop: undefined });
+          const equipped = await equipInGameSlot(set.characterId, lastRunnable.index);
+          actionGap.mark();
+          if (equipped.ok) {
+            touchedGear = true;
+          } else if (equipped.reauth) {
+            signedOut = true;
+            void handleSessionExpired(queryClient);
+          } else {
+            lastEquipFailure = `Couldn't equip slot ${lastRunnable.index + 1}: ${equipped.error}`;
+          }
         }
       } else {
         const character = current.characters.find((c) => c.id === set.characterId)!;
         const resolved = resolveLoadout(lastRunnable.saved.loadout, pieceMap, manifest, weaponMap);
+        update({ phase: undefined });
         touchedGear = true;
         const outcome = await applySavedLoadout({
           saved: lastRunnable.saved,
@@ -355,7 +409,7 @@ async function run(
           fashionUnlocks: current.fashionUnlocks,
           manifest,
           queryClient,
-          batch: `${set.name}: equipping slot ${lastRunnable.index + 1}`,
+          quiet: true,
         });
         if (!outcome || !fullyApplied(outcome)) {
           lastEquipFailure = `Couldn't equip slot ${lastRunnable.index + 1}`;
@@ -363,11 +417,12 @@ async function run(
       }
     }
   } finally {
+    releaseSettling?.();
     if (!signedOut && touchedGear) void refreshArmory();
   }
 
   if (signedOut) return attemptedWrite;
-  const summary = summarizeRun(set.name, set.slots.length, results, lastEquipFailure);
+  const summary = summarizeRun(set.name, slots, lastEquipFailure);
   toast[summary.level](summary.title, summary.description);
   return attemptedWrite;
 }

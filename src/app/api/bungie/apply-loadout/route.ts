@@ -282,6 +282,9 @@ export async function POST(request: Request) {
           isClosed: () => closed,
           confirmStop: cancel.confirm,
           remainingMs: () => startedAt + STREAM_DEADLINE_MS - Date.now(),
+          onStart: snapshot
+            ? () => send({ type: "snapshot-start", loadoutIndex: snapshot.loadoutIndex })
+            : undefined,
         });
 
         send({

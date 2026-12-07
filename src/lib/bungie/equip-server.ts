@@ -155,6 +155,8 @@ export type ApplyStreamEvent =
   | { type: "plugs-planned"; plugs: PlannedPlug[]; inPlace: PlugRequest[]; kept?: PlannedPlug[] }
   | { type: "plug-start"; plug: PlugRequest }
   | { type: "plug"; result: PlugResult }
+  /** Sent right before the server waits and calls SnapshotLoadout for the requested slot. */
+  | { type: "snapshot-start"; loadoutIndex: number }
   | {
       type: "done";
       equip: ItemResult[];

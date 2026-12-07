@@ -13,12 +13,21 @@ export type GearMoveTarget =
   | { kind: "set"; setId: string }
   | { kind: "slot"; characterId: string; index: number };
 
+export type SetSlotProgress =
+  | { index: number; name: string; status: "pending" | "active" | "updated" | "relabeled" | "matched" }
+  | { index: number; name: string; status: "failed"; reason: string };
+
 export interface SetRunJob {
   kind: "set-run";
   setId: string;
+  setName: string;
   /** 1-based position of the slot being saved now. */
   position: number;
   total: number;
+  /** Short status line while no individual loadout apply stream is active (startup, relabel, final equip). */
+  phase?: string;
+  /** Live per-slot status for the set progress strip. */
+  slots: readonly SetSlotProgress[];
   /** Stops after the slot being saved now. */
   stop?: () => void;
   stopping: boolean;

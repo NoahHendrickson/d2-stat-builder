@@ -7,7 +7,7 @@ const { runGearJob } = await import("./gear-job");
 type Job = Parameters<typeof runGearJob>[0];
 
 const move: Job = { kind: "move", target: { kind: "set", setId: "s" } };
-const setRun: Job = { kind: "set-run", setId: "s", position: 0, total: 1, stopping: false };
+const setRun: Job = { kind: "set-run", setId: "s", setName: "Raid", position: 0, total: 1, slots: [], stopping: false };
 
 /** Whether `second` gets to run while `first` is going. */
 async function overlaps(first: Job, second: Job) {
