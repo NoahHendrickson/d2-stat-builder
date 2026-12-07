@@ -68,7 +68,8 @@ import {
   loadTableState,
   saveTableState,
 } from "@/lib/armor-table/filter-storage";
-import { togglePinned, type FilterOption } from "@/lib/armor-table/pinned";
+import { archetypeOptions, setOptions } from "@/lib/armor-table/facets";
+import { togglePinned } from "@/lib/armor-table/pinned";
 import { adoptPinnedSets } from "@/lib/settings/pinned-sets";
 import {
   PINS_SCHEMA_VERSION,
@@ -318,24 +319,18 @@ export function ArmorTable() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const setOptions = useMemo<FilterOption<number>[]>(() => {
-    const seen = new Map<number, { name: string; count: number }>();
-    for (const r of rows) {
-      if (!r.piece.setHash || !r.setName) continue;
-      const entry = seen.get(r.piece.setHash);
-      if (entry) entry.count++;
-      else seen.set(r.piece.setHash, { name: r.setName, count: 1 });
-    }
-    return [...seen]
-      .sort((a, b) => a[1].name.localeCompare(b[1].name))
-      .map(([hash, { name, count }]) => ({ value: hash, label: name, count }));
-  }, [rows]);
+  const setFilterOptions = useMemo(
+    () =>
+      setOptions(
+        rows.flatMap((r) => (r.piece.setHash && r.setName ? [{ setHash: r.piece.setHash, name: r.setName }] : [])),
+      ),
+    [rows],
+  );
 
-  const archetypeOptions = useMemo<FilterOption<string>[]>(() => {
-    const seen = new Set<string>();
-    for (const r of rows) if (r.piece.archetype) seen.add(r.piece.archetype);
-    return [...seen].sort().map((name) => ({ value: name, label: name }));
-  }, [rows]);
+  const archetypeFilterOptions = useMemo(
+    () => archetypeOptions(rows.flatMap((r) => r.piece.archetype || [])),
+    [rows],
+  );
 
   const statIcons = useMemo(() => {
     const out = {} as StatIconMap;
@@ -495,8 +490,8 @@ export function ArmorTable() {
 
   // One filter state for the toolbar and the column headers.
   const facetSpecs = useFacetSpecs({
-    setOptions,
-    archetypeOptions,
+    setOptions: setFilterOptions,
+    archetypeOptions: archetypeFilterOptions,
     pinnedArchetypes,
     onTogglePinnedArchetype: togglePinnedArchetype,
   });

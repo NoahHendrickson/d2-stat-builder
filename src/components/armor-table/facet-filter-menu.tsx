@@ -27,11 +27,14 @@ export interface FacetSpec<V> {
 
 export type FacetSpecs = { [K in FacetKey]: FacetSpec<FacetValue<K>> };
 
-/** The armor table's filters, for any surface that edits them (toolbar, cascade, headers). */
-export interface FacetFilterState {
-  specs: FacetSpecs;
-  facets: FacetFilters;
-  onFacetChange: <K extends FacetKey>(key: K, value: FacetFilters[K]) => void;
+/**
+ * The armor table's filters, for any surface that edits them (toolbar, cascade, headers).
+ * A surface with only some of the facets (the Farm list) names them.
+ */
+export interface FacetFilterState<F extends FacetKey = FacetKey> {
+  specs: Pick<FacetSpecs, F>;
+  facets: Pick<FacetFilters, F>;
+  onFacetChange: <K extends F>(key: K, value: FacetFilters[K]) => void;
 }
 
 /**
@@ -91,12 +94,14 @@ export function FacetFilterMenu<K extends FacetKey>({
   filters,
   variant,
   hovered,
+  className,
 }: {
   facet: K;
-  filters: FacetFilterState;
+  filters: FacetFilterState<K>;
   variant?: "field" | "icon";
   /** Icon variant: the pointer is somewhere in this column. */
   hovered?: boolean;
+  className?: string;
 }) {
   const spec = filters.specs[facet] as FacetSpec<FacetValue<K>>;
   return (
@@ -106,6 +111,7 @@ export function FacetFilterMenu<K extends FacetKey>({
       onChange={(v) => filters.onFacetChange(facet, v as FacetFilters[K])}
       variant={variant}
       hovered={hovered}
+      className={className}
     />
   );
 }

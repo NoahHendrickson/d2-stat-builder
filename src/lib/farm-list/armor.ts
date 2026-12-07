@@ -2,6 +2,7 @@
 // which owned pieces match one. Armor is only hunted for a set bonus, so a piece that
 // doesn't count toward a required set makes no entry at all.
 // Pure — runtime imports stay relative so it runs under vitest.
+import type { Manifest } from "@/lib/manifest/load";
 import { armorPipTier, type ArmorPiece } from "../armory/normalize";
 import { ARMOR_SLOTS, CLASS_NAMES, SLOT_LABELS, tertiaryStatIndex } from "../armory/stats";
 import type { FarmPiece } from "../optimizer/dream";
@@ -86,6 +87,11 @@ export function newlyObtainedArmor(
   entries: readonly ArmorFarmEntry[],
 ): { entry: ArmorFarmEntry; piece: ArmorPiece }[] {
   return assignDrops(entries, (entry) => matchingArmor(pieces, entry)).map(({ entry, copy }) => ({ entry, piece: copy }));
+}
+
+/** The set's name as saved, else the manifest's. */
+export function armorFarmSetName(entry: ArmorFarmData, manifest: Manifest | undefined): string | undefined {
+  return entry.setName ?? manifest?.def("DestinyEquipableItemSetDefinition", entry.setHash)?.displayProperties?.name;
 }
 
 /** "Gunner Helmet". */
