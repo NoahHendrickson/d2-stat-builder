@@ -28,6 +28,7 @@ import {
   MasterworkGlow,
 } from "@/components/item-tile-parts";
 import {
+  MOD_FRAME,
   PlugIcon,
   SuperIcon,
   TILE_FRAME,
@@ -84,6 +85,7 @@ function ModRow({
             size={40}
             sizeClassName={tileClass}
             className="rounded-none"
+            frame={MOD_FRAME}
           />
         );
       })}
@@ -186,7 +188,7 @@ function ArtifactBlock({
                 manifest={manifest}
                 size={32}
                 className="rounded-none"
-                framed
+                frame={TILE_FRAME}
               />
             ))}
           </div>
@@ -483,6 +485,7 @@ function UnplacedMods({ saved, manifest }: Pick<CardBodyProps, "saved" | "manife
             manifest={manifest}
             size={40}
             sizeClassName={MOD_SIZE_CLASS}
+            frame={MOD_FRAME}
           />
         ))}
       </div>
