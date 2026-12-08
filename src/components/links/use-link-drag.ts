@@ -41,8 +41,8 @@ function dragAt(list: HTMLElement, p: LinkPress): LinkDrag {
 }
 
 /**
- * Dragging a row of the Links list to another spot; the rest shift to make room. A mouse or
- * pen drags the row from anywhere, a finger only by its grip (`data-link-grip`), so the list
+ * Dragging a row of the Links list to another spot; the rest shift to make room. A mouse
+ * drags the row from anywhere, a finger or pen only by its grip (`data-link-grip`), so the list
  * still scrolls and a long press still opens the browser's link menu. Escape cancels.
  */
 export function useLinkDrag(links: readonly SavedLink[], onMove: (id: string, to: number) => void) {
@@ -61,7 +61,8 @@ export function useLinkDrag(links: readonly SavedLink[], onMove: (id: string, to
     if (listRef.current && press.current?.lifted) setDrag(dragAt(listRef.current, press.current));
   };
 
-  const dragging = drag !== null;
+  const live = drag?.links === links ? drag : null;
+  const dragging = live !== null;
   useEffect(() => {
     if (!dragging) return;
     const cancel = (e: KeyboardEvent) => {
@@ -96,7 +97,7 @@ export function useLinkDrag(links: readonly SavedLink[], onMove: (id: string, to
     press.current?.pointerId === e.pointerId ? press.current : null;
 
   return {
-    drag: drag?.links === links ? drag : null,
+    drag: live,
 
     listProps: {
       ref: listRef,
@@ -108,8 +109,8 @@ export function useLinkDrag(links: readonly SavedLink[], onMove: (id: string, to
         // A row's menu is a React child but lives outside the list.
         if (e.button !== 0 || links.length < 2 || !list.contains(target)) return;
         const grip = target.closest("[data-link-grip]");
-        if (!grip && (e.pointerType === "touch" || target.closest("button"))) return;
-        const rows = [...list.children];
+        if (!grip && (e.pointerType !== "mouse" || target.closest("button"))) return;
+        const rows = [...list.children] as HTMLElement[];
         const from = rows.findIndex((row) => row.contains(target));
         if (from < 0) return;
         press.current = {
@@ -119,7 +120,8 @@ export function useLinkDrag(links: readonly SavedLink[], onMove: (id: string, to
           startX: e.clientX,
           startY: e.clientY,
           startScroll: list.scrollTop,
-          pitch: rows[1]!.getBoundingClientRect().top - rows[0]!.getBoundingClientRect().top,
+          // Not getBoundingClientRect, which counts a drop still sliding in.
+          pitch: rows[1]!.offsetTop - rows[0]!.offsetTop,
           clientY: e.clientY,
           lifted: false,
         };

@@ -477,7 +477,7 @@ function LinkRow({
         // Room for the grip while it shows.
         !collapsed &&
           onStep &&
-          "group-hover/link:pr-16 group-has-[[data-link-grip]:focus-visible]/link:pr-16 pointer-coarse:pr-16",
+          "group-hover/link:pr-16 group-has-[[data-link-grip]:focus-visible]/link:pr-16 any-pointer-coarse:pr-16",
       )}
     >
       {/* 16px favicon in the nav icons' 20px column, so icons and labels line up. */}
@@ -505,7 +505,8 @@ function LinkRow({
           // In the phone menu, a drag here isn't a swipe to close it.
           data-base-ui-swipe-ignore
           aria-label={`Reorder ${link.name}: drag, or use the up and down arrow keys`}
-          className="text-muted-foreground absolute top-1/2 right-8.5 flex size-6 -translate-y-1/2 cursor-grab touch-none items-center justify-center opacity-0 outline-none transition-opacity group-hover/link:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-outline-strong active:cursor-grabbing pointer-coarse:opacity-100"
+          // any-pointer: on a touchscreen laptop a finger can hit it, so it has to show.
+          className="text-muted-foreground absolute top-1/2 right-8.5 flex size-6 -translate-y-1/2 cursor-grab touch-none items-center justify-center opacity-0 outline-none transition-opacity group-hover/link:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-outline-strong active:cursor-grabbing any-pointer-coarse:opacity-100"
           onKeyDown={(e) => {
             if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
             e.preventDefault();

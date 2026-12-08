@@ -10,10 +10,8 @@ export function useLinks(): SavedLink[] {
   return useSetting("links");
 }
 
-export function addLink({ name, url }: Omit<SavedLink, "id">): void {
-  // Keys in parseLinks's order: the sync compares JSON, and a mismatch would leave the list
-  // "unpushed", so this browser's next load would overwrite another device's newer order.
-  setSetting("links", [...getSetting("links"), { id: crypto.randomUUID(), name, url }]);
+export function addLink(link: Omit<SavedLink, "id">): void {
+  setSetting("links", [...getSetting("links"), { ...link, id: crypto.randomUUID() }]);
 }
 
 export function updateLink(id: string, patch: Omit<SavedLink, "id">): void {

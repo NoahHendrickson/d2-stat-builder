@@ -212,7 +212,9 @@ async function push(key: SettingKey, keepalive: boolean): Promise<void> {
   const acct = account;
   if (!acct) return;
   const version = localVersion[key];
-  const sent = getSetting(key);
+  // Parsed like the stored copy it's compared with below. A difference only in key order
+  // would leave it dirty, and the next pull would overwrite another device's newer edit.
+  const sent = parseSettingValue(key, getSetting(key)) ?? EMPTY;
   try {
     const res = await fetch(`/api/settings/${key}`, {
       method: "PUT",

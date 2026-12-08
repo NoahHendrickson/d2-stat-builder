@@ -1,8 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { memoryStorage } from "@/lib/test/memory-storage";
 import { getSetting, resetSyncedSettingsForTests, setSetting } from "../settings/synced-settings";
-import { parseLinks } from "./links";
-import { addLink, moveLink } from "./use-links";
+import { moveLink } from "./use-links";
 
 const link = (id: string) => ({ id, name: id, url: `https://${id}.com/` });
 const order = () => getSetting("links").map((l) => l.id).join("");
@@ -28,10 +27,4 @@ test("moving past either end, or a link that's gone, saves nothing", () => {
   moveLink("d", 4);
   moveLink("gone", 1);
   expect(getSetting("links")).toBe(before);
-});
-
-test("an added link is stored as it parses back, so its push counts as synced", () => {
-  addLink({ url: "https://e.com/", name: "e" });
-  const links = getSetting("links");
-  expect(JSON.stringify(links)).toBe(JSON.stringify(parseLinks(links)));
 });
