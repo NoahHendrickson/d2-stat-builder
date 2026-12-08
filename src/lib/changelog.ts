@@ -13,7 +13,10 @@ export interface ChangelogEntry {
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-07",
-    changes: ["Farm list: filter your armor by set, slot, class, and archetype."],
+    changes: [
+      "Drag your links in the sidebar to reorder them.",
+      "Farm list: filter your armor by set, slot, class, and archetype.",
+    ],
   },
   {
     date: "2026-12-06",

@@ -1,5 +1,6 @@
 "use client";
 
+import { moveItem } from "../move-item";
 import { getSetting, setSetting, useSetting } from "../settings/synced-settings";
 import type { SavedLink } from "./links";
 
@@ -25,4 +26,12 @@ export function removeLink(id: string): void {
     "links",
     getSetting("links").filter((l) => l.id !== id),
   );
+}
+
+/** Put a link at `to` in the list; the ones in between shift over. The array's order is the saved order. */
+export function moveLink(id: string, to: number): void {
+  const links = getSetting("links");
+  const from = links.findIndex((l) => l.id === id);
+  if (from < 0 || to < 0 || to >= links.length || from === to) return;
+  setSetting("links", moveItem(links, from, to));
 }

@@ -68,6 +68,18 @@ describe("keys", () => {
 });
 
 describe("reconcile", () => {
+  test("a pushed link whose keys are in another order counts as synced", async () => {
+    const puts = stubServer();
+    setSetting("links", [{ url: "https://a.com/", name: "a", id: "a" }]);
+    await reconcileSettings("m1", {});
+    expect(puts).toHaveLength(1);
+    // Another device reordered since: adopted, not overwritten.
+    const newer = [link("b", "https://b.com/"), link("a", "https://a.com/")];
+    await reconcileSettings("m1", { links: { value: newer, updatedAt: 5000 } });
+    expect(puts).toHaveLength(1);
+    expect(getSetting("links")).toEqual(newer);
+  });
+
   test("pins move out of the old selections blob, once", () => {
     localStorage.setItem(SELECTIONS_KEY, JSON.stringify({ pinnedSets: [7, 8] }));
     expect(getSetting("pinnedSets")).toEqual([7, 8]);

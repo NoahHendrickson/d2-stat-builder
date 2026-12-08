@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useState, type ComponentType } from "react";
+import { flushSync } from "react-dom";
 import Image from "next/image";
 import { GuardedLink } from "@/components/guarded-link";
 import { usePathname } from "next/navigation";
@@ -10,6 +11,7 @@ import {
   ChatFeedbackIcon,
   Delete02Icon,
   DiscordIcon,
+  DragDropVerticalIcon,
   GarageIcon,
   Layers01Icon,
   LayoutTable01Icon,
@@ -34,10 +36,12 @@ import { openBugReport } from "@/components/bug-report/bug-report-dialog";
 import { ChangelogMenu, useChangelogUnseen } from "@/components/changelog-menu";
 import { LinkDialog } from "@/components/links/link-dialog";
 import { LinkFavicon } from "@/components/links/link-favicon";
-import { addLink, removeLink, updateLink, useLinks } from "@/lib/links/use-links";
+import { useLinkDrag } from "@/components/links/use-link-drag";
+import { addLink, moveLink, removeLink, updateLink, useLinks } from "@/lib/links/use-links";
 import { useUnseenFarmDrops } from "@/lib/farm-list/use-farm-list";
 import { DISCORD_INVITE_URL } from "@/lib/discord";
 import type { SavedLink } from "@/lib/links/links";
+import { rowDragOffset } from "@/lib/move-item";
 import { cn } from "@/lib/utils";
 
 type NavIconProps = { className?: string; strokeWidth?: number };
@@ -364,6 +368,7 @@ type LinkDialogState = { kind: "closed" } | { kind: "add" } | { kind: "edit"; li
 function LinksSection({ collapsed }: { collapsed: boolean }) {
   const links = useLinks();
   const [dialog, setDialog] = useState<LinkDialogState>({ kind: "closed" });
+  const { drag, listProps } = useLinkDrag(links, moveLink);
   const editing = dialog.kind === "edit" ? dialog.link : undefined;
 
   const addButton = (
@@ -396,17 +401,30 @@ function LinksSection({ collapsed }: { collapsed: boolean }) {
       )}
 
       <ul
+        {...listProps}
         className={cn(
           "d2-scroll flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain py-1 [scrollbar-gutter:auto]!",
           collapsed ? "items-center px-2.5" : "px-2",
+          drag && "cursor-grabbing",
         )}
       >
-        {links.map((link) => (
-          <li key={link.id}>
+        {links.map((link, i) => (
+          <li
+            key={link.id}
+            className={cn(
+              "relative select-none normal:rounded-[8px]",
+              drag &&
+                (drag.from === i
+                  ? "bg-foreground/18 z-10 shadow-[0_8px_20px_rgb(0_0_0/0.4)] backdrop-blur-md"
+                  : "transition-transform duration-150 ease-out motion-reduce:transition-none"),
+            )}
+            style={drag ? { transform: `translateY(${rowDragOffset(drag, i)}px)` } : undefined}
+          >
             <LinkRow
               link={link}
               collapsed={collapsed}
               onEdit={() => setDialog({ kind: "edit", link })}
+              onStep={links.length > 1 ? (by) => moveLink(link.id, i + by) : undefined}
             />
           </li>
         ))}
@@ -437,10 +455,13 @@ function LinkRow({
   link,
   collapsed,
   onEdit,
+  onStep,
 }: {
   link: SavedLink;
   collapsed: boolean;
   onEdit: () => void;
+  /** Move it up (-1) or down (1) one place; absent when it's the only link. */
+  onStep?: (by: -1 | 1) => void;
 }) {
   const anchor = (
     <a
@@ -453,6 +474,10 @@ function LinkRow({
         collapsed ? rowClass : rowBaseClass,
         "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
         collapsed ? "w-9 justify-center" : "min-w-0 flex-1 px-2.5 pr-9",
+        // Room for the grip while it shows.
+        !collapsed &&
+          onStep &&
+          "group-hover/link:pr-16 group-has-[[data-link-grip]:focus-visible]/link:pr-16 any-pointer-coarse:pr-16",
       )}
     >
       {/* 16px favicon in the nav icons' 20px column, so icons and labels line up. */}
@@ -473,6 +498,28 @@ function LinkRow({
   return (
     <div className="group/link d2-hover-ring relative flex transition-[outline-offset]">
       {anchor}
+      {onStep && (
+        <button
+          type="button"
+          data-link-grip
+          // In the phone menu, a drag here isn't a swipe to close it.
+          data-base-ui-swipe-ignore
+          aria-label={`Reorder ${link.name}: drag, or use the up and down arrow keys`}
+          // any-pointer: on a touchscreen laptop a finger can hit it, so it has to show.
+          className="text-muted-foreground absolute top-1/2 right-8.5 flex size-6 -translate-y-1/2 cursor-grab touch-none items-center justify-center opacity-0 outline-none transition-opacity group-hover/link:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-outline-strong active:cursor-grabbing any-pointer-coarse:opacity-100"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+            e.preventDefault();
+            const grip = e.currentTarget;
+            flushSync(() => onStep(e.key === "ArrowUp" ? -1 : 1));
+            // A row React moves can lose focus on the way, or land out of view.
+            grip.focus();
+            grip.scrollIntoView({ block: "nearest" });
+          }}
+        >
+          <HugeiconsIcon icon={DragDropVerticalIcon} className="size-4" aria-hidden />
+        </button>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={

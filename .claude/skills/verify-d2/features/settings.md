@@ -7,6 +7,7 @@ The Settings page sets the app theme and the armor usage history, both per devic
 - `set-theme` makes the Theme radios switch `<html data-app-theme>` and survive a reload.
 - `set-usage` checks that the usage history section stays hidden while usage is paused (`BUILD_USAGE_PAUSED`).
 - `set-sync` makes adding a sidebar link push it to `/api/settings/links`.
+- `set-links-order` reorders sidebar links: drag a row with the mouse (also on the collapsed rail), drag its grip by touch, or press the up and down arrows on `button "Reorder <name>: …"`. The array order in `/api/settings/links` is the saved order.
 
 ## How to get to it (user POV)
 
@@ -24,7 +25,7 @@ Preconditions:
 - **Theme (`set-theme`).** Within `radiogroup "Theme"`, click `radio "Normal"` → `data-app-theme="normal"`, `radio "Scene"` → the attribute is removed, and `radio "Slate"` → `slate`. Each radio is `aria-checked="true"` after its click. Pick Normal and run `app.open("/settings")` again: it's still `normal`.
 - **Usage (`set-usage`).** Neither `button "Clear history"` nor `switch "Record searches on this device"` is shown. When the pause is lifted, Clear history has no confirmation; it toasts `Armor usage history cleared` and sends `DELETE /api/build-usage`.
 - **Sync (`set-sync`).** Click `button "Add a link"`. In `dialog "Add a link"`, fill `textbox "URL"` with `https://example.com/verify-d2` and `textbox "Name"` with `verify-d2 link`, then click `button "Add link"`. `PUT /api/settings/links` is sent with `{ value: [{ url, name, id }] }`, the stub stores one link, and `region "Links"` shows `link /verify-d2/`.
-- **Proof.** `01-settings`, `02-theme-normal`, `03-link-form`, `04-link-added`.
+- **Proof.** `01-settings`, `02-theme-normal`, `03-link-form`, `04-link-added`, and the `link-dragging*` and `link-grip-focused` shots.
 
 ## Gotchas
 
