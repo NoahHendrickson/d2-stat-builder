@@ -1,7 +1,7 @@
 // Resolve a saved loadout's item references against the live armory + manifest for
 // display and apply. Mirrors DIM's ResolvedLoadoutItem: an item the player no longer
-// owns still renders (from its definition) but is flagged `missing`, and the row's
-// item actions are disabled until every piece resolves.
+// owns still renders (from its definition) but is flagged `missing`. Equip leaves it out;
+// anything that writes an in-game slot waits until every armor piece resolves.
 //
 // Runtime imports are relative so the module runs under vitest.
 import type { ArmorPiece } from "../armory/normalize";
@@ -88,10 +88,15 @@ export interface ResolvedLoadout {
   /** True when any armor piece or weapon failed to resolve to a live instance. */
   missing: boolean;
   /**
-   * Every armor piece resolved and none is a synthetic (theoretical) roll. A missing
-   * weapon doesn't block equipping: the rest of the loadout applies without it.
+   * Every armor piece resolved and none is a synthetic (theoretical) roll, so the whole
+   * set can be written to an in-game slot. A missing weapon doesn't count against it.
    */
   actionable: boolean;
+  /**
+   * Equip can put on what's left: at least one armor piece resolved, and none is a
+   * synthetic roll (saved without an instance id). Missing armor and weapons are skipped.
+   */
+  equippable: boolean;
 }
 
 export function resolveLoadout(
@@ -174,9 +179,9 @@ export function resolveLoadout(
   weapons.sort((a, b) => WEAPON_SLOTS.indexOf(a.slot) - WEAPON_SLOTS.indexOf(b.slot));
 
   const missing = armor.some((a) => a.missing) || weapons.some((w) => w.missing);
-  const actionable =
-    armor.length > 0 &&
-    !armor.some((a) => a.missing) &&
-    !armor.some((a) => a.ref.id !== undefined && isSyntheticClassItemId(a.ref.id));
-  return { armor, weapons, subclass, ...(artifact ? { artifact } : {}), missing, actionable };
+  const equippable =
+    armor.some((a) => !a.missing) &&
+    !armor.some((a) => a.ref.id === undefined || isSyntheticClassItemId(a.ref.id));
+  const actionable = equippable && !armor.some((a) => a.missing);
+  return { armor, weapons, subclass, ...(artifact ? { artifact } : {}), missing, actionable, equippable };
 }

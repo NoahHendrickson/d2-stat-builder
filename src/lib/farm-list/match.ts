@@ -3,6 +3,7 @@
 // manifest, through the MasterworkStats the caller passes in. Pure — runtime imports stay
 // relative so the module runs under vitest.
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
+import { hasWholeInventory } from "../armory/profile-counts";
 import { CLASS_NAMES } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { PickSlot, Roll } from "../weapons/pick-slots";
@@ -266,7 +267,7 @@ export function newlyObtained(
  * missing the copy, and these get deleted.
  */
 export function dismantledDrops<E extends FarmEntry>(profile: DestinyProfileResponse, entries: readonly E[]): E[] {
-  if (!profile.profileInventory?.data || !profile.characterInventories?.data || !profile.characterEquipment?.data) return [];
+  if (!hasWholeInventory(profile)) return [];
   const minted = Date.parse(profile.responseMintedTimestamp);
   if (Number.isNaN(minted)) return [];
   const held = new Set(ownedCopies(profile).map((c) => c.instanceId));

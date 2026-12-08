@@ -17,6 +17,7 @@ import { normalizeWeapons, type LoadoutWeapon } from "./weapons";
 import { artifactUnlocksForCharacter } from "./artifact";
 import { fashionUnlocksFromProfile } from "./fashion-unlocks";
 import { profilePlugSetLists } from "./plug-sets";
+import { hasWholeInventory } from "./profile-counts";
 import { artifactsForCharacter, type OwnedArtifact } from "./artifact-items";
 import type { DimArtifactUnlocks } from "@/lib/dim/loadout-link";
 
@@ -60,6 +61,8 @@ export interface Armory {
    * Omitted when Bungie sends no plug-set data, and on an armory cached before fashion.
    */
   fashionUnlocks?: ReadonlySet<number>;
+  /** Bungie left out an inventory (see hasWholeInventory), so missing gear may still be owned. */
+  incomplete?: true;
 }
 
 /** Union of every `canInsert && enabled` plug across the profile and character plug sets. */
@@ -196,5 +199,6 @@ export function buildArmory(
     characters,
     ...(insertablePlugs ? { insertablePlugs } : {}),
     ...(fashionUnlocks ? { fashionUnlocks } : {}),
+    ...(hasWholeInventory(profile) ? {} : { incomplete: true }),
   };
 }

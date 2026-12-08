@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-07",
     changes: [
+      "Loadouts: Equip now works when an armor piece is missing, and puts on the rest.",
       "Drag your links in the sidebar to reorder them.",
       "Farm list: filter your armor by set, slot, class, and archetype.",
     ],

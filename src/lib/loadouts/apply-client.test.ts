@@ -12,7 +12,7 @@ import type { SavedLoadoutData } from "./types";
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/auth/sign-out", () => ({ signOutForReauth: vi.fn(), handleSessionExpired: vi.fn() }));
 
-const { applyOutfit } = await import("./apply-client");
+const { applyOutfit, applySavedLoadout } = await import("./apply-client");
 
 const SHADER = 21;
 const SHADER_SET = 2;
@@ -95,4 +95,18 @@ describe("applyOutfit", () => {
     });
     expect(await run(refreshArmory)).toEqual([["1001"]]);
   });
+});
+
+test("a loadout with armor missing is never saved to an in-game slot", async () => {
+  const outcome = await applySavedLoadout({
+    saved: outfit as never,
+    resolved: { actionable: false, equippable: true, armor: [], weapons: [], missing: true },
+    character: page.characters[0],
+    armory: page.pieces,
+    manifest,
+    queryClient: {} as QueryClient,
+    snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
+  });
+  expect(outcome).toBeNull();
+  expect(sentBodies).toEqual([]);
 });

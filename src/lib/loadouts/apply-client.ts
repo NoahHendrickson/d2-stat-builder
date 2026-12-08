@@ -77,7 +77,9 @@ export interface ApplyOutcome {
  * profile), POST the equips plus each item's target sockets, and stream progress into
  * the apply card. The server plans the inserts from the items' live sockets and reports
  * what it found (`plugs-planned`), so the card shows what really happened. Returns null
- * when the request itself failed (already toasted). Requires `resolved.actionable`.
+ * when the request itself failed (already toasted). Requires `resolved.equippable`; with a
+ * `snapshot` it refuses unless `resolved.actionable`, since the slot would keep whatever is
+ * worn in a missing piece's place.
  */
 export async function applySavedLoadout({
   saved,
@@ -107,10 +109,14 @@ export async function applySavedLoadout({
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
+  if (snapshot && !resolved.actionable) {
+    if (!quiet) toast.warning("Not saved in-game", `${saved.loadout.name} has armor that isn't in your inventory`);
+    return null;
+  }
   // Callers may hand over a one-shot iterator (e.g. `map.values()`); it's walked more
   // than once below.
   const owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
-  const { pieces, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compileLoadout({
+  const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compileLoadout({
     saved,
     resolved,
     character,
@@ -158,7 +164,7 @@ export async function applySavedLoadout({
       status: "pending",
     });
   }
-  for (const piece of pieces) {
+  for (const piece of equipArmor) {
     if (!items.some((i) => i.itemInstanceId === piece.instanceId)) continue;
     steps.push({
       id: itemStepId(piece.instanceId),
@@ -214,7 +220,7 @@ export async function applySavedLoadout({
     ...(run.cancelRequested ? { cancelRequested: true } : {}),
   };
   if (!run.showCard && !quiet) {
-    toastOutcome(outcome, [...pieces, ...equipWeapons], character, pieceName, run.labelFor);
+    toastOutcome(outcome, [...equipArmor, ...equipWeapons], character, pieceName, run.labelFor);
   }
   return outcome;
 }

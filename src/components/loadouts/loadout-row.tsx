@@ -70,6 +70,7 @@ export const LoadoutRow = memo(function LoadoutRow({
   weapons,
   fashionUnlocks,
   provisional = false,
+  incomplete = false,
   busyLabel,
   manifest,
   characters,
@@ -98,6 +99,8 @@ export const LoadoutRow = memo(function LoadoutRow({
   fashionUnlocks?: ReadonlySet<number>;
   /** The pieces are last visit's copy; Equip waits for the live profile. */
   provisional?: boolean;
+  /** Bungie left out an inventory: armor that looks missing may not be, so Equip needs it all. */
+  incomplete?: boolean;
   /** What's already equipping or moving gear, as a tooltip (useGearBlocked). */
   busyLabel?: string;
   manifest: Manifest;
@@ -135,15 +138,18 @@ export const LoadoutRow = memo(function LoadoutRow({
   const targetCharacter = lastPlayedCharacter(
     characters,
     loadout.classType === 3
-      ? resolved.armor[0]?.piece?.classType
+      ? resolved.armor.find((a) => a.piece)?.piece?.classType
       : loadout.classType,
   );
   const blockedLabel = provisional ? "Refreshing your gear from Bungie…" : busyLabel;
-  const canApply = resolved.actionable && !!targetCharacter && !blockedLabel;
+  const equippable = incomplete ? resolved.actionable : resolved.equippable;
+  const canApply = equippable && !!targetCharacter && !blockedLabel;
+  // An in-game slot would keep whatever is worn in a missing piece's place, so it needs them all.
+  const canSaveInGame = canApply && resolved.actionable;
 
   /** Equip the loadout; with a slot `choice`, also save it into that in-game slot. */
   const applyLoadout = async (choice?: InGameSlotChoice) => {
-    if (!canApply || !targetCharacter) return;
+    if (!(choice ? canSaveInGame : canApply) || !targetCharacter) return;
     setApplying(true);
     try {
       const request = {
@@ -209,7 +215,13 @@ export const LoadoutRow = memo(function LoadoutRow({
           <h3 className="flex min-w-0 items-center gap-1.5 text-base leading-6 font-medium">
             <span className="truncate">{loadout.name}</span>
             {resolved.missing && (
-              <TooltipLabel label="Some items aren't in your inventory">
+              <TooltipLabel
+                label={
+                  equippable
+                    ? "Some items aren't in your inventory. Equip leaves them out."
+                    : "Some items aren't in your inventory"
+                }
+              >
                 <HugeiconsIcon icon={Alert02Icon}
                   strokeWidth={2}
                   tabIndex={0}
@@ -279,7 +291,7 @@ export const LoadoutRow = memo(function LoadoutRow({
                 <HugeiconsIcon icon={Download04Icon} aria-hidden />
                 Equip
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setInGameSaveOpen(true)} disabled={!canApply}>
+              <DropdownMenuItem onClick={() => setInGameSaveOpen(true)} disabled={!canSaveInGame}>
                 <HugeiconsIcon icon={FloppyDiskIcon} aria-hidden />
                 Save in-game
               </DropdownMenuItem>

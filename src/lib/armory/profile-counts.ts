@@ -25,3 +25,8 @@ export function countProfileItems(profile: DestinyProfileResponse): ProfileItemC
     vault: profile.profileInventory?.data?.items?.length ?? 0,
   };
 }
+
+/** Whether Bungie sent every inventory. Without one, owned gear only looks like it's gone. */
+export function hasWholeInventory(profile: DestinyProfileResponse): boolean {
+  return !!(profile.profileInventory?.data && profile.characterInventories?.data && profile.characterEquipment?.data);
+}

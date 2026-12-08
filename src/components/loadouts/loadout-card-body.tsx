@@ -19,6 +19,7 @@ import type {
 } from "@/lib/loadouts/resolve";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { loadoutFashion, type SlotFashion } from "@/lib/loadouts/fashion";
+import { isPlaceholderPlug } from "@/lib/loadouts/mod-options";
 import { COSMETIC_KINDS, isDefaultCosmetic } from "@/lib/armory/cosmetics";
 import { archetypeStatIcon } from "@/lib/armory/archetypes";
 import { ArmorThumb } from "@/components/armor-thumb";
@@ -372,7 +373,9 @@ function PieceColumn({
   } else {
     // Missing piece: no socket kinds to sort by, so the placement in socket order.
     for (const [index, hash] of Object.entries(placement ?? {})) {
-      top.push({ index: Number(index), hash });
+      // As above, a socket saved as its empty plug shows as empty.
+      const def = manifest.def("DestinyInventoryItemDefinition", hash);
+      top.push({ index: Number(index), hash: def && isPlaceholderPlug(def) ? undefined : hash });
     }
     top.sort((a, b) => a.index - b.index);
   }
