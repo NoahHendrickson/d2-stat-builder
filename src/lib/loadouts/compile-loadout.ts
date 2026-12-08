@@ -18,18 +18,20 @@ import {
   type ItemTarget,
 } from "./apply-targets";
 import { planArtifactApply, type ArtifactApplyPlan } from "./artifact-apply";
+import { planExoticSwap } from "./exotic-swap";
+import { withSlotFashion } from "./fashion";
 import { planFashionApply } from "./fashion-apply";
 import { planPiecesFromArmor } from "./plan-pieces";
 import { plugInfoFromManifest } from "./plug-info";
 import type { ResolvedLoadout } from "./resolve";
 import { buildSubclassPlugGroups } from "./subclass";
-import type { SavedLoadout } from "./types";
-import { planExoticWeaponSwap } from "./weapons";
+import type { ModPlacement, SavedLoadout } from "./types";
 
 export interface CompiledLoadout {
-  pieces: ArmorPiece[];
+  /** The armor to equip: the loadout's live pieces, after any legendary that makes way for its exotic. */
+  equipArmor: ArmorPiece[];
+  /** The same for weapons. */
   equipWeapons: LoadoutWeapon[];
-  exoticSwap: ReturnType<typeof planExoticWeaponSwap>;
   subclassItem: SubclassItem | undefined;
   artifactPlan: ArtifactApplyPlan | undefined;
   items: EquipItemState[];
@@ -37,6 +39,26 @@ export interface CompiledLoadout {
   targets: ApplyTargets;
   /** Armor, weapon, subclass and artifact instance ids the loadout wears. */
   gearIds: Set<string>;
+}
+
+/**
+ * The loadout's mods without the ones placed on armor that's gone, so they don't get
+ * auto-placed on the pieces that are left. Mods with no saved placement all stay.
+ */
+function modsWithoutMissing(
+  mods: readonly number[],
+  placements: ModPlacement | undefined,
+  resolved: ResolvedLoadout,
+): number[] {
+  const out = [...mods];
+  for (const { missing, ref } of resolved.armor) {
+    if (!missing || !ref.id) continue;
+    for (const hash of Object.values(placements?.[ref.id] ?? {})) {
+      const i = out.indexOf(hash);
+      if (i >= 0) out.splice(i, 1);
+    }
+  }
+  return out;
 }
 
 /**
@@ -61,7 +83,15 @@ export function compileLoadout({
   manifest: Manifest;
 }): CompiledLoadout {
   const pieces = resolved.armor.flatMap((a) => (a.piece ? [a.piece] : []));
-  const items: EquipItemState[] = pieces.map(equipItemRef);
+  // Armor that has left the account is skipped (and reported), so its slot keeps what's
+  // worn, unless that's an exotic standing in the way of the loadout's own.
+  const armorSwap = planExoticSwap(
+    pieces,
+    owned.filter((p) => p.classType === character.classType),
+    character.id,
+  );
+  const equipArmor = armorSwap.swap ? [armorSwap.swap, ...pieces] : pieces;
+  const items: EquipItemState[] = equipArmor.map(equipItemRef);
   const gearIds = new Set<string>(pieces.map((p) => p.instanceId));
 
   // Weapons are optional, and one that has left the account is skipped (and reported)
@@ -69,8 +99,8 @@ export function compileLoadout({
   // exotic would otherwise collide with the one already equipped.
   const liveWeapons = resolved.weapons.flatMap((w) => (w.weapon ? [w.weapon] : []));
   for (const w of liveWeapons) gearIds.add(w.instanceId);
-  const exoticSwap = planExoticWeaponSwap(liveWeapons, ownedWeapons, character.id);
-  const equipWeapons = exoticSwap.swap ? [exoticSwap.swap, ...liveWeapons] : liveWeapons;
+  const weaponSwap = planExoticSwap(liveWeapons, ownedWeapons, character.id);
+  const equipWeapons = weaponSwap.swap ? [weaponSwap.swap, ...liveWeapons] : liveWeapons;
   for (const w of equipWeapons) {
     items.push({
       itemInstanceId: w.instanceId,
@@ -124,7 +154,7 @@ export function compileLoadout({
   const plugInfo = plugInfoFromManifest(manifest);
   const plan = planLoadoutPlugs({
     pieces: planPieces,
-    modHashes: saved.loadout.parameters.mods,
+    modHashes: modsWithoutMissing(saved.loadout.parameters.mods, saved.modPlacement, resolved),
     plugInfo,
     placements: saved.modPlacement,
     subclass:
@@ -133,10 +163,10 @@ export function compileLoadout({
         : undefined,
   });
   if (resolved.subclass && !subclassItem) plan.skipped.push("Subclass is not available on this character");
-  for (const w of resolved.weapons) {
-    if (w.missing) plan.skipped.push(`${w.name} is no longer in your inventory`);
+  for (const item of [...resolved.armor, ...resolved.weapons]) {
+    if (item.missing) plan.skipped.push(`${item.name} is no longer in your inventory`);
   }
-  if (exoticSwap.blocked) plan.skipped.push(exoticSwap.blocked);
+  for (const { blocked } of [armorSwap, weaponSwap]) if (blocked) plan.skipped.push(blocked);
   if (artifactPlan) plan.skipped.push(...artifactPlan.skipped);
 
   // What each item's sockets should end with; the server diffs these against live sockets.
@@ -147,9 +177,14 @@ export function compileLoadout({
   }
   const artifact = artifactTarget(artifactPlan);
   if (artifact) targetItems.push(artifact);
-  // Fashion goes last: it changes no stats, so if time runs short it's what gets cut.
+  // Fashion goes last: it changes no stats, so if time runs short it's what gets cut. A
+  // missing piece's look goes with it, rather than onto whatever is worn in its slot.
+  let modsByBucket = saved.loadout.parameters.modsByBucket;
+  for (const a of resolved.armor) {
+    if (a.missing && a.slot) modsByBucket = withSlotFashion(modsByBucket, a.slot, undefined);
+  }
   const fashion = planFashionApply({
-    modsByBucket: saved.loadout.parameters.modsByBucket,
+    modsByBucket,
     loadoutPieces: pieces,
     owned,
     characterId: character.id,
@@ -161,9 +196,8 @@ export function compileLoadout({
   const targets: ApplyTargets = { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) };
 
   return {
-    pieces,
+    equipArmor,
     equipWeapons,
-    exoticSwap,
     subclassItem,
     artifactPlan,
     items,
