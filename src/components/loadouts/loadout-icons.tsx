@@ -23,6 +23,10 @@ import { BungieImg } from "@/components/bungie-img";
 export const TILE_FRAME =
   "after:pointer-events-none after:absolute after:inset-0 after:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)]";
 
+/** The same frame for armor mods, softer against their grey plates. */
+export const MOD_FRAME =
+  "after:pointer-events-none after:absolute after:inset-0 after:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.28)]";
+
 /**
  * Armor mod categories whose art leaves out the square plate (white at ~14%) that the
  * rest of the mod icons bake in: tuning mods and the newer raid mods. Painted behind
@@ -41,7 +45,7 @@ export function PlugIcon({
   className,
   classType,
   element,
-  framed: framedProp = false,
+  frame: frameProp,
 }: {
   hash: number;
   manifest: Manifest;
@@ -55,8 +59,8 @@ export function PlugIcon({
   classType?: number;
   /** Subclass damage type: marks a subclass plug (aspects / fragments), which gets a frame. */
   element?: Subclass;
-  /** Frame a plug that isn't a subclass plug (artifact perks). */
-  framed?: boolean;
+  /** Frame for a plug that isn't a subclass plug: TILE_FRAME (artifact perks) or MOD_FRAME. */
+  frame?: string;
 }) {
   const def = manifest.def("DestinyInventoryItemDefinition", hash);
   const { label: name, description } = describePlug(manifest, hash);
@@ -75,7 +79,8 @@ export function PlugIcon({
   const icon = def?.displayProperties?.icon;
   const recolor = isStrandSharedAbilityIcon(def?.plug?.plugCategoryIdentifier);
   const plate = PLATELESS_MOD.test(def?.plug?.plugCategoryIdentifier ?? "");
-  const framed = framedProp || (subclassFromPlug(def) ?? element) !== undefined;
+  const frame =
+    frameProp ?? ((subclassFromPlug(def) ?? element) !== undefined ? TILE_FRAME : undefined);
   const sizeClass =
     sizeClassName ??
     (size === 16
@@ -94,7 +99,7 @@ export function PlugIcon({
           sizeClass,
           "relative inline-flex shrink-0",
           recolor && "isolate",
-          framed && TILE_FRAME,
+          frame,
         )}
         tabIndex={0}
       >
@@ -121,7 +126,7 @@ export function PlugIcon({
           "bg-muted relative shrink-0 rounded-none",
           sizeClass,
           dim && "opacity-40",
-          framed && TILE_FRAME,
+          frame,
           className,
         )}
         tabIndex={0}
