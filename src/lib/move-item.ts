@@ -9,3 +9,26 @@ export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
   next.splice(to, 0, item!);
   return next;
 }
+
+/** A row being dragged up or down a list of equal rows. */
+export interface RowDrag {
+  from: number;
+  /** Where it would land. */
+  to: number;
+  /** How far it has moved, held between the first and last rows. */
+  dy: number;
+  /** One row plus the gap below it. */
+  pitch: number;
+}
+
+/**
+ * Where row `i` draws during `drag`: the picked-up row follows the pointer, and the rows
+ * between its old and new slots step aside to open the gap. The DOM keeps the saved order
+ * until the drop, so the steps can animate.
+ */
+export function rowDragOffset({ from, to, dy, pitch }: RowDrag, i: number): number {
+  if (i === from) return dy;
+  if (from < to && i > from && i <= to) return -pitch;
+  if (from > to && i >= to && i < from) return pitch;
+  return 0;
+}

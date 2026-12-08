@@ -32,7 +32,7 @@ import {
   type GroupKey,
   type SortKey,
 } from "@/lib/inventory/view-settings";
-import { moveItem } from "@/lib/move-item";
+import { moveItem, rowDragOffset, type RowDrag } from "@/lib/move-item";
 import { cn } from "@/lib/utils";
 import { TOOLBAR_ICON_BUTTON } from "./toolbar-icon";
 
@@ -53,29 +53,10 @@ export function useItemComparator(): (a: InventoryItem, b: InventoryItem) => num
 }
 
 /** A drag in progress: the row picked up, the slot it would drop into, and how far it has moved. */
-interface SortDrag {
+interface SortDrag extends RowDrag {
   /** The key picked up: if the saved sort changes mid-drag (Reset, another tab), the drop is dropped. */
   key: SortKey;
-  from: number;
-  to: number;
-  /** Pointer travel since the press, held inside the list. */
-  dy: number;
   startY: number;
-  /** One row plus the gap below it. */
-  pitch: number;
-}
-
-/**
- * Where row `i` draws during `drag`: the picked-up row follows the pointer, and the rows
- * between its old and new slots step aside to open the gap. The DOM keeps the saved order
- * until the drop, so the steps can animate.
- */
-function dragOffset(drag: SortDrag, i: number): number {
-  const { from, to, pitch } = drag;
-  if (i === from) return drag.dy;
-  if (from < to && i > from && i <= to) return -pitch;
-  if (from > to && i >= to && i < from) return pitch;
-  return 0;
 }
 
 /**
@@ -115,7 +96,7 @@ function SortList({ sort, onChange }: { sort: readonly SortKey[]; onChange: (sor
     >
       {sort.map((key, i) => {
         const lifted = drag?.from === i;
-        const offset = drag ? dragOffset(drag, i) : 0;
+        const offset = drag ? rowDragOffset(drag, i) : 0;
         return (
           <li
             key={key}
