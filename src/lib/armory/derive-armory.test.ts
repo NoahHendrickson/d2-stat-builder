@@ -16,7 +16,8 @@ describe("deriveArmory", () => {
     const profile = { characters: { data: {} } } as unknown as DestinyProfileResponse;
     const m1 = manifest();
     const a = deriveArmory(profile, m1);
-    expect(a).toEqual({ pieces: [], weapons: [], characters: [] });
+    // An empty profile has no inventories, so the armory says so.
+    expect(a).toEqual({ pieces: [], weapons: [], characters: [], incomplete: true });
     expect(deriveArmory(profile, m1)).toBe(a);
     expect(deriveArmory(profile, manifest())).not.toBe(a);
     expect(deriveArmory({ ...profile } as DestinyProfileResponse, m1)).not.toBe(a);

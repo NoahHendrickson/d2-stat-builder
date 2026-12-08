@@ -160,7 +160,7 @@ test("an artifact resolves on its own and never counts as missing", () => {
 });
 
 test("equippable while any armor is left: a missing piece is skipped, a synthetic one blocks", () => {
-  const resolved = (...ids: string[]) =>
+  const resolved = (...ids: (string | undefined)[]) =>
     resolveLoadout(
       {
         id: "x",
@@ -168,13 +168,15 @@ test("equippable while any armor is left: a missing piece is skipped, a syntheti
         classType: 1,
         unequipped: [],
         parameters: { mods: [], assumeArmorMasterwork: 3 },
-        equipped: ids.map((id) => ({ id, hash: 1 })),
+        equipped: ids.map((id) => (id ? { id, hash: 1 } : { hash: 1 })),
       },
       pieceMap,
       manifest,
     );
   expect(resolved("c1", "gone")).toMatchObject({ equippable: true, actionable: false });
   expect(resolved("c1", "synthetic-class-item:1").equippable).toBe(false);
+  // How a saved build keeps a theoretical exotic class item.
+  expect(resolved("c1", undefined).equippable).toBe(false);
   expect(resolved("gone").equippable).toBe(false);
   expect(resolved().equippable).toBe(false);
 });

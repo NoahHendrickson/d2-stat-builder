@@ -47,13 +47,6 @@ export function useSlotActions({
   const saveToSlot = async (saved: SavedLoadout, choice: InGameSlotChoice) => {
     if (!character || provisional) return;
     const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
-    if (!resolved.actionable) {
-      toast.warning(
-        "Not saved in-game",
-        `${saved.loadout.name} has armor that isn't in your inventory`,
-      );
-      return;
-    }
     try {
       const outcome = await runGearJob({ kind: "equip" }, () =>
         saveLoadoutInGame({

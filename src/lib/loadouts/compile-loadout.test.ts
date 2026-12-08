@@ -116,3 +116,14 @@ describe("a loadout with a missing armor piece", () => {
     expect(out.items.map((i) => i.itemInstanceId)).toEqual(["legendary-helm", "chest"]);
   });
 });
+
+test("fashion for a slot the loadout has no armor in goes on the swapped-in legendary, not the exotic it replaces", () => {
+  const loadout = saved();
+  loadout.loadout.equipped = [{ id: "chest", hash: CHEST }];
+  const out = compile(loadout, [
+    piece("worn-exotic", "helmet", { location: "equipped", isExotic: true }),
+    piece("legendary-helm", "helmet"),
+    piece("chest", "chest", { isExotic: true }),
+  ]);
+  expect(out.targets.items.filter((t) => t.kind === "cosmetic").map((t) => t.itemInstanceId)).toEqual(["legendary-helm"]);
+});

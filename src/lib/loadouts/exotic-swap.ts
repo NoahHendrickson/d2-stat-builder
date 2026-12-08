@@ -13,8 +13,8 @@ export interface ExoticSwapItem {
 }
 
 export interface ExoticSwap<T> {
-  /** A legendary to equip first, so the exotic it replaces comes off. */
-  swap?: T;
+  /** What to equip: the loadout's items, after any legendary that takes the old exotic off. */
+  equip: readonly T[];
   /** Why the loadout's exotic can't go on, when nothing can take the other one's place. */
   blocked?: string;
 }
@@ -35,7 +35,7 @@ export function planExoticSwap<T extends ExoticSwapItem>(
   characterId: string,
 ): ExoticSwap<T> {
   const incoming = loadoutItems.find((i) => i.isExotic);
-  if (!incoming) return {};
+  if (!incoming) return { equip: loadoutItems };
   const filled = new Set(loadoutItems.map((i) => i.slot));
   const blocker = owned.find(
     (i) =>
@@ -45,7 +45,7 @@ export function planExoticSwap<T extends ExoticSwapItem>(
       i.instanceId !== incoming.instanceId &&
       !filled.has(i.slot),
   );
-  if (!blocker) return {};
+  if (!blocker) return { equip: loadoutItems };
 
   const rank = (i: T) => (i.characterId === characterId ? 0 : i.location === "vault" ? 1 : 2);
   const [swap] = owned
@@ -59,6 +59,6 @@ export function planExoticSwap<T extends ExoticSwapItem>(
     )
     .sort((a, b) => rank(a) - rank(b) || (b.power ?? 0) - (a.power ?? 0));
   return swap
-    ? { swap }
-    : { blocked: `${blocker.name} is equipped and nothing else can take its slot` };
+    ? { equip: [swap, ...loadoutItems] }
+    : { equip: loadoutItems, blocked: `${blocker.name} is equipped and nothing else can take its slot` };
 }

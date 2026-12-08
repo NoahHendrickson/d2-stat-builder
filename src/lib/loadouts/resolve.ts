@@ -94,7 +94,7 @@ export interface ResolvedLoadout {
   actionable: boolean;
   /**
    * Equip can put on what's left: at least one armor piece resolved, and none is a
-   * synthetic roll. Missing armor and weapons are skipped.
+   * synthetic roll (saved without an instance id). Missing armor and weapons are skipped.
    */
   equippable: boolean;
 }
@@ -181,7 +181,7 @@ export function resolveLoadout(
   const missing = armor.some((a) => a.missing) || weapons.some((w) => w.missing);
   const equippable =
     armor.some((a) => !a.missing) &&
-    !armor.some((a) => a.ref.id !== undefined && isSyntheticClassItemId(a.ref.id));
+    !armor.some((a) => a.ref.id === undefined || isSyntheticClassItemId(a.ref.id));
   const actionable = equippable && !armor.some((a) => a.missing);
   return { armor, weapons, subclass, ...(artifact ? { artifact } : {}), missing, actionable, equippable };
 }

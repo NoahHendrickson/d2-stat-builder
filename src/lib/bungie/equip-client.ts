@@ -5,6 +5,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { toast, type Notifier } from "@/lib/toast";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { ArmorPiece } from "../armory/normalize";
+import type { LoadoutWeapon } from "../armory/weapons";
 import type { ArmoryCharacter } from "../armory/fetch";
 import { characterForClass } from "../armory/character-for-class";
 import type { SpareItems } from "./equip-plan";
@@ -33,7 +34,7 @@ export function vaultedNote(ids: string[], nameOf: (id: string) => string) {
 }
 
 /** The request-body item shape the equip route expects. */
-export function equipItemRef(piece: ArmorPiece) {
+export function equipItemRef(piece: ArmorPiece | LoadoutWeapon) {
   return {
     itemInstanceId: piece.instanceId,
     itemHash: piece.itemHash,
