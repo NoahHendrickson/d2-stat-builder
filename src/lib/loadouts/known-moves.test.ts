@@ -238,13 +238,11 @@ describe("a loadout planned after another one in the same run", () => {
 });
 
 describe("confirmedSockets", () => {
-  test("keeps only the states Bungie confirmed, and the same map when that is all of them", () => {
+  test("keeps only the states Bungie confirmed", () => {
     const all = socketsAfterApply(new Map(), {
       a: { sockets: [{ plugHash: 1 }], confirmed: true },
       b: { sockets: [{ plugHash: 2 }] },
     });
     expect([...confirmedSockets(all).keys()]).toEqual(["a"]);
-    const only = confirmedSockets(all);
-    expect(confirmedSockets(only)).toBe(only);
   });
 });

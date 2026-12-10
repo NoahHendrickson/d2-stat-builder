@@ -26,11 +26,11 @@ import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
 import { compileLoadout } from "./compile-loadout";
+import { knownFor } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
   NO_PROTECTED_PLUGS,
   planFromLive,
-  withKnownItems,
   type ApplyTargets,
   type LiveItem,
   type PlannedPlug,
@@ -206,7 +206,8 @@ export async function applySavedLoadout({
     skipped: plan.skipped,
     characterId: character.id,
     items,
-    targets: withKnownItems(targets, known),
+    targets,
+    known: knownFor(known, targets),
     spares,
     snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,
@@ -324,6 +325,7 @@ async function streamApply({
   characterId,
   items,
   targets,
+  known,
   spares,
   snapshot,
   labelOf,
@@ -338,6 +340,8 @@ async function streamApply({
   characterId: string;
   items: EquipItemState[];
   targets: ApplyTargets;
+  /** Confirmed states of target items, from an activity-set run's earlier slots. */
+  known?: Record<string, LiveItem>;
   spares: SpareItems;
   snapshot?: SnapshotRequest;
   labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
@@ -405,6 +409,7 @@ async function streamApply({
         characterId,
         items,
         targets,
+        ...(known ? { known } : {}),
         spares,
         applyId,
         ...(snapshot ? { snapshot } : {}),

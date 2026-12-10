@@ -366,8 +366,10 @@ async function run(
       if (!cleanSlot && !last) {
         baseArmory = await freshArmory(refreshArmory, 0, current);
         known = new Map();
-        // Bungie's own answers still hold; the profile just read can lag them.
-        knownSockets = confirmedSockets(knownSockets);
+        // Bungie's own answers still hold when the slot reported where it left its items;
+        // the profile just read can lag them. A slot that ended without saying (an error
+        // mid-stream) may have changed any of them, so none are trusted.
+        knownSockets = outcome?.items ? confirmedSockets(knownSockets) : new Map();
         current = withKnownSockets(baseArmory, knownSockets, manifest);
       }
     }

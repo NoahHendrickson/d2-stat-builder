@@ -184,17 +184,15 @@ export function parseApplyTargets(v: unknown, { maxItems }: { maxItems: number }
     if (!/^\d{1,10}$/.test(hash) || !isUint32(Number(hash))) return null;
     if (!Number.isInteger(cost) || cost < 0 || cost > MAX_PLUG_COST) return null;
   }
-  const known = parseKnownItems(t.known, new Set(t.items.map((item) => item.itemInstanceId)));
-  if (known === null) return null;
-  return { items: t.items as ItemTarget[], costs, ...(known ? { known } : {}) };
+  return { items: t.items as ItemTarget[], costs };
 }
 
 /**
- * Validate `ApplyTargets.known` (confirmed item states, see apply-targets.ts): undefined
- * when absent, null if malformed or naming an item the targets don't. Rebuilt field by
- * field so nothing else rides along.
+ * Validate the apply request's `known` item states (confirmed by an activity-set run,
+ * see `LiveApplyData.known`): undefined when absent or empty, null if malformed or naming
+ * an item not in `targeted`. Rebuilt field by field so nothing else rides along.
  */
-function parseKnownItems(
+export function parseKnownItems(
   v: unknown,
   targeted: ReadonlySet<string>,
 ): Record<string, LiveItem> | undefined | null {
@@ -228,10 +226,10 @@ function parseKnownItems(
     if (item.energy !== undefined) {
       const { capacity, used } = (item.energy ?? {}) as Partial<NonNullable<LiveItem["energy"]>>;
       const isEnergy = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_ENERGY;
-      if (!isEnergy(capacity) || !isEnergy(used)) return null;
+      if (!isEnergy(capacity) || !isEnergy(used) || used > capacity) return null;
       energy = { capacity, used };
     }
-    out[id] = { sockets, ...(energy ? { energy } : {}), confirmed: true };
+    out[id] = { sockets, ...(energy ? { energy } : {}) };
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

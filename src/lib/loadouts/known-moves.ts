@@ -9,7 +9,7 @@ import { subclassSocketsFrom } from "../armory/equipped-subclass";
 import type { Armory } from "../armory/fetch";
 import type { ArmorLocation } from "../armory/normalize";
 import type { ItemResult } from "../bungie/equip-server";
-import type { LiveItem, LiveSocket } from "./apply-targets";
+import type { ApplyTargets, LiveItem, LiveSocket } from "./apply-targets";
 
 export interface GearSpot {
   location: ArmorLocation;
@@ -21,7 +21,7 @@ export type KnownSpots = ReadonlyMap<string, GearSpot>;
 
 /**
  * Instance id → live sockets and energy after the run last read or modified it. Confirmed
- * entries go to the server as `ApplyTargets.known`, which it plans from instead of GetItem.
+ * entries go to the apply route as `known` (`knownFor`), which it plans from instead of GetItem.
  */
 export type KnownSockets = ReadonlyMap<string, LiveItem>;
 
@@ -92,8 +92,22 @@ export function socketsAfterApply(
 
 /** Only the states Bungie's own insert answers confirmed (see `LiveItem.confirmed`). */
 export function confirmedSockets(known: KnownSockets): KnownSockets {
-  const next = new Map([...known].filter(([, item]) => item.confirmed));
-  return next.size === known.size ? known : next;
+  return new Map([...known].filter(([, item]) => item.confirmed));
+}
+
+/** The confirmed states for the items `targets` names, as the apply request's `known`. */
+export function knownFor(
+  known: KnownSockets | undefined,
+  targets: Pick<ApplyTargets, "items">,
+): Record<string, LiveItem> | undefined {
+  if (!known) return undefined;
+  const confirmed = confirmedSockets(known);
+  const out: Record<string, LiveItem> = {};
+  for (const { itemInstanceId: id } of targets.items) {
+    const item = confirmed.get(id);
+    if (item) out[id] = item;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function markEquipped<T extends { instanceId: string; equipped: boolean }>(
