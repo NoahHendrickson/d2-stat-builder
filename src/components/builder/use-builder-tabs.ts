@@ -126,6 +126,22 @@ export function clearClassBound(tab: TabSelections): TabSelections {
       };
 }
 
+/**
+ * "Use in Builds": Theoretical's selections replace Builds' and Builds opens. Both tabs
+ * keep the same shape, so this is a copy: stat targets, major mods, exotic and Spirit
+ * perks, subclass and every subclass's fragments, with `setReqs` the set bonuses
+ * Theoretical searches with (TheoryBuilds.setReqs). Builds' legacy raid requirements are
+ * cleared: Theoretical has none, and its builds were made without them. Theoretical is
+ * left as it is. Nothing here saves or equips anything.
+ */
+export function theoryToBuilds(state: BuilderTabs, setReqs: TabSelections["setReqs"]): BuilderTabs {
+  return {
+    ...state,
+    mode: "actual",
+    actual: { ...state.theoretical, setReqs, raidReqs: DEFAULT_TAB.raidReqs },
+  };
+}
+
 export interface BuilderTabs {
   /** The tab the controls show and edit. */
   mode: BuildsMode;

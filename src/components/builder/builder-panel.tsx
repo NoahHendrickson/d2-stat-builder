@@ -90,6 +90,7 @@ import {
   tabFromSaved,
   tabFromSnapshot,
   theorySnapshot,
+  theoryToBuilds,
   updateTabs,
   useBuilderTabs,
   useTabDerived,
@@ -1019,18 +1020,15 @@ export function BuilderPanel({
   // Read through a ref at click time so dragging stat sliders on Theoretical doesn't
   // recreate `getTheoryInputs` -> `savedTheoryBuilds` -> `buildsProps` on every frame.
   const theoryResolvedExotic = theoryResolved.exoticOption?.name ?? null;
-  const theorySetMap = theory.setMap;
+  const theorySetReqs = theory.setReqs;
   const theoryInputsRef = useLatest({
     classType,
     theoretical: tabs.theoretical,
     exotic: theoryResolvedExotic,
-    setMap: theorySetMap,
+    setReqs: theorySetReqs,
   });
   const getTheoryInputs = useCallback(() => {
-    const { classType: c, theoretical: t, exotic, setMap: sm } = theoryInputsRef.current;
-    const setReqs = Object.fromEntries(
-      Object.entries(t.setReqs).filter(([hash]) => sm.has(Number(hash))),
-    ) as Record<number, 2 | 4>;
+    const { classType: c, theoretical: t, exotic, setReqs } = theoryInputsRef.current;
     return { classType: c, builder: theorySnapshot({ ...t, setReqs }, exotic) };
   }, [theoryInputsRef]);
   const loadTheoryBuild = useCallback(
@@ -1067,6 +1065,20 @@ export function BuilderPanel({
     },
     [armory, manifest, classType, classes, poolOptions, onClassChange, setTabs],
   );
+  // "Use in Builds" on a Theoretical card whose pieces are all owned: Builds takes the
+  // Theoretical selections (theoryToBuilds) and opens, and its search runs on them.
+  // Nothing is saved or equipped. It starts Builds over, so, as with Reset on Stats, a
+  // linked loadout is unlinked: its Update would otherwise overwrite that loadout with
+  // this build. Power matters goes off (owner's call): Theoretical ignores it, and its
+  // power range or a pinned Dreamer's Bond could keep the owned build off Builds. A
+  // restored Builds exotic still waiting for the exotics list would overwrite the copied
+  // one, so it's dropped.
+  const transferToBuilds = useCallback(() => {
+    pendingExoticName.current = undefined;
+    setOptimizingLoadout(null);
+    setTabs((t) => theoryToBuilds(t, theorySetReqs));
+    setPowerRange((r) => (r.enabled ? { ...r, enabled: false } : r));
+  }, [setTabs, theorySetReqs]);
   // On Theoretical only, and only against the live profile: the cached one may lack a
   // newly acquired exotic.
   const savedTheoryBuilds = useMemo(
@@ -1218,6 +1230,7 @@ export function BuilderPanel({
       onModeChange: tabs.setMode,
       theory,
       savedTheoryBuilds,
+      onUseInBuilds: transferToBuilds,
       ready: searchReady,
       provisional,
       showLoading,
@@ -1255,6 +1268,7 @@ export function BuilderPanel({
       tabs.setMode,
       theory,
       savedTheoryBuilds,
+      transferToBuilds,
       searchReady,
       provisional,
       showLoading,

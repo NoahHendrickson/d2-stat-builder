@@ -32,6 +32,11 @@ export interface TheoryBuilds {
   /** Every set the class can wear, owned or not (empty while the tab is closed). */
   sets: ArmorSetInfo[];
   setMap: Map<number, ArmorSetInfo>;
+  /**
+   * The set bonuses the search uses: the tab's, limited to the sets in its list (empty
+   * while the tab is closed). Saving a build and Use in Builds take these.
+   */
+  setReqs: Record<number, 2 | 4>;
   /** A set's own item art per slot, for this class. */
   getSlotIcons: (setHash: number) => SetSlotIcons;
   /** The theoretical maxima for the stat sliders. */
@@ -96,12 +101,17 @@ export function useTheoryBuilds({
     [active, manifest, classType, pool],
   );
   const setMap = useMemo(() => new Map(sets.map((s) => [s.setHash, s])), [sets]);
+  const listedSetReqs = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(setReqs).filter(([h]) => setMap.has(Number(h))),
+      ) as Record<number, 2 | 4>,
+    [setReqs, setMap],
+  );
   const setRequirements = useMemo(
     () =>
-      Object.entries(setReqs)
-        .filter(([h]) => setMap.has(Number(h)))
-        .map(([setHash, count]) => ({ setHash: Number(setHash), count })),
-    [setReqs, setMap],
+      Object.entries(listedSetReqs).map(([setHash, count]) => ({ setHash: Number(setHash), count })),
+    [listedSetReqs],
   );
 
   const owned = useMemo(
@@ -130,9 +140,9 @@ export function useTheoryBuilds({
       active && searchReady && archetypes.length
         ? {
             archetypes,
-            // With no exotic or set picked the cards are a plain list of rolls to farm,
-            // so owned pieces aren't seated.
-            owned: exoticChoice.exotic || setRequirements.length ? owned : [],
+            // Owned pieces are seated even with only stat targets picked, so a card can
+            // show it's fully owned and offer "Use in Builds".
+            owned,
             minimums: targets,
             mods: { major, minor: MAX_MODS - major },
             fragmentBonus,
@@ -171,7 +181,17 @@ export function useTheoryBuilds({
   const getSlotIcons = useSetSlotIcons(manifest, classType);
 
   return useMemo(
-    () => ({ state, sets, setMap, getSlotIcons, ceilings, exoticDisplay, empty, classType }),
-    [state, sets, setMap, getSlotIcons, ceilings, exoticDisplay, empty, classType],
+    () => ({
+      state,
+      sets,
+      setMap,
+      setReqs: listedSetReqs,
+      getSlotIcons,
+      ceilings,
+      exoticDisplay,
+      empty,
+      classType,
+    }),
+    [state, sets, setMap, listedSetReqs, getSlotIcons, ceilings, exoticDisplay, empty, classType],
   );
 }

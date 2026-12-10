@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo, type MouseEvent } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
 import {
@@ -19,6 +19,7 @@ import {
   TuningName,
 } from "@/components/builder/roll-card";
 import { FarmArmorButton } from "@/components/builder/farm-armor-button";
+import { Button } from "@/components/ui/button";
 import { TheorySummaryCard } from "@/components/builder/theory-summary-card";
 import type { TheoryExoticDisplay } from "@/components/builder/use-theory-builds";
 import type { ArmorPiece } from "@/lib/armory/normalize";
@@ -35,7 +36,9 @@ import {
 } from "@/lib/armory/stats";
 import { sortTheoryRecipes, type TheorySortState } from "@/lib/builder/sort-theory";
 import type { TheoryPiece, TheoryRecipe } from "@/lib/optimizer/theory";
+import { ownsEveryPiece } from "@/lib/optimizer/theory/owned";
 import type { TheoryBuildState } from "@/lib/optimizer/use-theory-build";
+import { nearestScrollPort } from "@/lib/scroll-port";
 import { useEntrance } from "@/lib/use-entrance";
 import { cn } from "@/lib/utils";
 
@@ -131,6 +134,8 @@ const TheoryRow = memo(function TheoryRow({
   statIcons,
   classType,
   farming,
+  transfer,
+  onTransfer,
 }: {
   recipe: TheoryRecipe;
   exotic: TheoryExoticDisplay | null;
@@ -139,6 +144,13 @@ const TheoryRow = memo(function TheoryRow({
   statIcons: StatIconMap;
   classType: number | null;
   farming: ArmorFarming | null;
+  /**
+   * The card's Use in Builds button: none (a piece is left to farm), or shown and
+   * "busy" while a newer search runs, since this card may not match the selections
+   * the button would copy.
+   */
+  transfer: "ready" | "busy" | null;
+  onTransfer: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const farm = recipe.pieces.length - recipe.owned;
   // No exotic, set or owned piece: the card is just five rolls, in no particular slots.
@@ -175,7 +187,21 @@ const TheoryRow = memo(function TheoryRow({
           </>
         )
       }
-      footer={<ModList mods={recipe.mods} icons={statIcons} />}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ModList mods={recipe.mods} icons={statIcons} />
+          {transfer && (
+            <Button
+              variant="emphatic"
+              disabled={transfer === "busy"}
+              onClick={onTransfer}
+              title="Open Builds with these stat targets, exotic, set bonuses and fragments"
+            >
+              Use in Builds
+            </Button>
+          )}
+        </div>
+      }
     >
       {recipe.pieces.map((piece) => (
         <PieceLine
@@ -204,6 +230,7 @@ export function TheoryResults({
   statIcons,
   sort,
   classType,
+  onUseInBuilds,
 }: {
   state: TheoryBuildState;
   /** No target, exotic or set bonus picked yet: prompt for one instead of listing rolls. */
@@ -215,8 +242,19 @@ export function TheoryResults({
   statIcons: StatIconMap;
   sort: TheorySortState;
   classType: number | null;
+  /** Copy Theoretical's selections into Builds: the button on fully owned cards (ownsEveryPiece). */
+  onUseInBuilds: () => void;
 }) {
   const farming = useArmorFarming();
+  // Builds opens at its top, not wherever the card sat in this list.
+  const transferToBuilds = useCallback(
+    (e: MouseEvent<HTMLButtonElement>) => {
+      const port = nearestScrollPort(e.currentTarget);
+      onUseInBuilds();
+      port.scrollTo({ top: 0 });
+    },
+    [onUseInBuilds],
+  );
   const recipes = state.result?.recipes ?? NO_RECIPES;
   const close = state.result?.close ?? NO_RECIPES;
   const sorted = useMemo(() => sortTheoryRecipes(recipes, sort), [recipes, sort]);
@@ -232,6 +270,8 @@ export function TheoryResults({
       statIcons={statIcons}
       classType={classType}
       farming={farming}
+      transfer={ownsEveryPiece(recipe) ? (state.running ? "busy" : "ready") : null}
+      onTransfer={transferToBuilds}
     />
   );
   // Builds that just miss, listed under the ones that make it (or in their place).
