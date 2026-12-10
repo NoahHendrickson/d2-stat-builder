@@ -15,6 +15,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-10",
     changes: [
       "Loadouts: applying an activity set puts the right armor mods on each slot when slots share armor, even when a piece is near its energy limit.",
+      "Loadouts: Optimize on a loadout imported from in-game or saved from Equipped now sets its stats as the targets.",
     ],
   },
   {

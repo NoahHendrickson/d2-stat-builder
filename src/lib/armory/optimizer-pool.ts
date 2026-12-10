@@ -57,6 +57,22 @@ export function inDefaultOptimizerPool(piece: PoolPiece, opts: PoolOptions): boo
 }
 
 /**
+ * The pool options that `pieces` need, beyond the defaults, for each of them to be in
+ * the pool (legacy exotics are in by default; FotL masks never are).
+ */
+export function poolOptionsFor(
+  pieces: readonly PoolPiece[],
+): Pick<PoolOptions, "lowerTierArmor" | "legacyArmor"> {
+  const out = { lowerTierArmor: false, legacyArmor: false };
+  for (const p of pieces) {
+    if (p.isFestivalMask || p.tunedStat !== undefined || p.isExotic) continue;
+    if (p.archetype !== undefined) out.lowerTierArmor = true;
+    else out.legacyArmor = true;
+  }
+  return out;
+}
+
+/**
  * Per-slot candidates in ARMOR_SLOTS order: `classItemPieces` as given (Spirit-filtered
  * or Dreamer's-pinned), helmets via helmetCandidates, everything else from `pool`.
  */

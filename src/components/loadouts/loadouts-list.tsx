@@ -450,11 +450,13 @@ export function LoadoutsList({
         "DestinyInventoryItemDefinition",
         saved.loadout.parameters.exoticArmorHash,
       )?.displayProperties?.name;
+      const resolved = resolveLoadout(saved.loadout, pieceMap, manifest);
       replaceSelections(
         selectionsForLoadout(saved, loadSelections(), {
           statHashToIndex: STAT_HASH_TO_INDEX,
           exoticName,
-          subclass: resolveLoadout(saved.loadout, pieceMap, manifest).subclass,
+          subclass: resolved.subclass,
+          pieces: resolved.armor.flatMap((a) => (a.piece ? [a.piece] : [])),
           major: countMajorStatMods(saved.loadout.parameters.mods, (hash) =>
             isMajorStatMod(manifest.def("DestinyInventoryItemDefinition", hash)),
           ),
