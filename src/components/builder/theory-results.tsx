@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo, type MouseEvent } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { CheckmarkCircle02Icon } from "@hugeicons/core-free-icons";
 import {
@@ -19,7 +19,6 @@ import {
   TuningName,
 } from "@/components/builder/roll-card";
 import { FarmArmorButton } from "@/components/builder/farm-armor-button";
-import { ownsEveryPiece } from "@/components/builder/use-builder-tabs";
 import { Button } from "@/components/ui/button";
 import { TheorySummaryCard } from "@/components/builder/theory-summary-card";
 import type { TheoryExoticDisplay } from "@/components/builder/use-theory-builds";
@@ -37,6 +36,7 @@ import {
 } from "@/lib/armory/stats";
 import { sortTheoryRecipes, type TheorySortState } from "@/lib/builder/sort-theory";
 import type { TheoryPiece, TheoryRecipe } from "@/lib/optimizer/theory";
+import { ownsEveryPiece } from "@/lib/optimizer/theory/owned";
 import type { TheoryBuildState } from "@/lib/optimizer/use-theory-build";
 import { nearestScrollPort } from "@/lib/scroll-port";
 import { useEntrance } from "@/lib/use-entrance";
@@ -134,8 +134,8 @@ const TheoryRow = memo(function TheoryRow({
   statIcons,
   classType,
   farming,
-  onUseInBuilds,
-  searching,
+  transfer,
+  onTransfer,
 }: {
   recipe: TheoryRecipe;
   exotic: TheoryExoticDisplay | null;
@@ -144,9 +144,13 @@ const TheoryRow = memo(function TheoryRow({
   statIcons: StatIconMap;
   classType: number | null;
   farming: ArmorFarming | null;
-  onUseInBuilds?: () => void;
-  /** A newer search is running: this card may not match the selections Use in Builds would copy. */
-  searching: boolean;
+  /**
+   * The card's Use in Builds button: none (a piece is left to farm), or shown and
+   * "busy" while a newer search runs, since this card may not match the selections
+   * the button would copy.
+   */
+  transfer: "ready" | "busy" | null;
+  onTransfer: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const farm = recipe.pieces.length - recipe.owned;
   // No exotic, set or owned piece: the card is just five rolls, in no particular slots.
@@ -184,27 +188,19 @@ const TheoryRow = memo(function TheoryRow({
         )
       }
       footer={
-        onUseInBuilds && ownsEveryPiece(recipe) ? (
-          // Every piece is owned, so Builds can make this: hand it the selections.
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <ModList mods={recipe.mods} icons={statIcons} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ModList mods={recipe.mods} icons={statIcons} />
+          {transfer && (
             <Button
               variant="emphatic"
-              disabled={searching}
-              onClick={(e) => {
-                // Builds opens at its top, not wherever this card sat in the list.
-                const port = nearestScrollPort(e.currentTarget);
-                onUseInBuilds();
-                port.scrollTo({ top: 0 });
-              }}
+              disabled={transfer === "busy"}
+              onClick={onTransfer}
               title="Open Builds with these stat targets, exotic, set bonuses and fragments"
             >
               Use in Builds
             </Button>
-          </div>
-        ) : (
-          <ModList mods={recipe.mods} icons={statIcons} />
-        )
+          )}
+        </div>
       }
     >
       {recipe.pieces.map((piece) => (
@@ -246,10 +242,19 @@ export function TheoryResults({
   statIcons: StatIconMap;
   sort: TheorySortState;
   classType: number | null;
-  /** Shown on cards with every piece owned (see ownsEveryPiece). */
-  onUseInBuilds?: () => void;
+  /** Copy Theoretical's selections into Builds: the button on fully owned cards (ownsEveryPiece). */
+  onUseInBuilds: () => void;
 }) {
   const farming = useArmorFarming();
+  // Builds opens at its top, not wherever the card sat in this list.
+  const transferToBuilds = useCallback(
+    (e: MouseEvent<HTMLButtonElement>) => {
+      const port = nearestScrollPort(e.currentTarget);
+      onUseInBuilds();
+      port.scrollTo({ top: 0 });
+    },
+    [onUseInBuilds],
+  );
   const recipes = state.result?.recipes ?? NO_RECIPES;
   const close = state.result?.close ?? NO_RECIPES;
   const sorted = useMemo(() => sortTheoryRecipes(recipes, sort), [recipes, sort]);
@@ -265,8 +270,8 @@ export function TheoryResults({
       statIcons={statIcons}
       classType={classType}
       farming={farming}
-      onUseInBuilds={onUseInBuilds}
-      searching={state.running}
+      transfer={ownsEveryPiece(recipe) ? (state.running ? "busy" : "ready") : null}
+      onTransfer={transferToBuilds}
     />
   );
   // Builds that just miss, listed under the ones that make it (or in their place).

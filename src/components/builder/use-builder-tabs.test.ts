@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { TheoryRecipe } from "@/lib/optimizer/theory";
 import {
   clearClassBound,
   DEFAULT_TAB,
-  ownsEveryPiece,
   setTabField,
   tabFromSnapshot,
   theorySnapshot,
@@ -110,51 +108,30 @@ describe("theoryToBuilds", () => {
   const before: BuilderTabs = { mode: "theoretical", actual: picked, theoretical: theory };
 
   it("copies every Theoretical selection into Builds and opens it", () => {
-    const after = theoryToBuilds(before, () => true);
+    const after = theoryToBuilds(before, theory.setReqs);
     expect(after.mode).toBe("actual");
     expect(after.actual).toEqual({ ...theory, raidReqs: {} });
     expect(after.actual.fragSel.Void).toEqual(new Set([3]));
   });
 
   it("leaves Theoretical as it is", () => {
-    expect(theoryToBuilds(before, () => true).theoretical).toBe(theory);
+    expect(theoryToBuilds(before, theory.setReqs).theoretical).toBe(theory);
   });
 
   it("clears the Builds-only legacy raid requirements", () => {
     expect(picked.raidReqs).toEqual({ dsc: 2 });
-    expect(theoryToBuilds(before, () => true).actual.raidReqs).toEqual({});
+    expect(theoryToBuilds(before, theory.setReqs).actual.raidReqs).toEqual({});
   });
 
-  it("keeps only the set bonuses Theoretical searches with", () => {
-    expect(theoryToBuilds(before, (h) => h === 22).actual.setReqs).toEqual({ 22: 2 });
+  it("takes the set bonuses Theoretical searches with, not its raw ones", () => {
+    expect(theoryToBuilds(before, { 22: 2 }).actual.setReqs).toEqual({ 22: 2 });
   });
 
   it("clears a Builds pick that Theoretical doesn't have", () => {
-    const after = theoryToBuilds({ ...before, theoretical: DEFAULT_TAB }, () => true);
+    const after = theoryToBuilds({ ...before, theoretical: DEFAULT_TAB }, DEFAULT_TAB.setReqs);
     expect(after.actual.exoticName).toBeNull();
     expect(after.actual.exoticPerks).toEqual([null, null]);
     expect(after.actual.setReqs).toEqual({});
     expect(after.actual.targets).toEqual(DEFAULT_TAB.targets);
-  });
-});
-
-describe("ownsEveryPiece", () => {
-  const pieces = Array.from({ length: 5 }, () => ({})) as TheoryRecipe["pieces"];
-
-  it("is true for an exact build with all five owned", () => {
-    expect(ownsEveryPiece({ owned: 5, pieces })).toBe(true);
-  });
-
-  it("is false while a piece is left to farm", () => {
-    expect(ownsEveryPiece({ owned: 4, pieces })).toBe(false);
-    expect(ownsEveryPiece({ owned: 0, pieces })).toBe(false);
-  });
-
-  it("is false for a close build, which misses the targets", () => {
-    expect(ownsEveryPiece({ owned: 5, pieces, short: [5, 0, 0, 0, 0, 0] })).toBe(false);
-  });
-
-  it("is false with no pieces", () => {
-    expect(ownsEveryPiece({ owned: 0, pieces: [] })).toBe(false);
   });
 });

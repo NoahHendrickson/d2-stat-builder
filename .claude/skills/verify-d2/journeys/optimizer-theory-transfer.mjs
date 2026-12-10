@@ -1,6 +1,7 @@
 // "Use in Builds" (opt-theory-transfer): a Theoretical card with all five pieces owned has
 // the button; clicking it copies the Theoretical selections into Builds and opens it.
-// Cards with a piece left to farm, and close builds, have none. See features/optimizer.md.
+// Cards with a piece left to farm, and close builds, have none. It also ends a loadout link
+// and turns Power matters off. See features/optimizer.md.
 const ARMOR_BUCKETS = new Set([3448274439, 3551918588, 14239492, 20886954, 1585787867]);
 const H = { weapons: 2996146975, health: 392767087, class: 1943323491, grenade: 1735777505, super: 144602215, melee: 4244567218 };
 
@@ -22,11 +23,29 @@ export const meta = {
     }
     return profile;
   },
+  // A saved Hunter loadout to Optimize, so Builds starts linked to it.
+  seed: (profile) => {
+    const hunter = Object.values(profile.characters.data).find((c) => c.classType === 1).characterId;
+    const armor = profile.characterEquipment.data[hunter].items.filter((i) => ARMOR_BUCKETS.has(i.bucketHash));
+    return {
+      loadouts: [{
+        id: "11111111-1111-4111-8111-111111111111", createdAt: 1760000000000, updatedAt: 1760000000000, version: 1,
+        loadout: {
+          id: "dim-11111111", name: "Raid build", classType: 1,
+          equipped: armor.map((i) => ({ hash: i.itemHash, id: i.itemInstanceId })),
+          unequipped: [],
+          parameters: { mods: [], assumeArmorMasterwork: 3, statConstraints: [] },
+        },
+      }],
+    };
+  },
 };
 
 const THEORY_TAB = { role: "tab", name: "Theoretical Builds" };
 const BUILDS_TAB = { role: "tab", name: "Builds" };
 const USE = { role: "button", name: "Use in Builds" };
+const LINKED = { role: "note", name: /^Linked loadout/ };
+const POWER = { role: "checkbox", name: /^Power matters/ };
 const target = (stat) => ({ role: "spinbutton", name: `${stat} target value` });
 
 export default async function ({ page, app, step, shot, expect, log }) {
@@ -36,10 +55,16 @@ export default async function ({ page, app, step, shot, expect, log }) {
     await page.waitFor(async () => (await page.value(target(stat))) === String(v));
   };
 
-  await step("opt-theory-transfer: Builds has its own pick first", async () => {
-    await app.open("/");
+  await step("opt-theory-transfer: Builds has its own picks first", async () => {
+    await app.open("/loadouts");
+    await page.click({ role: "button", name: "Actions for Raid build" });
+    await page.click({ role: "menuitem", name: "Optimize" });
+    await page.waitFor(LINKED, { timeout: 60000 });
     await setTarget("Grenade", 50);
     expect((await page.value(target("Grenade"))) === "50", "Builds starts with Grenade 50");
+    await page.click(POWER);
+    await page.waitFor(async () => (await page.attr(POWER, "aria-checked")) === "true");
+    expect(await page.exists(LINKED), "Builds is linked to Raid build, with Power matters on");
   });
 
   await step("opt-theory-transfer: only fully owned cards offer it", async () => {
@@ -70,6 +95,8 @@ export default async function ({ page, app, step, shot, expect, log }) {
     expect((await page.value(target("Health"))) === "100", "Builds now has Health 100");
     expect((await page.value(target("Melee"))) === "100", "and Melee 100");
     expect((await page.value(target("Grenade"))) === "0", "and Builds' own Grenade 50 is replaced");
+    expect(!(await page.exists(LINKED)), "the link to Raid build is gone");
+    expect((await page.attr(POWER, "aria-checked")) === "false", "Power matters is off");
     await page.waitFor({ role: "progressbar", name: "Search progress" }, { gone: true, timeout: 60000 });
     await page.waitFor(async () => (await page.count({ role: "button", name: /Health \d+ Melee \d+/ })) > 0, { timeout: 60000 });
     const cards = await page.findAll({ role: "button", name: /Health \d+ Melee \d+/ });
