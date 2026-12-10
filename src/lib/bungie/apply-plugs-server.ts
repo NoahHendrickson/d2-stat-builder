@@ -115,6 +115,7 @@ function compactLiveItem(item: LiveItem): LiveItem {
       ...(s.isEnabled !== undefined ? { isEnabled: s.isEnabled } : {}),
     })),
     ...(item.energy ? { energy: item.energy } : {}),
+    ...(item.confirmed ? { confirmed: true as const } : {}),
   };
 }
 
@@ -287,13 +288,28 @@ export async function readApplyLiveData(params: {
   return { live, protectedPlugs };
 }
 
+/** DestinyFailedPlugInsertionRules: the mod can't go in, usually for want of armor energy. */
+const PLUG_RULES_FAILED = 1676;
+
+/** `item` without the `confirmed` mark: part of it may be out of date. */
+function unconfirmed(item: LiveItem): LiveItem {
+  if (!item.confirmed) return item;
+  const out = { ...item };
+  delete out.confirmed;
+  return out;
+}
+
 /**
  * Plan and run the socket targets after equipping, given what the equips did (`equip`).
- * Inserts on an item whose equip failed are reported as skipped, not attempted; so is
- * fashion on a piece the character no longer wears (a piece equipped by this request
- * counts as worn, in case the read lags the equip). Every item is read, so plugs already
- * in place are reported in place even on a skipped one. Outcomes come back (and through
- * `onOutcome`, as each settles) in plan order: one per planned insert.
+ * Each item is planned from `targets.known` when the client has a confirmed state for it
+ * (an activity-set run's earlier slots), else from its live read. Inserts on an item
+ * whose equip failed are reported as skipped, not attempted; so is fashion on a piece
+ * the character no longer wears (a piece equipped by this request counts as worn, in
+ * case the read lags the equip). Every item is read, so plugs already in place are
+ * reported in place even on a skipped one. An armor insert refused for energy (1676) is
+ * tried once more after the piece's later inserts, if any of them went in: a plan made
+ * from a lagging read can free the energy too late. Outcomes come back in plan order,
+ * one per planned insert, and through `onOutcome` as each settles.
  */
 export async function applyPlugTargets({
   targets,
@@ -320,12 +336,18 @@ export async function applyPlugTargets({
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
   const { live, protectedPlugs } =
     liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
+  const known = targets.known ?? {};
   const finalLive = new Map<string, LiveItem>(live);
+  for (const [id, item] of Object.entries(known)) finalLive.set(id, { ...item, confirmed: true });
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
-  const liveItem = (id: string) => {
-    const item = live.get(id);
-    return item && equipped.has(id) ? { ...item, worn: true } : item;
+  /** What the plan starts from: the run's confirmed state when there is one, else the read. */
+  const liveItem = (id: string): LiveItem | undefined => {
+    const read = live.get(id);
+    const item = known[id] ?? read;
+    if (!item) return undefined;
+    const worn = equipped.has(id) ? true : read?.worn;
+    return worn === undefined ? item : { ...item, worn };
   };
   const plan = planFromLive(targets, liveItem, protectedPlugs);
   onPlanned?.(plan);
@@ -338,52 +360,64 @@ export async function applyPlugTargets({
   };
 
   const insert = plugInserter(inserter);
+  /** Armor energy `prev` uses once `plug` replaces what its socket holds. */
+  const energyAfter = (prev: LiveItem & { energy: NonNullable<LiveItem["energy"]> }, plug: PlannedPlug) => {
+    const prevHash = prev.sockets[plug.socketIndex]?.plugHash ?? 0;
+    const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
+    return { ...prev.energy, used: Math.max(0, Math.min(prev.energy.capacity, prev.energy.used + delta)) };
+  };
   /**
-   * Record the latest confirmed live item state after a successful insert.
-   * For armor mods, never pair updated sockets with stale energy: if Bungie omitted
-   * instance energy (or answered 1679 when our snapshot differed), re-read the item or
-   * adjust energy by the known plug cost delta.
+   * Record the item's state once `plug` is in. Never pair updated sockets with stale
+   * energy: when Bungie leaves energy out, work it out from the plug's cost if the last
+   * state was confirmed, else re-read the item. A state is confirmed only when it comes
+   * from the insert's own answer (or exactly from a confirmed one); a re-read or a 1679
+   * that the last state didn't expect leaves it unconfirmed, so it isn't sent back as known.
    */
-  const recordLive = async (plug: PlannedPlug, updated?: LiveItem) => {
-    const prev = finalLive.get(plug.itemInstanceId);
+  const recordLive = async (plug: PlannedPlug, checked: { by: CheckedBy; item?: LiveItem }) => {
+    const id = plug.itemInstanceId;
+    const prev = finalLive.get(id);
+    const updated = checked.item;
+    const fromInsert = checked.by === "response";
     if (updated) {
       if (updated.energy || !prev?.energy) {
-        finalLive.set(plug.itemInstanceId, updated);
+        const exact = fromInsert && (updated.energy !== undefined || plug.kind !== "armor");
+        finalLive.set(id, exact ? { ...updated, confirmed: true } : updated);
         return;
       }
       if (plug.kind !== "armor") {
-        finalLive.set(plug.itemInstanceId, { ...updated, energy: prev.energy });
+        // The energy is carried over, so it is only as sure as the last state.
+        const exact = fromInsert && prev.confirmed;
+        finalLive.set(id, { ...updated, energy: prev.energy, ...(exact ? { confirmed: true as const } : {}) });
         return;
       }
-      const fresh = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
+      if (fromInsert && prev.confirmed) {
+        finalLive.set(id, { ...updated, energy: energyAfter({ ...prev, energy: prev.energy }, plug), confirmed: true });
+        return;
+      }
+      const fresh = (await read([id])).get(id);
       if (fresh?.energy) {
-        finalLive.set(plug.itemInstanceId, fresh);
+        finalLive.set(id, fresh);
         return;
       }
-      const prevHash = prev.sockets[plug.socketIndex]?.plugHash ?? 0;
-      const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
-      const used = Math.max(0, Math.min(prev.energy.capacity, prev.energy.used + delta));
-      finalLive.set(plug.itemInstanceId, { ...updated, energy: { ...prev.energy, used } });
+      finalLive.set(id, { ...updated, energy: energyAfter({ ...prev, energy: prev.energy }, plug) });
       return;
     }
     if (!prev) return;
-    const prevHash = prev.sockets[plug.socketIndex]?.plugHash ?? 0;
-    if (plug.kind === "armor" && prev.energy && prevHash !== plug.plugItemHash) {
-      const fresh = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
-      if (fresh?.energy) {
-        finalLive.set(plug.itemInstanceId, fresh);
-        return;
-      }
-      const sockets = [...prev.sockets];
-      sockets[plug.socketIndex] = { ...sockets[plug.socketIndex], plugHash: plug.plugItemHash };
-      const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
-      const used = Math.max(0, Math.min(prev.energy.capacity, prev.energy.used + delta));
-      finalLive.set(plug.itemInstanceId, { ...prev, sockets, energy: { ...prev.energy, used } });
-      return;
-    }
+    // Bungie said the plug was already there.
+    if ((prev.sockets[plug.socketIndex]?.plugHash ?? 0) === plug.plugItemHash) return;
+    // The last state was out of date for this socket, so maybe for others too.
     const sockets = [...prev.sockets];
     sockets[plug.socketIndex] = { ...sockets[plug.socketIndex], plugHash: plug.plugItemHash };
-    finalLive.set(plug.itemInstanceId, { ...prev, sockets });
+    if (plug.kind === "armor" && prev.energy) {
+      const fresh = (await read([id])).get(id);
+      if (fresh?.energy) {
+        finalLive.set(id, fresh);
+        return;
+      }
+      finalLive.set(id, { ...unconfirmed(prev), sockets, energy: energyAfter({ ...prev, energy: prev.energy }, plug) });
+      return;
+    }
+    finalLive.set(id, { ...unconfirmed(prev), sockets });
   };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
@@ -398,19 +432,23 @@ export async function applyPlugTargets({
     return { inPlace: holds(item, plug), by: "reread", item };
   };
   const failed = (plug: PlugRequest, message: string): PlugResult => ({ ...plug, ok: false, message });
+  /** Inserts that went in, per item: whether a deferred one has a reason to go again. */
+  const landed = new Map<string, number>();
 
   /** Insert, check, and (once) retry one plug: done before the next, which may depend on it. */
   const attemptPlug = async (planned: PlannedPlug): Promise<PlugOutcome> => {
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
+    const settled = async (outcome: PlugOutcome, checked: { by: CheckedBy; item?: LiveItem }) => {
+      await recordLive(planned, checked);
+      landed.set(itemInstanceId, (landed.get(itemInstanceId) ?? 0) + 1);
+      return outcome;
+    };
     const first = await insert(plug, start);
     if (!first.ok) return { result: failed(plug, first.message), code: first.code, retried: false };
     const before = await check(plug, first);
-    if (before.inPlace) {
-      await recordLive(planned, before.item);
-      return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
-    }
+    if (before.inPlace) return settled({ result: { ...plug, ok: true }, retried: false, checkedBy: before.by }, before);
 
     const second = await insert(plug, start);
     if (!second.ok) {
@@ -419,28 +457,50 @@ export async function applyPlugTargets({
       return { result: failed(plug, message), code: second.code, retried: true, checkedBy: before.by };
     }
     const after = await check(plug, second);
-    if (after.inPlace) {
-      await recordLive(planned, after.item);
-      return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
-    }
+    if (after.inPlace) return settled({ result: { ...plug, ok: true }, retried: true, checkedBy: after.by }, after);
     const message = after.inPlace === false ? NOT_STUCK_MESSAGE : UNCHECKED_MESSAGE;
     return { result: failed(plug, message), retried: true, checkedBy: after.by };
   };
 
   const outcomes: PlugOutcome[] = [];
-  for (const planned of plan.plugs) {
+  const settle = (index: number, outcome: PlugOutcome) => {
+    outcomes[index] = outcome;
+    onOutcome?.(outcome);
+    onProgress?.({ phase: "result", result: outcome.result });
+  };
+  /** Armor inserts refused for energy, to try again once the piece's later inserts are in. */
+  const deferred: { index: number; planned: PlannedPlug; outcome: PlugOutcome; landed: number }[] = [];
+  const laterOnSameItem = (index: number) =>
+    plan.plugs.some((p, i) => i > index && p.itemInstanceId === plan.plugs[index].itemInstanceId && !skipMessage(p));
+  for (const [index, planned] of plan.plugs.entries()) {
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const message = skipMessage(planned);
-    let outcome: PlugOutcome;
-    if (message === undefined) outcome = await attemptPlug(planned);
-    else {
+    if (message !== undefined) {
       onProgress?.({ phase: "start", plug });
-      outcome = { result: failed(plug, message), retried: false, skipped: true };
+      settle(index, { result: failed(plug, message), retried: false, skipped: true });
+      continue;
     }
-    outcomes.push(outcome);
-    onOutcome?.(outcome);
-    onProgress?.({ phase: "result", result: outcome.result });
+    const outcome = await attemptPlug(planned);
+    if (
+      !outcome.result.ok &&
+      outcome.code === PLUG_RULES_FAILED &&
+      planned.kind === "armor" &&
+      laterOnSameItem(index)
+    ) {
+      deferred.push({ index, planned, outcome, landed: landed.get(itemInstanceId) ?? 0 });
+      continue;
+    }
+    settle(index, outcome);
+  }
+  for (const d of deferred) {
+    // Nothing else went in on the piece, so its energy is as it was: the answer would be too.
+    if ((landed.get(d.planned.itemInstanceId) ?? 0) === d.landed) {
+      settle(d.index, d.outcome);
+      continue;
+    }
+    const again = await attemptPlug(d.planned);
+    settle(d.index, { ...again, retried: true });
   }
   const items: Record<string, LiveItem> = {};
   for (const [id, item] of finalLive) items[id] = compactLiveItem(item);

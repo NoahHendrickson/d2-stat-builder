@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Armory } from "../armory/fetch";
 import { planSpares, planTransfers, type EquipItemState } from "../bungie/equip-plan";
 import {
+  confirmedSockets,
   socketsAfterApply,
   spotsAfterApply,
   withKnownSockets,
@@ -233,5 +234,17 @@ describe("a loadout planned after another one in the same run", () => {
       fragmentSockets: { 7: 401, 8: 402 },
     });
     expect(updated.characters[0].artifacts?.[0].perks).toEqual({ 0: 501, 1: 502 });
+  });
+});
+
+describe("confirmedSockets", () => {
+  test("keeps only the states Bungie confirmed, and the same map when that is all of them", () => {
+    const all = socketsAfterApply(new Map(), {
+      a: { sockets: [{ plugHash: 1 }], confirmed: true },
+      b: { sockets: [{ plugHash: 2 }] },
+    });
+    expect([...confirmedSockets(all).keys()]).toEqual(["a"]);
+    const only = confirmedSockets(all);
+    expect(confirmedSockets(only)).toBe(only);
   });
 });

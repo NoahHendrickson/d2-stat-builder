@@ -19,7 +19,10 @@ export interface GearSpot {
 /** Instance id → where the run left it. */
 export type KnownSpots = ReadonlyMap<string, GearSpot>;
 
-/** Instance id → live sockets and energy after the run last read or modified it. */
+/**
+ * Instance id → live sockets and energy after the run last read or modified it. Confirmed
+ * entries go to the server as `ApplyTargets.known`, which it plans from instead of GetItem.
+ */
 export type KnownSockets = ReadonlyMap<string, LiveItem>;
 
 /** `known`, plus everything one apply onto `characterId` moved. */
@@ -85,6 +88,12 @@ export function socketsAfterApply(
   const next = new Map(known);
   for (const [id, item] of entries) next.set(id, item);
   return next;
+}
+
+/** Only the states Bungie's own insert answers confirmed (see `LiveItem.confirmed`). */
+export function confirmedSockets(known: KnownSockets): KnownSockets {
+  const next = new Map([...known].filter(([, item]) => item.confirmed));
+  return next.size === known.size ? known : next;
 }
 
 function markEquipped<T extends { instanceId: string; equipped: boolean }>(

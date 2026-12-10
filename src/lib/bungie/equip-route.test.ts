@@ -65,6 +65,37 @@ describe("parseApplyTargets", () => {
     expect(parse({ items: [{ ...cosmetic, sockets: [{ index: 4, plug: -1 }] }] })).toBeNull();
   });
 
+  test("keeps known item states for targeted items, rebuilt and marked confirmed", () => {
+    const state = {
+      sockets: [{ plugHash: 11, isVisible: true, isEnabled: true, extra: 1 }, null, {}],
+      energy: { capacity: 10, used: 3 },
+      worn: true,
+    };
+    const t = parse({ items: [armor], known: { [armor.itemInstanceId]: state } });
+    expect(t?.known).toEqual({
+      [armor.itemInstanceId]: {
+        sockets: [{ plugHash: 11, isVisible: true, isEnabled: true }, {}, {}],
+        energy: { capacity: 10, used: 3 },
+        confirmed: true,
+      },
+    });
+    expect(parse({ items: [armor], known: {} })).toEqual({ items: [armor], costs: {} });
+  });
+
+  test("rejects known states that are malformed or name an item it doesn't target", () => {
+    const known = (state: unknown, id = armor.itemInstanceId) => parse({ items: [armor], known: { [id]: state } });
+    expect(known({ sockets: [] }, "6917529000000000009")).toBeNull();
+    expect(parse({ items: [armor], known: [] })).toBeNull();
+    expect(known(null)).toBeNull();
+    expect(known({})).toBeNull();
+    expect(known({ sockets: [{ plugHash: -1 }] })).toBeNull();
+    expect(known({ sockets: [{ isVisible: "yes" }] })).toBeNull();
+    expect(known({ sockets: [[]] })).toBeNull();
+    expect(known({ sockets: Array.from({ length: 65 }, () => ({})) })).toBeNull();
+    expect(known({ sockets: [], energy: { capacity: 10 } })).toBeNull();
+    expect(known({ sockets: [], energy: { capacity: 99, used: 1 } })).toBeNull();
+  });
+
   test("rejects malformed, oversized, or repeated items", () => {
     expect(parse(null)).toBeNull();
     expect(parse({ items: [{ ...armor, kind: "weapon" }] })).toBeNull();

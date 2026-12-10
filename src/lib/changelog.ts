@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-10",
+    changes: [
+      "Loadouts: applying an activity set puts the right armor mods on each slot when slots share armor, even when a piece is near its energy limit.",
+    ],
+  },
+  {
     date: "2026-12-09",
     changes: [
       "Stat optimizer: a Theoretical Builds card whose pieces you all own has Use in Builds, which opens Builds with the same targets, exotic, set bonuses, and fragments.",

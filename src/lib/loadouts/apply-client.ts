@@ -30,6 +30,7 @@ import { planFashionApply } from "./fashion-apply";
 import {
   NO_PROTECTED_PLUGS,
   planFromLive,
+  withKnownItems,
   type ApplyTargets,
   type LiveItem,
   type PlannedPlug,
@@ -92,6 +93,7 @@ export async function applySavedLoadout({
   queryClient,
   quiet,
   snapshot,
+  known,
 }: {
   saved: SavedLoadout;
   resolved: ResolvedLoadout;
@@ -108,6 +110,12 @@ export async function applySavedLoadout({
   quiet?: boolean;
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
+  /**
+   * Item states an activity-set run has from Bungie's answers to its earlier slots. The
+   * confirmed ones go with the targets, so the server plans from them rather than a
+   * GetItem read that may not show those slots' mods yet.
+   */
+  known?: ReadonlyMap<string, LiveItem>;
 }): Promise<ApplyOutcome | null> {
   if (snapshot && !resolved.actionable) {
     if (!quiet) toast.warning("Not saved in-game", `${saved.loadout.name} has armor that isn't in your inventory`);
@@ -198,7 +206,7 @@ export async function applySavedLoadout({
     skipped: plan.skipped,
     characterId: character.id,
     items,
-    targets,
+    targets: withKnownItems(targets, known),
     spares,
     snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,

@@ -110,6 +110,15 @@ export interface ApplyTargets {
    * finds on the live piece and to run inserts that free energy first. Absent = free.
    */
   costs: Record<number, number>;
+  /**
+   * Item states an activity-set run has confirmed since it started, by instance id: what
+   * Bungie's own answers to the run's earlier inserts showed (`LiveItem.confirmed`).
+   * GetItem can lag an insert by several seconds, so a slot planned from it right after
+   * the previous slot changed the same piece sees the old mods: it skips a socket that
+   * no longer holds its mod, or runs inserts in an order the real energy can't take.
+   * The run is the only thing changing its gear, so the plan starts from these instead.
+   */
+  known?: Record<string, LiveItem>;
 }
 
 /** For a plan without fashion, or the client's guess at one: nothing is protected. */
@@ -127,6 +136,11 @@ export interface LiveItem {
    * client's copy, or Bungie didn't say). Fashion on a piece that isn't is never sent.
    */
   worn?: boolean;
+  /**
+   * Straight from Bungie's answer to an insert (or worked out exactly from one), so it is
+   * newer than a GetItem read, which can lag. Only confirmed states go back as `known`.
+   */
+  confirmed?: true;
 }
 
 /** An insert the server will make, with what the socket holds before it. */
@@ -342,6 +356,23 @@ export function planFromLive(
   }
   const { using, ...plan } = out;
   return { ...plan, plugs: [...plan.plugs, ...using] };
+}
+
+/**
+ * `targets` with the confirmed states in `known` for the items it targets attached as
+ * `targets.known`; unchanged when there are none.
+ */
+export function withKnownItems(
+  targets: ApplyTargets,
+  known: ReadonlyMap<string, LiveItem> | undefined,
+): ApplyTargets {
+  if (!known || known.size === 0) return targets;
+  const out: Record<string, LiveItem> = {};
+  for (const { itemInstanceId: id } of targets.items) {
+    const item = known.get(id);
+    if (item?.confirmed) out[id] = item;
+  }
+  return Object.keys(out).length > 0 ? { ...targets, known: out } : targets;
 }
 
 /**

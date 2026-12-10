@@ -181,6 +181,37 @@ describe("runActivitySet", () => {
     expect(refreshArmory).toHaveBeenCalledTimes(2);
   });
 
+  test("hands each slot the sockets Bungie confirmed earlier in the run, even after a slot fails", async () => {
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    applySavedLoadout.mockResolvedValueOnce({
+      plan: {},
+      equip: [{ itemInstanceId: "boots", ok: true }],
+      plugs: [{ itemInstanceId: "boots", socketIndex: 1, plugItemHash: 7, ok: false, message: "No room" }],
+      inPlace: [],
+      items: {
+        boots: { sockets: [{ plugHash: 99 }], energy: { capacity: 10, used: 3 }, confirmed: true },
+        helmet: { sockets: [{ plugHash: 5 }] },
+      },
+    });
+    await runActivitySet({
+      set,
+      loadouts,
+      armory: lagging,
+      refreshArmory: refreshArmory as never,
+      manifest: {} as Manifest,
+      queryClient: {} as QueryClient,
+      forceAll: false,
+    });
+    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+    const arg = (call: number) =>
+      applySavedLoadout.mock.calls[call][0] as { known: ReadonlyMap<string, unknown>; armory: Armory["pieces"] };
+    expect(arg(0).known.size).toBe(0);
+    // The failed slot re-read the profile; Bungie's answers still win over it.
+    expect([...arg(1).known.keys()]).toEqual(["boots"]);
+    expect(arg(1).armory[0].armorSockets?.[0].plugHash).toBe(99);
+    expect(arg(1).armory[0]).toMatchObject({ energy: { capacity: 10, used: 3 } });
+  });
+
   test("skips exact slots, relabels label-only slots, and equips the skipped last slot at the end", async () => {
     const three: ActivitySet = {
       ...set,
