@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 vi.mock("./session", () => ({ clearSession: vi.fn() }));
-const { parseApplyTargets, parseEquipItems } = await import("./equip-route");
+const { parseApplyTargets, parseEquipItems, parseKnownItems } = await import("./equip-route");
 
 describe("parseEquipItems", () => {
   const item = (slot: unknown) => [{ itemInstanceId: "6917529000000000001", itemHash: 1, location: "vault", slot }];
@@ -85,5 +85,39 @@ describe("parseApplyTargets", () => {
     expect(parse({ items: [armor], costs: { 10: 99 } })).toBeNull();
     expect(parse({ items: [armor], costs: { abc: 1 } })).toBeNull();
     expect(parse({ items: [armor], costs: [1, 2] })).toBeNull();
+  });
+});
+
+describe("parseKnownItems", () => {
+  const ID = "6917529000000000001";
+  const targeted = new Set([ID]);
+  const known = (state: unknown, id = ID) => parseKnownItems({ [id]: state }, targeted);
+
+  test("keeps states of targeted items, rebuilt field by field", () => {
+    const state = {
+      sockets: [{ plugHash: 11, isVisible: true, isEnabled: true, extra: 1 }, null, {}],
+      energy: { capacity: 10, used: 3 },
+      worn: true,
+      confirmed: true,
+    };
+    expect(known(state)).toEqual({
+      [ID]: { sockets: [{ plugHash: 11, isVisible: true, isEnabled: true }, {}, {}], energy: { capacity: 10, used: 3 } },
+    });
+    expect(parseKnownItems(undefined, targeted)).toBeUndefined();
+    expect(parseKnownItems({}, targeted)).toBeUndefined();
+  });
+
+  test("rejects states that are malformed, impossible, or name an untargeted item", () => {
+    expect(known({ sockets: [] }, "6917529000000000009")).toBeNull();
+    expect(parseKnownItems([], targeted)).toBeNull();
+    expect(known(null)).toBeNull();
+    expect(known({})).toBeNull();
+    expect(known({ sockets: [{ plugHash: -1 }] })).toBeNull();
+    expect(known({ sockets: [{ isVisible: "yes" }] })).toBeNull();
+    expect(known({ sockets: [[]] })).toBeNull();
+    expect(known({ sockets: Array.from({ length: 65 }, () => ({})) })).toBeNull();
+    expect(known({ sockets: [], energy: { capacity: 10 } })).toBeNull();
+    expect(known({ sockets: [], energy: { capacity: 99, used: 1 } })).toBeNull();
+    expect(known({ sockets: [], energy: { capacity: 5, used: 12 } })).toBeNull();
   });
 });

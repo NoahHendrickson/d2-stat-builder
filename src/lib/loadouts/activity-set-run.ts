@@ -27,6 +27,7 @@ import {
   slotSnapshotLanded,
 } from "./ingame-save";
 import {
+  confirmedSockets,
   socketsAfterApply,
   spotsAfterApply,
   withKnownSockets,
@@ -310,6 +311,7 @@ async function run(
         queryClient,
         quiet: true,
         snapshot: choice,
+        known: knownSockets,
       });
       recordSlotWrite(set.characterId);
       if (outcome) {
@@ -364,8 +366,11 @@ async function run(
       if (!cleanSlot && !last) {
         baseArmory = await freshArmory(refreshArmory, 0, current);
         known = new Map();
-        knownSockets = new Map();
-        current = baseArmory;
+        // Bungie's own answers still hold when the slot reported where it left its items;
+        // the profile just read can lag them. A slot that ended without saying (an error
+        // mid-stream) may have changed any of them, so none are trusted.
+        knownSockets = outcome?.items ? confirmedSockets(knownSockets) : new Map();
+        current = withKnownSockets(baseArmory, knownSockets, manifest);
       }
     }
 
@@ -410,6 +415,7 @@ async function run(
           manifest,
           queryClient,
           quiet: true,
+          known: knownSockets,
         });
         if (!outcome || !fullyApplied(outcome)) {
           lastEquipFailure = `Couldn't equip slot ${lastRunnable.index + 1}`;

@@ -127,6 +127,12 @@ export interface LiveItem {
    * client's copy, or Bungie didn't say). Fashion on a piece that isn't is never sent.
    */
   worn?: boolean;
+  /**
+   * Set by the apply route on the states it sends back: straight from Bungie's answer to
+   * an insert (or worked out exactly from one), so newer than a GetItem read, which can lag.
+   * An activity-set run sends these back as `known` (see known-moves.ts).
+   */
+  confirmed?: true;
 }
 
 /** An insert the server will make, with what the socket holds before it. */

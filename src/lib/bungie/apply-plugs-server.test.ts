@@ -18,11 +18,12 @@ vi.mock("bungie-api-ts/destiny2", () => ({
   getCharacter: vi.fn(),
   pullFromPostmaster: vi.fn(),
 }));
-const { applyPlugTargets, readApplyLiveData, summarize, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
+const { applyPlugTargets, readApplyLiveData, summarize, withKnown, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
   await import("./apply-plugs-server");
 const { ApplyCancelledError } = await import("./equip-server");
 const { planLoadoutPlugs } = await import("../loadouts/apply-plan");
 const { armorTargets, plugCosts } = await import("../loadouts/apply-targets");
+const { knownFor, socketsAfterApply } = await import("../loadouts/known-moves");
 
 // Hashes are made up; names and costs are the real mods'.
 const E_GEN = 1, E_HEAD = 2, E_CLASS = 3;
@@ -73,14 +74,20 @@ const itemResponse = (p: Gear[string], worn = true) => ({
  * Bungie, holding the real sockets. `drop` makes an insert answer success without the
  * plug going in (as many times as its count says); `bareResponses` leaves the item out
  * of insert answers, so only a re-read can tell what stuck. Pieces in `takenOff` are
- * on the character but not equipped.
+ * on the character but not equipped. With `lagged`, GetItem answers from that copy
+ * instead, as Bungie's does for a few seconds after an insert; insert answers stay live.
  */
 function fakeBungie(
   real: Gear,
-  { drop = new Map<string, number>(), bareResponses = false, takenOff = new Set<string>() } = {},
+  {
+    drop = new Map<string, number>(),
+    bareResponses = false,
+    takenOff = new Set<string>(),
+    lagged,
+  }: { drop?: Map<string, number>; bareResponses?: boolean; takenOff?: Set<string>; lagged?: Gear } = {},
 ) {
   getItem.mockImplementation(async (_http: HttpClient, req: { itemInstanceId: string }) => {
-    const p = real[req.itemInstanceId];
+    const p = (lagged ?? real)[req.itemInstanceId];
     if (!p) throw new BungieHttpError(200, "DestinyItemNotFound", 1623);
     return { Response: itemResponse(p, !takenOff.has(req.itemInstanceId)), ErrorCode: 1 };
   });
@@ -663,5 +670,266 @@ describe("live item snapshots and pre-fetched reads", () => {
         { plugHash: 101, isVisible: false, isEnabled: false },
       ],
     });
+  });
+});
+
+describe("a slot planned right after another slot changed the same piece", () => {
+  // An activity set's slots often share armor. Bungie's GetItem lags an insert by a few
+  // seconds, so the next slot's read still shows the mods from before the last one.
+  const SLOT_A_PINS = { [HELMET]: { 0: MAJOR_SUPER, 1: SUPER_FONT, 2: SUPER_FONT } };
+  const SLOT_B_PINS = { [HELMET]: { 0: MINOR_SUPER, 1: SUPER_FONT, 2: SUPER_FONT, 3: SUPER_FONT } };
+  /** Before the run: what GetItem keeps answering with while it lags. */
+  const BEFORE: Gear = { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD] } };
+  /** Slot B's mods fill the helmet's energy exactly (1 + 3 + 3 + 3 of 10). */
+  const SLOT_B: Gear = { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, SUPER_FONT, SUPER_FONT] } };
+
+  /** One slot's server half: targets planned on the client from `snapshot`, plus `known`. */
+  async function runSlot(
+    snapshot: Gear,
+    mods: number[],
+    placements: Record<string, Record<number, number>>,
+    known?: ReturnType<typeof socketsAfterApply>,
+  ) {
+    const pieces = planPieces(snapshot);
+    const armor = armorTargets(pieces, planLoadoutPlugs({ pieces, modHashes: mods, plugInfo, placements }));
+    const targets = { items: armor, costs: plugCosts(pieces, armor, plugInfo) };
+    const ids = { http, membershipType: 3, membershipId: "4611686018400000000", characterId: CHARACTER };
+    const liveData = { ...(await readApplyLiveData({ ...ids, targets })), known: knownFor(known, targets) };
+    const run = applyPlugTargets({ ...ids, targets, liveData, equip: [] });
+    await vi.runAllTimersAsync();
+    const out = await run;
+    return { ...out, liveData, results: out.outcomes.map((o) => o.result), summary: summarize(armor.length, out.plan, out.outcomes) };
+  }
+
+  test("planned from a lagging read, the next slot skips a mod and runs out of energy (the bug)", async () => {
+    const real = clone(BEFORE);
+    fakeBungie(real, { lagged: clone(BEFORE) });
+    await runSlot(clone(BEFORE), [MAJOR_SUPER, SUPER_FONT, SUPER_FONT], SLOT_A_PINS);
+    expect(real[HELMET].sockets).toEqual([MAJOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD]);
+
+    const b = await runSlot(clone(BEFORE), [MINOR_SUPER, SUPER_FONT, SUPER_FONT, SUPER_FONT], SLOT_B_PINS);
+    // The read still shows the Minor Super Mod, so it counts as in place and the Super
+    // Mod stays; then the font has no room for it.
+    expect(b.plan.inPlace).toContainEqual({ itemInstanceId: HELMET, socketIndex: 0, plugItemHash: MINOR_SUPER });
+    expect(b.summary).toMatchObject({ failed: 1, codes: { 1676: 1 } });
+    expect(real).not.toEqual(SLOT_B);
+  });
+
+  test("with the first slot's confirmed state, the next slot lands every mod", async () => {
+    const real = clone(BEFORE);
+    fakeBungie(real, { lagged: clone(BEFORE) });
+    const a = await runSlot(clone(BEFORE), [MAJOR_SUPER, SUPER_FONT, SUPER_FONT], SLOT_A_PINS);
+    expect(a.items[HELMET]).toMatchObject({
+      confirmed: true,
+      energy: { capacity: 10, used: 9 },
+    });
+    const known = socketsAfterApply(new Map(), a.items);
+
+    const b = await runSlot(clone(BEFORE), [MINOR_SUPER, SUPER_FONT, SUPER_FONT, SUPER_FONT], SLOT_B_PINS, known);
+    expect(b.liveData.known?.[HELMET]?.sockets.map((s) => s.plugHash)).toEqual([MAJOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD]);
+    // The Super Mod comes out first (it frees energy), then the font goes in.
+    expect(b.plan.plugs.map((p) => [p.socketIndex, p.plugItemHash])).toEqual([
+      [0, MINOR_SUPER],
+      [3, SUPER_FONT],
+    ]);
+    expect(b.results.every((r) => r.ok)).toBe(true);
+    expect(real).toEqual(SLOT_B);
+    expect(b.items[HELMET]).toMatchObject({ confirmed: true, energy: { capacity: 10, used: 10 } });
+  });
+
+  test("a confirmed state with nothing to insert stays confirmed; a lagging read never is", async () => {
+    const real = clone(SLOT_B);
+    fakeBungie(real, { lagged: clone(BEFORE) });
+    const fromRead = await runSlot(clone(BEFORE), [MINOR_SUPER, SUPER_FONT, SUPER_FONT], { [HELMET]: { 0: MINOR_SUPER, 1: SUPER_FONT, 2: SUPER_FONT } });
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+    expect(fromRead.items[HELMET].confirmed).toBeUndefined();
+
+    const known = socketsAfterApply(new Map(), {
+      [HELMET]: { sockets: SLOT_B[HELMET].sockets.map((plugHash) => ({ plugHash })), energy: { capacity: 10, used: 10 }, confirmed: true },
+    });
+    const fromKnown = await runSlot(clone(BEFORE), [MINOR_SUPER, SUPER_FONT, SUPER_FONT, SUPER_FONT], SLOT_B_PINS, known);
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+    expect(fromKnown.plan.inPlace).toHaveLength(4);
+    expect(fromKnown.items[HELMET].confirmed).toBe(true);
+  });
+
+  test("only confirmed states of targeted items are sent as known", () => {
+    const known = socketsAfterApply(new Map(), {
+      [HELMET]: { sockets: [{ plugHash: MINOR_SUPER }] },
+      [CLOAK]: { sockets: [{ plugHash: E_GEN }], confirmed: true },
+    });
+    const targets = (...ids: string[]) => ({ items: ids.map((id) => ({ kind: "armor" as const, itemInstanceId: id, sockets: [] })) });
+    expect(knownFor(known, targets(HELMET))).toBeUndefined();
+    expect(knownFor(known, targets(HELMET, CLOAK))).toEqual({ [CLOAK]: { sockets: [{ plugHash: E_GEN }], confirmed: true } });
+  });
+
+  test("a known state is planned from, with the read's energy when it has none and the read's worn", () => {
+    const read = { sockets: [{ plugHash: 1 }], energy: { capacity: 10, used: 1 }, worn: false };
+    const live = new Map([[HELMET, read], [CLOAK, read]]);
+    const merged = withKnown(live, {
+      [HELMET]: { sockets: [{ plugHash: 2 }] },
+      [CLOAK]: { sockets: [{ plugHash: 3 }], energy: { capacity: 10, used: 4 } },
+    });
+    expect(merged.get(HELMET)).toEqual({ sockets: [{ plugHash: 2 }], energy: { capacity: 10, used: 1 }, worn: false });
+    expect(merged.get(CLOAK)).toEqual({ sockets: [{ plugHash: 3 }], energy: { capacity: 10, used: 4 }, worn: false });
+  });
+
+  test("energy worked out from an unpriced plug isn't confirmed; the piece is re-read", async () => {
+    // The insert answers with sockets only, after a confirmed state: the cost table has no
+    // price for the Super Mod coming out, so the energy left can't be told for sure.
+    const real = clone(SLOT_B);
+    real[HELMET].sockets[0] = MAJOR_SUPER;
+    real[HELMET].sockets[3] = E_HEAD;
+    fakeBungie(real);
+    insertSocketPlugFree.mockImplementation(async (_h: HttpClient, req: { plug: { socketIndex: number; plugItemHash: number } }) => {
+      real[HELMET].sockets[req.plug.socketIndex] = req.plug.plugItemHash;
+      const sockets = real[HELMET].sockets.map((plugHash) => ({ plugHash }));
+      return { Response: { item: { characterId: CHARACTER, sockets: { data: { sockets } } } }, ErrorCode: 1 };
+    });
+    const pieces = planPieces(clone(real));
+    const armor = armorTargets(pieces, planLoadoutPlugs({ pieces, modHashes: [MINOR_SUPER, SUPER_FONT, SUPER_FONT], plugInfo, placements: { [HELMET]: { 0: MINOR_SUPER, 1: SUPER_FONT, 2: SUPER_FONT } } }));
+    const costs = plugCosts(pieces, armor, plugInfo);
+    const known = { [HELMET]: { sockets: real[HELMET].sockets.map((plugHash) => ({ plugHash })), energy: { capacity: 10, used: 9 } } };
+    const ids = { http, membershipType: 3, membershipId: "4611686018400000000", characterId: CHARACTER };
+    const priced = async (table: Record<number, number>) => {
+      getItem.mockClear();
+      const liveData = { ...(await readApplyLiveData({ ...ids, targets: { items: armor, costs: table } })), known };
+      const run = applyPlugTargets({ ...ids, targets: { items: armor, costs: table }, liveData, equip: [] });
+      await vi.runAllTimersAsync();
+      return run;
+    };
+    const sure = await priced(costs);
+    expect(sure.items[HELMET]).toMatchObject({ confirmed: true, energy: { capacity: 10, used: 7 } });
+    real[HELMET].sockets[0] = MAJOR_SUPER;
+    const unpriced = { ...costs };
+    delete unpriced[MAJOR_SUPER];
+    const unsure = await priced(unpriced);
+    expect(unsure.items[HELMET].confirmed).toBeUndefined();
+    expect(getItem).toHaveBeenCalledTimes(2); // the planning read, then the energy re-read
+  });
+
+  test("\"already has that plug\" against a confirmed state leaves the result unconfirmed", async () => {
+    // Changed in-game after the run confirmed it: socket 3 already holds the font.
+    const real = clone(SLOT_B);
+    fakeBungie(real);
+    const known = socketsAfterApply(new Map(), {
+      [HELMET]: { sockets: BEFORE[HELMET].sockets.map((plugHash) => ({ plugHash })), energy: { capacity: 10, used: 7 }, confirmed: true },
+    });
+    const out = await runSlot(clone(BEFORE), [MINOR_SUPER, SUPER_FONT, SUPER_FONT, SUPER_FONT], SLOT_B_PINS, known);
+    expect(out.summary).toMatchObject({ failed: 0, checked: { already: 1 } });
+    expect(out.items[HELMET].confirmed).toBeUndefined();
+    expect(out.items[HELMET].sockets.map((s) => s.plugHash)).toEqual(SLOT_B[HELMET].sockets);
+  });
+
+  test("a cosmetic answer without energy doesn't confirm energy carried over from a lagging read", async () => {
+    const SHADER = 900;
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD, 0] } };
+    fakeBungie(real, { lagged: { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD, 0] } } });
+    insertSocketPlugFree.mockImplementation(async (_h: HttpClient, req: { plug: { socketIndex: number; plugItemHash: number } }) => {
+      real[HELMET].sockets[req.plug.socketIndex] = req.plug.plugItemHash;
+      const sockets = real[HELMET].sockets.map((plugHash) => ({ plugHash }));
+      return { Response: { item: { characterId: CHARACTER, sockets: { data: { sockets } } } }, ErrorCode: 1 };
+    });
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 4, plug: SHADER }] }], costs: {} },
+      equip: [],
+    });
+    await vi.runAllTimersAsync();
+    const { outcomes, items } = await run;
+    expect(outcomes.map((o) => o.result.ok)).toEqual([true]);
+    expect(items[HELMET].confirmed).toBeUndefined();
+  });
+
+  test.each([
+    ["its retry can't be shown either", false],
+    ["its retry can't go out", true],
+  ])("an accepted insert that can't be shown in leaves the piece unconfirmed when %s", async (_case, retryRefused) => {
+    const real = clone(BEFORE);
+    fakeBungie(real, { bareResponses: true, drop: new Map([[`${HELMET}:3:${SUPER_FONT}`, 99]]) });
+    const inserts = insertSocketPlugFree.getMockImplementation()!;
+    let sends = 0;
+    insertSocketPlugFree.mockImplementation(async (h: HttpClient, req: unknown) => {
+      if (retryRefused && ++sends === 2) throw new BungieHttpError(200, "DestinyCannotPerformActionAtThisLocation", 1671);
+      return inserts(h, req);
+    });
+    const reads = getItem.getMockImplementation()!;
+    let calls = 0;
+    getItem.mockImplementation(async (h: HttpClient, req: { itemInstanceId: string }) => {
+      if (calls++ > 0) throw new BungieHttpError(503, "SystemDisabled", 5); // only the planning read works
+      return reads(h, req);
+    });
+    const known = socketsAfterApply(new Map(), {
+      [HELMET]: { sockets: BEFORE[HELMET].sockets.map((plugHash) => ({ plugHash })), energy: { capacity: 10, used: 7 }, confirmed: true },
+    });
+    const out = await runSlot(clone(BEFORE), [MINOR_SUPER, SUPER_FONT, SUPER_FONT, SUPER_FONT], SLOT_B_PINS, known);
+    expect(out.results).toEqual([expect.objectContaining({ socketIndex: 3, ok: false, message: UNCHECKED_MESSAGE })]);
+    expect(out.items[HELMET].confirmed).toBeUndefined();
+  });
+
+  test("an armor insert refused for energy goes again after the piece's later inserts free it", async () => {
+    // The cloak's last socket really holds a Class Font (3); the lagging read shows it empty,
+    // so swapping it for Powerful Attraction (2) looks like it uses energy and runs last.
+    const real: Gear = { [CLOAK]: { capacity: 8, sockets: [E_GEN, E_CLASS, CLASS_FONT, CLASS_FONT] } };
+    const lagged: Gear = { [CLOAK]: { capacity: 8, sockets: [E_GEN, E_CLASS, CLASS_FONT, E_CLASS] } };
+    fakeBungie(real, { lagged });
+    const pins = { [CLOAK]: { 1: CLASS_FONT, 2: CLASS_FONT, 3: POWERFUL_ATTRACTION } };
+    const events: string[] = [];
+    const pieces = planPieces(clone(lagged));
+    const armor = armorTargets(pieces, planLoadoutPlugs({ pieces, modHashes: [CLASS_FONT, CLASS_FONT, POWERFUL_ATTRACTION], plugInfo, placements: pins }));
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
+      equip: [],
+      onProgress: (e) => events.push(e.phase === "start" ? `start ${e.plug.socketIndex}` : `${e.result.ok ? "ok" : "fail"} ${e.result.socketIndex}`),
+    });
+    await vi.runAllTimersAsync();
+    const { plan, outcomes } = await run;
+    expect(plan.plugs.map((p) => p.socketIndex)).toEqual([1, 3]);
+    expect(insertSocketPlugFree.mock.calls.map((c) => c[1].plug.socketIndex)).toEqual([1, 3, 1]);
+    expect(outcomes.map((o) => [o.result.socketIndex, o.result.ok, o.deferred])).toEqual([
+      [1, true, true],
+      [3, true, undefined],
+    ]);
+    // The refusal still shows in the log line.
+    expect(summarize(armor.length, plan, outcomes)).toMatchObject({ deferred: 1, retried: 0, failed: 0 });
+    expect(real[CLOAK].sockets).toEqual([E_GEN, CLASS_FONT, CLASS_FONT, POWERFUL_ATTRACTION]);
+    // The refused insert isn't shown failed in between.
+    expect(events).toEqual(["start 1", "start 3", "ok 3", "start 1", "ok 1"]);
+  });
+
+  test("it isn't sent again when nothing else went in on the piece", async () => {
+    const real: Gear = { [CLOAK]: { capacity: 8, sockets: [E_GEN, E_CLASS, CLASS_FONT, CLASS_FONT] } };
+    const lagged: Gear = { [CLOAK]: { capacity: 8, sockets: [E_GEN, E_CLASS, CLASS_FONT, E_CLASS] } };
+    fakeBungie(real, { lagged });
+    const inserts = insertSocketPlugFree.getMockImplementation()!;
+    insertSocketPlugFree.mockImplementation(async (h: HttpClient, req: { plug: { socketIndex: number } }) => {
+      if (req.plug.socketIndex === 3) throw new BungieHttpError(200, "DestinySocketActionNotAllowed", 1678);
+      return inserts(h, req);
+    });
+    const pins = { [CLOAK]: { 1: CLASS_FONT, 2: CLASS_FONT, 3: POWERFUL_ATTRACTION } };
+    const pieces = planPieces(clone(lagged));
+    const armor = armorTargets(pieces, planLoadoutPlugs({ pieces, modHashes: [CLASS_FONT, CLASS_FONT, POWERFUL_ATTRACTION], plugInfo, placements: pins }));
+    const run = applyPlugTargets({
+      http,
+      membershipType: 3,
+      membershipId: "4611686018400000000",
+      characterId: CHARACTER,
+      targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
+      equip: [],
+    });
+    await vi.runAllTimersAsync();
+    const { outcomes } = await run;
+    expect(insertSocketPlugFree.mock.calls.map((c) => c[1].plug.socketIndex)).toEqual([1, 3]);
+    expect(outcomes.map((o) => [o.result.socketIndex, o.code, o.retried])).toEqual([
+      [1, 1676, false],
+      [3, 1678, false],
+    ]);
   });
 });

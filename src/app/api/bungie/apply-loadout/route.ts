@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createBungieHttp, BungieHttpError } from "@/lib/bungie/http";
-import { parseApplyTargets, parseEquipItems, parseSpares } from "@/lib/bungie/equip-route";
+import { parseApplyTargets, parseEquipItems, parseKnownItems, parseSpares } from "@/lib/bungie/equip-route";
 import { isBungieId } from "@/lib/bungie/ids";
 import { parseSnapshotRequest, type SnapshotRequest } from "@/lib/bungie/ingame-loadouts";
 import {
@@ -11,7 +11,7 @@ import {
   type PlugOutcome,
   type PlugSummary,
 } from "@/lib/bungie/apply-plugs-server";
-import type { ApplyTargets, LivePlan } from "@/lib/loadouts/apply-targets";
+import type { ApplyTargets, LiveItem, LivePlan } from "@/lib/loadouts/apply-targets";
 import type { EquipItemState, SpareItems } from "@/lib/bungie/equip-plan";
 import {
   ApplyCancelledError,
@@ -69,6 +69,11 @@ interface ApplyRequestBody {
   targets: ApplyTargets;
   /** Same-slot pieces the server may vault when a character's slot is full. */
   spares: SpareItems;
+  /**
+   * Target items' states an activity-set run confirmed in its earlier slots. Planned from
+   * instead of their GetItem reads, which can lag those slots' inserts.
+   */
+  known?: Record<string, LiveItem>;
   /** Client-made id the Cancel button flags (apply-loadout/cancel); none means no cancel. */
   applyId?: string;
   /**
@@ -92,6 +97,8 @@ function parseBody(body: unknown): ApplyRequestBody | null {
   const targets = parseApplyTargets(b.targets, { maxItems: MAX_TARGETS });
   const spares = parseSpares(b.spares);
   if (!items || !targets || !spares) return null;
+  const known = parseKnownItems(b.known, new Set(targets.items.map((t) => t.itemInstanceId)));
+  if (known === null) return null;
   if (items.length === 0 && targets.items.length === 0 && !b.snapshot) return null;
   if (b.applyId !== undefined && !isApplyId(b.applyId)) return null;
   let snapshot: SnapshotRequest | undefined;
@@ -100,7 +107,7 @@ function parseBody(body: unknown): ApplyRequestBody | null {
     if (!parsed || parsed.characterId !== b.characterId) return null;
     snapshot = parsed;
   }
-  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId, snapshot };
+  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId, snapshot, ...(known ? { known } : {}) };
 }
 
 type ApplyOutcomeKind = "done" | "cancelled" | "error";
@@ -167,7 +174,7 @@ export async function POST(request: Request) {
   const http = createBungieHttp(token);
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
-  const { characterId, items, targets, spares, applyId, snapshot } = body;
+  const { characterId, items, targets, spares, applyId, snapshot, known } = body;
   const encoder = new TextEncoder();
 
   // The cancel flag lives in the database (another instance takes the cancel request),
@@ -258,7 +265,7 @@ export async function POST(request: Request) {
           characterId,
           targets,
           equip,
-          liveData: { live, protectedPlugs },
+          liveData: { live, protectedPlugs, known },
           shouldStop: cancel.shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {

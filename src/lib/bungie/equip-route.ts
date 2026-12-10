@@ -18,6 +18,8 @@ import type {
   ArtifactSocketTarget,
   CosmeticSocketTarget,
   ItemTarget,
+  LiveItem,
+  LiveSocket,
   SubclassGroupTarget,
 } from "../loadouts/apply-targets";
 
@@ -91,6 +93,10 @@ const MAX_TARGET_SOCKETS = 32;
 const MAX_PLUG_COSTS = 4000;
 /** Highest armor energy cost a plug can have (pieces top out at 11). */
 const MAX_PLUG_COST = 20;
+/** Sockets a known item state may list: every socket on the item, not just targeted ones. */
+const MAX_LIVE_SOCKETS = 64;
+/** Highest armor energy capacity a known item state may claim. */
+const MAX_ENERGY = 20;
 
 const isIndex = (v: unknown): v is number =>
   Number.isInteger(v) && (v as number) >= 0 && (v as number) < 256;
@@ -179,4 +185,51 @@ export function parseApplyTargets(v: unknown, { maxItems }: { maxItems: number }
     if (!Number.isInteger(cost) || cost < 0 || cost > MAX_PLUG_COST) return null;
   }
   return { items: t.items as ItemTarget[], costs };
+}
+
+/**
+ * Validate the apply request's `known` item states (confirmed by an activity-set run,
+ * see `LiveApplyData.known`): undefined when absent or empty, null if malformed or naming
+ * an item not in `targeted`. Rebuilt field by field so nothing else rides along.
+ */
+export function parseKnownItems(
+  v: unknown,
+  targeted: ReadonlySet<string>,
+): Record<string, LiveItem> | undefined | null {
+  if (v === undefined) return undefined;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const out: Record<string, LiveItem> = {};
+  for (const [id, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (!targeted.has(id)) return null;
+    const item = raw as Partial<LiveItem> | null;
+    if (!item || typeof item !== "object" || !Array.isArray(item.sockets)) return null;
+    if (item.sockets.length > MAX_LIVE_SOCKETS) return null;
+    const sockets: LiveSocket[] = [];
+    for (const raw of item.sockets as unknown[]) {
+      // JSON turns a hole in a patched sockets array into null: an empty socket.
+      if (raw === null) {
+        sockets.push({});
+        continue;
+      }
+      const sk = raw as Partial<LiveSocket>;
+      if (typeof sk !== "object" || Array.isArray(sk)) return null;
+      if (!optional(sk.plugHash, isUint32)) return null;
+      if (!optional(sk.isVisible, (b) => typeof b === "boolean")) return null;
+      if (!optional(sk.isEnabled, (b) => typeof b === "boolean")) return null;
+      sockets.push({
+        ...(sk.plugHash !== undefined ? { plugHash: sk.plugHash } : {}),
+        ...(sk.isVisible !== undefined ? { isVisible: sk.isVisible } : {}),
+        ...(sk.isEnabled !== undefined ? { isEnabled: sk.isEnabled } : {}),
+      });
+    }
+    let energy: LiveItem["energy"];
+    if (item.energy !== undefined) {
+      const { capacity, used } = (item.energy ?? {}) as Partial<NonNullable<LiveItem["energy"]>>;
+      const isEnergy = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_ENERGY;
+      if (!isEnergy(capacity) || !isEnergy(used) || used > capacity) return null;
+      energy = { capacity, used };
+    }
+    out[id] = { sockets, ...(energy ? { energy } : {}) };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }

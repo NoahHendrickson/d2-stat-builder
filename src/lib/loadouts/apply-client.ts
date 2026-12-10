@@ -26,6 +26,7 @@ import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
 import { compileLoadout } from "./compile-loadout";
+import { knownFor } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
   NO_PROTECTED_PLUGS,
@@ -92,6 +93,7 @@ export async function applySavedLoadout({
   queryClient,
   quiet,
   snapshot,
+  known,
 }: {
   saved: SavedLoadout;
   resolved: ResolvedLoadout;
@@ -108,6 +110,12 @@ export async function applySavedLoadout({
   quiet?: boolean;
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
+  /**
+   * Item states an activity-set run has from Bungie's answers to its earlier slots. The
+   * confirmed ones go with the targets, so the server plans from them rather than a
+   * GetItem read that may not show those slots' mods yet.
+   */
+  known?: ReadonlyMap<string, LiveItem>;
 }): Promise<ApplyOutcome | null> {
   if (snapshot && !resolved.actionable) {
     if (!quiet) toast.warning("Not saved in-game", `${saved.loadout.name} has armor that isn't in your inventory`);
@@ -199,6 +207,7 @@ export async function applySavedLoadout({
     characterId: character.id,
     items,
     targets,
+    known: knownFor(known, targets),
     spares,
     snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,
@@ -316,6 +325,7 @@ async function streamApply({
   characterId,
   items,
   targets,
+  known,
   spares,
   snapshot,
   labelOf,
@@ -330,6 +340,8 @@ async function streamApply({
   characterId: string;
   items: EquipItemState[];
   targets: ApplyTargets;
+  /** Confirmed states of target items, from an activity-set run's earlier slots. */
+  known?: Record<string, LiveItem>;
   spares: SpareItems;
   snapshot?: SnapshotRequest;
   labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
@@ -397,6 +409,7 @@ async function streamApply({
         characterId,
         items,
         targets,
+        ...(known ? { known } : {}),
         spares,
         applyId,
         ...(snapshot ? { snapshot } : {}),
