@@ -3,6 +3,7 @@
 // blob and navigating to "/" is the whole handoff. Runtime imports are relative so the
 // module runs under vitest.
 import { SUBCLASSES, type Subclass } from "../armory/fragments";
+import { poolOptionsFor, type PoolPiece } from "../armory/optimizer-pool";
 import { DEFAULT_SET_FILTERS } from "../armory/set-filters";
 import {
   DEFAULT_POWER_RANGE,
@@ -21,9 +22,9 @@ const emptyFragSel = (): Record<Subclass, number[]> =>
  * Selections to persist for `saved`. List-display state (pins, set filters) is kept from
  * `existing`; everything the loadout defines replaces it. Loadouts without a builder
  * snapshot (imports, snapshots) fall back to what `parameters` can express: stat
- * constraints → targets, set bonuses → set requirements, exotic → by name. One with no
- * stat constraints either (imported from an in-game slot, or saved from Equipped now)
- * targets its own stat totals, so Builds looks for armor at least as good.
+ * constraints → targets, set bonuses → set requirements, exotic → by name. With no stat
+ * constraints either, it targets its own stat totals (`optimizer.stats`), so Builds looks
+ * for armor at least as good; in-game imports and Equipped now saves store only those.
  * Pass `major` to set the builder's major-mod budget from the loadout's mods.
  */
 export function selectionsForLoadout(
@@ -35,6 +36,8 @@ export function selectionsForLoadout(
     subclass?: { subclass?: Subclass; fragmentHashes: number[] };
     /** Major-mod budget from the loadout's mods. Overrides the builder snapshot. */
     major?: number;
+    /** The loadout's armor still in the armory, for the pool options its totals need. */
+    pieces: readonly PoolPiece[];
   },
 ): PersistedSelections {
   const { loadout, builder } = saved;
@@ -75,23 +78,37 @@ export function selectionsForLoadout(
     };
   }
 
-  const constraints = loadout.parameters.statConstraints ?? [];
-  const targets =
-    constraints.length === 0 && saved.optimizer
-      ? [...saved.optimizer.stats]
-      : [0, 0, 0, 0, 0, 0];
-  for (const c of constraints) {
-    const i = opts.statHashToIndex[c.statHash];
-    if (i !== undefined) targets[i] = c.minStat;
-  }
   const setReqs: Record<number, 2 | 4> = {};
   for (const [hash, count] of Object.entries(loadout.parameters.setBonuses ?? {})) {
     if (count === 2 || count === 4) setReqs[Number(hash)] = count;
   }
+  const fromParameters = { ...base, setReqs, exoticName: opts.exoticName ?? null };
+
+  const constraints = loadout.parameters.statConstraints ?? [];
+  if (constraints.length > 0 || !saved.optimizer) {
+    return { ...fromParameters, targets: targetsFromConstraints(constraints, opts.statHashToIndex) };
+  }
+  // Its own totals, measured on its own armor and fragments: the pool takes that armor,
+  // and a loadout with no subclass counts no fragments.
   return {
-    ...base,
-    targets,
-    setReqs,
-    exoticName: opts.exoticName ?? null,
+    ...fromParameters,
+    targets: [...saved.optimizer.stats],
+    ...poolOptionsFor(opts.pieces),
+    fragSel: opts.subclass?.subclass
+      ? base.fragSel
+      : { ...base.fragSel, [base.activeSubclass]: [] },
   };
+}
+
+/** Each stat constraint's minimum at its stat's index; 0 for a stat without one. */
+function targetsFromConstraints(
+  constraints: readonly { statHash: number; minStat: number }[],
+  statHashToIndex: Record<number, number>,
+): number[] {
+  const targets = [0, 0, 0, 0, 0, 0];
+  for (const c of constraints) {
+    const i = statHashToIndex[c.statHash];
+    if (i !== undefined) targets[i] = c.minStat;
+  }
+  return targets;
 }
