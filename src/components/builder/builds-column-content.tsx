@@ -168,6 +168,8 @@ export interface BuildsColumnContentProps {
   theory: TheoryBuilds;
   /** The saved theoretical builds menu, shown beside the tabs (the panel passes it on Theoretical only). */
   savedTheoryBuilds?: ReactNode;
+  /** Copy Theoretical's selections into Builds and open it (a fully owned card's button). */
+  onUseInBuilds?: () => void;
   ready: boolean;
   /** The gear on screen is last visit's copy; builds wait for the live profile. */
   provisional?: boolean;
@@ -297,6 +299,7 @@ function TheoryBuildsBody({
   tabs,
   header,
   theory,
+  onUseInBuilds,
   pieceMap,
   statIcons,
   sort,
@@ -327,6 +330,7 @@ function TheoryBuildsBody({
           statIcons={statIcons}
           sort={sort}
           classType={theory.classType}
+          onUseInBuilds={onUseInBuilds}
         />
       </div>
     </div>

@@ -16,6 +16,7 @@ import {
   type PersistedSelections,
 } from "@/lib/builder/selection-storage";
 import type { BuilderSnapshot } from "@/lib/loadouts/types";
+import type { TheoryRecipe } from "@/lib/optimizer/theory";
 
 /**
  * What Builds and Theoretical Builds each keep for themselves. Class, the set list
@@ -124,6 +125,39 @@ export function clearClassBound(tab: TabSelections): TabSelections {
         exoticName: null,
         exoticPerks: DEFAULT_TAB.exoticPerks,
       };
+}
+
+/**
+ * A Theoretical card Builds can make: an exact build (not a close one) with all five
+ * pieces owned, the exotic included. Its "Use in Builds" button hands the tab's
+ * selections over (theoryToBuilds).
+ */
+export function ownsEveryPiece(recipe: Pick<TheoryRecipe, "owned" | "pieces" | "short">): boolean {
+  return !recipe.short && recipe.pieces.length > 0 && recipe.owned === recipe.pieces.length;
+}
+
+/**
+ * "Use in Builds": Theoretical's selections replace Builds' and Builds opens. Both tabs
+ * keep the same shape, so this is a copy: stat targets, major mods, exotic and Spirit
+ * perks, set bonuses, subclass and every subclass's fragments. Only the set bonuses the
+ * Theoretical tab searches with are kept (`isTheorySet`: its list's sets), so one it
+ * hides can't come back on Builds. Builds' legacy raid requirements are cleared:
+ * Theoretical has none, and its builds were made without them. Theoretical is left as it
+ * is. Nothing here saves or equips anything.
+ */
+export function theoryToBuilds(
+  state: BuilderTabs,
+  isTheorySet: (setHash: number) => boolean,
+): BuilderTabs {
+  const t = state.theoretical;
+  const setReqs = Object.fromEntries(
+    Object.entries(t.setReqs).filter(([hash]) => isTheorySet(Number(hash))),
+  ) as Record<number, 2 | 4>;
+  return {
+    ...state,
+    mode: "actual",
+    actual: { ...t, setReqs, raidReqs: DEFAULT_TAB.raidReqs },
+  };
 }
 
 export interface BuilderTabs {

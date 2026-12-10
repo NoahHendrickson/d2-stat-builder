@@ -19,6 +19,8 @@ import {
   TuningName,
 } from "@/components/builder/roll-card";
 import { FarmArmorButton } from "@/components/builder/farm-armor-button";
+import { ownsEveryPiece } from "@/components/builder/use-builder-tabs";
+import { Button } from "@/components/ui/button";
 import { TheorySummaryCard } from "@/components/builder/theory-summary-card";
 import type { TheoryExoticDisplay } from "@/components/builder/use-theory-builds";
 import type { ArmorPiece } from "@/lib/armory/normalize";
@@ -36,6 +38,7 @@ import {
 import { sortTheoryRecipes, type TheorySortState } from "@/lib/builder/sort-theory";
 import type { TheoryPiece, TheoryRecipe } from "@/lib/optimizer/theory";
 import type { TheoryBuildState } from "@/lib/optimizer/use-theory-build";
+import { nearestScrollPort } from "@/lib/scroll-port";
 import { useEntrance } from "@/lib/use-entrance";
 import { cn } from "@/lib/utils";
 
@@ -131,6 +134,8 @@ const TheoryRow = memo(function TheoryRow({
   statIcons,
   classType,
   farming,
+  onUseInBuilds,
+  searching,
 }: {
   recipe: TheoryRecipe;
   exotic: TheoryExoticDisplay | null;
@@ -139,6 +144,9 @@ const TheoryRow = memo(function TheoryRow({
   statIcons: StatIconMap;
   classType: number | null;
   farming: ArmorFarming | null;
+  onUseInBuilds?: () => void;
+  /** A newer search is running: this card may not match the selections Use in Builds would copy. */
+  searching: boolean;
 }) {
   const farm = recipe.pieces.length - recipe.owned;
   // No exotic, set or owned piece: the card is just five rolls, in no particular slots.
@@ -175,7 +183,29 @@ const TheoryRow = memo(function TheoryRow({
           </>
         )
       }
-      footer={<ModList mods={recipe.mods} icons={statIcons} />}
+      footer={
+        onUseInBuilds && ownsEveryPiece(recipe) ? (
+          // Every piece is owned, so Builds can make this: hand it the selections.
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <ModList mods={recipe.mods} icons={statIcons} />
+            <Button
+              variant="emphatic"
+              disabled={searching}
+              onClick={(e) => {
+                // Builds opens at its top, not wherever this card sat in the list.
+                const port = nearestScrollPort(e.currentTarget);
+                onUseInBuilds();
+                port.scrollTo({ top: 0 });
+              }}
+              title="Open Builds with these stat targets, exotic, set bonuses and fragments"
+            >
+              Use in Builds
+            </Button>
+          </div>
+        ) : (
+          <ModList mods={recipe.mods} icons={statIcons} />
+        )
+      }
     >
       {recipe.pieces.map((piece) => (
         <PieceLine
@@ -204,6 +234,7 @@ export function TheoryResults({
   statIcons,
   sort,
   classType,
+  onUseInBuilds,
 }: {
   state: TheoryBuildState;
   /** No target, exotic or set bonus picked yet: prompt for one instead of listing rolls. */
@@ -215,6 +246,8 @@ export function TheoryResults({
   statIcons: StatIconMap;
   sort: TheorySortState;
   classType: number | null;
+  /** Shown on cards with every piece owned (see ownsEveryPiece). */
+  onUseInBuilds?: () => void;
 }) {
   const farming = useArmorFarming();
   const recipes = state.result?.recipes ?? NO_RECIPES;
@@ -232,6 +265,8 @@ export function TheoryResults({
       statIcons={statIcons}
       classType={classType}
       farming={farming}
+      onUseInBuilds={onUseInBuilds}
+      searching={state.running}
     />
   );
   // Builds that just miss, listed under the ones that make it (or in their place).

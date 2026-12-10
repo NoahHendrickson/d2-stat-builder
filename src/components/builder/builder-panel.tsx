@@ -90,6 +90,7 @@ import {
   tabFromSaved,
   tabFromSnapshot,
   theorySnapshot,
+  theoryToBuilds,
   updateTabs,
   useBuilderTabs,
   useTabDerived,
@@ -1067,6 +1068,19 @@ export function BuilderPanel({
     },
     [armory, manifest, classType, classes, poolOptions, onClassChange, setTabs],
   );
+  // "Use in Builds" on a Theoretical card whose pieces are all owned: Builds takes the
+  // Theoretical selections (theoryToBuilds) and opens, and its search runs on them.
+  // Nothing is saved or equipped. A restored Builds exotic still waiting for the exotics
+  // list would overwrite the copied one, so it's dropped; and an exotic class item is
+  // picked as it would be on Builds, unchecking Dreamer's Bond (see onExoticSelect).
+  const theoryClassItemHash = theoryResolved.classItemHash;
+  const transferToBuilds = useCallback(() => {
+    pendingExoticName.current = undefined;
+    setTabs((t) => theoryToBuilds(t, (hash) => theorySetMap.has(hash)));
+    if (theoryClassItemHash !== undefined) {
+      setPowerRange((r) => (r.dreamersBond ? { ...r, dreamersBond: false } : r));
+    }
+  }, [setTabs, theorySetMap, theoryClassItemHash]);
   // On Theoretical only, and only against the live profile: the cached one may lack a
   // newly acquired exotic.
   const savedTheoryBuilds = useMemo(
@@ -1218,6 +1232,7 @@ export function BuilderPanel({
       onModeChange: tabs.setMode,
       theory,
       savedTheoryBuilds,
+      onUseInBuilds: transferToBuilds,
       ready: searchReady,
       provisional,
       showLoading,
@@ -1255,6 +1270,7 @@ export function BuilderPanel({
       tabs.setMode,
       theory,
       savedTheoryBuilds,
+      transferToBuilds,
       searchReady,
       provisional,
       showLoading,

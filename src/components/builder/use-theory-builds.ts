@@ -130,9 +130,9 @@ export function useTheoryBuilds({
       active && searchReady && archetypes.length
         ? {
             archetypes,
-            // With no exotic or set picked the cards are a plain list of rolls to farm,
-            // so owned pieces aren't seated.
-            owned: exoticChoice.exotic || setRequirements.length ? owned : [],
+            // Owned pieces are seated even with only stat targets picked, so a card can
+            // show it's fully owned and offer "Use in Builds".
+            owned,
             minimums: targets,
             mods: { major, minor: MAX_MODS - major },
             fragmentBonus,

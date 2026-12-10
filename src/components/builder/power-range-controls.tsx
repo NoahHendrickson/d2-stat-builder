@@ -22,6 +22,7 @@ import {
   rankWeaponMixes,
 } from "@/lib/optimizer/weapon-plan";
 import type { WeaponPlanState } from "@/lib/optimizer/use-weapon-plan";
+import { nearestScrollPort } from "@/lib/scroll-port";
 import { cn } from "@/lib/utils";
 import { PowerValue } from "@/components/power-value";
 
@@ -433,18 +434,6 @@ function PowerInput({
 const EXPAND_INSET = 12;
 /** Matches `duration-300` plus a frame so reduced-motion (no transition) still disconnects. */
 const EXPAND_FOLLOW_MS = 400;
-
-function nearestScrollPort(el: HTMLElement): HTMLElement | Window {
-  let node: HTMLElement | null = el.parentElement;
-  while (node) {
-    const { overflowY } = getComputedStyle(node);
-    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
-      return node;
-    }
-    node = node.parentElement;
-  }
-  return window;
-}
 
 /**
  * Keep `el` in view while its height animates open: scroll just enough that the
