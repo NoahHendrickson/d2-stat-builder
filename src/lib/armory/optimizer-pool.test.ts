@@ -4,6 +4,7 @@ import {
   buildOptimizerSlots,
   fillablePoolGap,
   inDefaultOptimizerPool,
+  poolOptionsFor,
 } from "./optimizer-pool";
 import type { LegacyRaidKey } from "./legacy-raids";
 import type { ArmorSlot } from "./stats";
@@ -163,4 +164,18 @@ test("fillablePoolGap skips settings already on and reports them", () => {
     together: false,
     using: ["legacyArmor"],
   });
+});
+
+test("poolOptionsFor turns on what a loadout's own pieces need to be in the pool", () => {
+  const t5 = { isFestivalMask: false, tunedStat: 2, isExotic: false };
+  const tier3 = { isFestivalMask: false, archetype: "Brawler", isExotic: false };
+  const legacy = { isFestivalMask: false, isExotic: false };
+  const legacyExotic = { isFestivalMask: false, isExotic: true };
+  const mask = { isFestivalMask: true, isExotic: false };
+  expect(poolOptionsFor([t5, legacyExotic, mask])).toEqual({ lowerTierArmor: false, legacyArmor: false });
+  expect(poolOptionsFor([t5, tier3])).toEqual({ lowerTierArmor: true, legacyArmor: false });
+  expect(poolOptionsFor([legacy, t5])).toEqual({ lowerTierArmor: false, legacyArmor: true });
+  // Every piece the options turn on is then in the pool.
+  const opts = { ...off, legacyExotics: true, ...poolOptionsFor([tier3, legacy]) };
+  expect([tier3, legacy].every((p) => inDefaultOptimizerPool(p, opts))).toBe(true);
 });
