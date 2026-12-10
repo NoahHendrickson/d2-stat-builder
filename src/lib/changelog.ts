@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-10",
+    changes: [
+      "Loadouts: Optimize on a loadout imported from in-game or saved from Equipped now sets its stats as the targets.",
+    ],
+  },
+  {
     date: "2026-12-09",
     changes: [
       "Stat optimizer: a Theoretical Builds card whose pieces you all own has Use in Builds, which opens Builds with the same targets, exotic, set bonuses, and fragments.",

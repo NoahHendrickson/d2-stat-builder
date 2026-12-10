@@ -21,7 +21,9 @@ const emptyFragSel = (): Record<Subclass, number[]> =>
  * Selections to persist for `saved`. List-display state (pins, set filters) is kept from
  * `existing`; everything the loadout defines replaces it. Loadouts without a builder
  * snapshot (imports, snapshots) fall back to what `parameters` can express: stat
- * constraints → targets, set bonuses → set requirements, exotic → by name.
+ * constraints → targets, set bonuses → set requirements, exotic → by name. One with no
+ * stat constraints either (imported from an in-game slot, or saved from Equipped now)
+ * targets its own stat totals, so Builds looks for armor at least as good.
  * Pass `major` to set the builder's major-mod budget from the loadout's mods.
  */
 export function selectionsForLoadout(
@@ -73,8 +75,12 @@ export function selectionsForLoadout(
     };
   }
 
-  const targets = [0, 0, 0, 0, 0, 0];
-  for (const c of loadout.parameters.statConstraints ?? []) {
+  const constraints = loadout.parameters.statConstraints ?? [];
+  const targets =
+    constraints.length === 0 && saved.optimizer
+      ? [...saved.optimizer.stats]
+      : [0, 0, 0, 0, 0, 0];
+  for (const c of constraints) {
     const i = opts.statHashToIndex[c.statHash];
     if (i !== undefined) targets[i] = c.minStat;
   }

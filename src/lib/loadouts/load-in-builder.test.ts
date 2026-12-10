@@ -112,6 +112,50 @@ test("without a snapshot: derives targets/sets from parameters, exotic by name",
   });
 });
 
+/** The loadout row an in-game import or an Equipped now save writes: totals, no targets. */
+const fromInGame = (stats: number[]): SavedLoadout => {
+  const s = saved({
+    optimizer: {
+      pieceIds: ["1", "2", "3", "4", "5"],
+      baseStats: [0, 0, 0, 0, 0, 0],
+      stats,
+      tuningBonus: [0, 0, 0, 0, 0, 0],
+      tuning: [null, null, null, null, null],
+      modBonus: [0, 0, 0, 0, 0, 0],
+      modsUsed: { major: 0, minor: 0 },
+      artificeBonus: [0, 0, 0, 0, 0, 0],
+      artifice: [null, null, null, null, null],
+      total: stats.reduce((a, b) => a + b, 0),
+      exotic: false,
+      power: null,
+    },
+  });
+  delete s.loadout.parameters.statConstraints;
+  return s;
+};
+
+test("no snapshot and no stat constraints: targets are the loadout's own stats", () => {
+  const stats = [31, 147, 62, 0, 200, 88];
+  const s = fromInGame(stats);
+  const out = selectionsForLoadout(s, existing, { statHashToIndex });
+  expect(out.targets).toEqual(stats);
+  // A copy: editing the targets must not edit the saved loadout's totals.
+  expect(out.targets).not.toBe(s.optimizer!.stats);
+});
+
+test("stat constraints win over the loadout's own stats", () => {
+  const s = fromInGame([31, 147, 62, 0, 200, 88]);
+  s.loadout.parameters.statConstraints = [{ statHash: 392767087, minStat: 100 }];
+  const out = selectionsForLoadout(s, existing, { statHashToIndex });
+  expect(out.targets).toEqual([0, 100, 0, 0, 0, 0]);
+});
+
+test("no snapshot, no stat constraints and no totals: no targets", () => {
+  const s = saved();
+  delete s.loadout.parameters.statConstraints;
+  expect(selectionsForLoadout(s, existing, { statHashToIndex }).targets).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
 test("any-class loadout keeps the current class", () => {
   const s = saved();
   s.loadout.classType = 3;
