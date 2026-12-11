@@ -14,6 +14,7 @@ import {
   formatEta,
   getApplyProgress,
   subscribeApplyProgress,
+  toastLiftPx,
   type ApplyProgressState,
   type ApplyStep,
 } from "@/lib/loadouts/apply-progress";
@@ -110,15 +111,21 @@ function titleFor(name: string, finished: ApplyProgressState["finished"], words:
 }
 
 /**
- * Publishes the card's height plus a 12px gap on <html> as --apply-card-lift, so the
- * toast stack sits above the card instead of over its Cancel button and step grid.
+ * Publishes on <html> as --apply-card-lift how far the toast stack must rise to sit
+ * above the card instead of over its Cancel button and step grid: nothing when the card
+ * is beside the toasts. Rechecked when the card or its column resizes (a sidebar toggle
+ * moves the card without resizing it).
  */
 function publishCardLift(el: HTMLDivElement) {
   const root = document.documentElement;
-  const observer = new ResizeObserver(([entry]) => {
-    root.style.setProperty("--apply-card-lift", `${entry.borderBoxSize[0].blockSize + 12}px`);
-  });
+  const update = () => {
+    const toasts = document.querySelector('[data-slot="toast-viewport"]');
+    const lift = toastLiftPx(el.getBoundingClientRect(), toasts?.getBoundingClientRect() ?? null);
+    root.style.setProperty("--apply-card-lift", `${lift}px`);
+  };
+  const observer = new ResizeObserver(update);
   observer.observe(el);
+  if (el.offsetParent) observer.observe(el.offsetParent);
   return () => {
     observer.disconnect();
     root.style.removeProperty("--apply-card-lift");

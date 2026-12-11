@@ -205,7 +205,8 @@ function TooltipContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
-        className="pointer-events-none isolate z-50"
+        // Above the toast stack (z-[55]), which is above dialogs (z-50).
+        className="pointer-events-none isolate z-[56]"
       >
         <TooltipPrimitive.Popup
           data-slot="tooltip-content"
