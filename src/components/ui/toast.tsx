@@ -26,16 +26,20 @@ function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
   return <ToastPrimitive.Portal data-slot="toast-portal" {...props} />;
 }
 
+/** The toast column's box on screen, or null when it isn't mounted. */
+function getToastViewportRect(): DOMRect | null {
+  return document.querySelector('[data-slot="toast-viewport"]')?.getBoundingClientRect() ?? null;
+}
+
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
       className={cn(
         // Clears --app-bottom-inset (the phone Builds bar), the home indicator, and
-        // --apply-card-lift (the apply card, which it would otherwise cover). z-[55]
-        // keeps toasts over dialogs and drawers (z-50, portalled after this viewport, so
-        // they'd win a tie); tooltips sit one above so a toast's Close tooltip shows.
-        "pointer-events-none fixed inset-x-4 bottom-[calc(max(var(--app-bottom-inset,0px),env(safe-area-inset-bottom))+1rem+var(--apply-card-lift,0px))] z-[55] mx-auto w-auto max-w-sm outline-none",
+        // --apply-card-lift (the apply card, which it would otherwise cover). Stacking:
+        // the --layer-* scale in globals.css.
+        "pointer-events-none fixed inset-x-4 bottom-[calc(max(var(--app-bottom-inset,0px),env(safe-area-inset-bottom))+1rem+var(--apply-card-lift,0px))] z-(--layer-toast) mx-auto w-auto max-w-sm outline-none",
         className,
       )}
       {...props}
@@ -232,6 +236,7 @@ export {
   ToastTitle,
   ToastViewport,
   createToastManager,
+  getToastViewportRect,
   toast,
   useToastManager,
 };

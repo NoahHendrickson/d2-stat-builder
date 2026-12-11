@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { TooltipLabel } from "@/components/ui/tooltip";
 import { ArmorThumb } from "@/components/armor-thumb";
 import { toast } from "@/lib/toast";
+import { getToastViewportRect } from "@/components/ui/toast";
+import { toastLiftPx } from "@/lib/toast-clearance";
 import {
   cancelApplyProgress,
   dismissApplyProgress,
@@ -14,7 +16,6 @@ import {
   formatEta,
   getApplyProgress,
   subscribeApplyProgress,
-  toastLiftPx,
   type ApplyProgressState,
   type ApplyStep,
 } from "@/lib/loadouts/apply-progress";
@@ -113,19 +114,20 @@ function titleFor(name: string, finished: ApplyProgressState["finished"], words:
 /**
  * Publishes on <html> as --apply-card-lift how far the toast stack must rise to sit
  * above the card instead of over its Cancel button and step grid: nothing when the card
- * is beside the toasts. Rechecked when the card or its column resizes (a sidebar toggle
- * moves the card without resizing it).
+ * is beside the toasts. Rechecked when the card or its parent resizes: the card renders
+ * straight into the shell's flex-1 main column (app-shell.tsx), which resizes on a
+ * sidebar toggle or window resize, moving the card sideways without resizing it. Keep the
+ * card a direct child of that column, or observe the column another way.
  */
 function publishCardLift(el: HTMLDivElement) {
   const root = document.documentElement;
   const update = () => {
-    const toasts = document.querySelector('[data-slot="toast-viewport"]');
-    const lift = toastLiftPx(el.getBoundingClientRect(), toasts?.getBoundingClientRect() ?? null);
+    const lift = toastLiftPx(el.getBoundingClientRect(), getToastViewportRect());
     root.style.setProperty("--apply-card-lift", `${lift}px`);
   };
   const observer = new ResizeObserver(update);
   observer.observe(el);
-  if (el.offsetParent) observer.observe(el.offsetParent);
+  if (el.parentElement) observer.observe(el.parentElement);
   return () => {
     observer.disconnect();
     root.style.removeProperty("--apply-card-lift");
