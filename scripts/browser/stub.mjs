@@ -268,8 +268,13 @@ export function createStub({ profile, seed = {} }) {
     return json(501, { error: `no stub for ${method} ${u.pathname}` });
   }
 
+  /** Held path prefixes: a request whose path starts with one waits for `release(prefix)`. */
+  const holds = new Map();
+
   /** CDP `Fetch.requestPaused` handler for `launchBrowser({ onRequest })`. */
   async function onRequest({ requestId, request }, page) {
+    const path = new URL(request.url).pathname;
+    for (const [prefix, hold] of holds) if (path.startsWith(prefix)) await hold.promise;
     const res = handle(request.method, request.url, request.postData);
     if (res === "passthrough") return page.continueRequest(requestId);
     await page.fulfill(requestId, res.status, res.body, res.headers ?? { "content-type": "application/json" });
@@ -279,6 +284,17 @@ export function createStub({ profile, seed = {} }) {
     handle, onRequest, store, requests, unstubbed, user: STUB_USER,
     /** Requests that would have changed something on Bungie, Neon, or Discord. */
     writes: () => requests.filter((r) => r.method !== "GET"),
+    /** Hold every request whose path starts with `prefix` (answered from the store as it is when released). */
+    hold: (prefix) => {
+      let release;
+      const promise = new Promise((r) => (release = r));
+      holds.set(prefix, { promise, release });
+    },
+    /** Answer the requests held under `prefix`, and stop holding new ones. */
+    release: (prefix) => {
+      holds.get(prefix)?.release();
+      holds.delete(prefix);
+    },
     /** The latest request with this method whose path starts with `pathPrefix`. */
     last: (method, pathPrefix) => requests.filter((r) => r.method === method && r.path.startsWith(pathPrefix)).at(-1),
   };

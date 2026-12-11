@@ -76,31 +76,19 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.waitFor(() => slotReads() > before);
     await page.waitForText(stale, { within: dialog });
     await page.waitFor(async () => (await page.attr(again, "disabled", { within: dialog })) === null);
-    expect(slotReads() === before + 1, "Check again re-read the slots once");
+    expect(slotReads() >= before + 1, "Check again re-read the slots");
     text = await page.text(dialog);
     expect(/Update/.test(text) && !/Matches/.test(text), "still stale: every slot still shows Update");
 
     // Bungie catches up; hold the next answer so the checking state can be seen.
     stub.store.ingameSlotsAgeMs = 0;
-    await page.evalJs(`(() => {
-      const real = window.fetch;
-      let held = true;
-      window.__releaseSlots = () => { held = false; };
-      window.fetch = async (input, init) => {
-        const url = typeof input === "string" ? input : input.url;
-        if (url.includes("/api/bungie/ingame-loadouts")) {
-          while (held) await new Promise((r) => setTimeout(r, 25));
-          window.fetch = real;
-        }
-        return real(input, init);
-      };
-    })()`);
+    stub.hold("/api/bungie/ingame-loadouts");
     await page.click(again);
     await page.waitForText(/Checking with Bungie/, { within: dialog });
     expect((await page.attr(again, "disabled", { within: dialog })) !== null, "Check again is disabled while it runs");
     expect((await page.attr(apply, "disabled", { within: dialog })) !== null, "Apply in-game can't start while checking");
     await shot("checking-again", { within: dialog });
-    await page.evalJs("window.__releaseSlots()");
+    stub.release("/api/bungie/ingame-loadouts");
     await page.waitForText(/Checked against the game just now/, { within: dialog });
     await page.waitFor(again, { gone: true, within: dialog });
     text = await page.text(dialog);

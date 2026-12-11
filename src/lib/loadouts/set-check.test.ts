@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import type { ActivitySet } from "./activity-sets";
+import type { SetCheck, SetCheckState } from "./set-check";
+import type { SetSlotPlan } from "./slot-match";
 
 const fetchInGameLoadouts = vi.fn();
 const isSlotsFreshForSkip = vi.fn();
@@ -25,7 +27,7 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
-const { checkActivitySet, setCheckView } = await import("./set-check");
+const { checkActivitySet, setCheckView, withCheckDeadline } = await import("./set-check");
 
 const set: ActivitySet = { id: "s", name: "Raid", characterId: "c1", classType: 0, slots: [] };
 const pageArmory = { characters: [{ id: "c1" }], pieces: [] } as unknown as Armory;
@@ -91,82 +93,72 @@ describe("checkActivitySet", () => {
 });
 
 describe("setCheckView: the Apply dialog's check", () => {
-  const plans = [{ index: 0, kind: "exact" }];
-  beforeEach(() => {
-    fetchInGameLoadouts.mockReset().mockResolvedValue(inGame);
-    isSlotsFreshForSkip.mockReset();
-    planSetSlots.mockReset().mockImplementation(({ trustSlots }) => (trustSlots ? plans : [{ index: 0, kind: "apply" }]));
+  const applyPlans = [{ index: 0, kind: "apply" }] as unknown as SetSlotPlan[];
+  const exactPlans = [{ index: 0, kind: "exact" }] as unknown as SetSlotPlan[];
+  const read = (trusted: boolean, plans: SetSlotPlan[], profileRead = true): SetCheck =>
+    ({ ok: true, trusted, plans, profileRead }) as unknown as SetCheck;
+  const view = (state: Partial<SetCheckState>) =>
+    setCheckView({ checking: false, again: false, failed: false, ...state });
+
+  test("opening checks", () => {
+    expect(view({ checking: true })).toEqual({ kind: "checking", checkAgain: false });
   });
 
-  test("opening checks, and Apply waits for it", () => {
-    expect(setCheckView({ checking: true, again: false, failed: false })).toEqual({
-      notice: "checking",
+  test("stale, then Check again, then fresh: the slots are compared and the offer goes", () => {
+    expect(view({ result: read(false, applyPlans) })).toEqual({ kind: "stale", plans: applyPlans, checkAgain: true });
+    // While Check again runs, its button stays (disabled by "checking").
+    expect(view({ checking: true, again: true })).toEqual({ kind: "checking", checkAgain: true });
+    expect(view({ again: true, result: read(true, exactPlans) })).toEqual({
+      kind: "checked",
+      plans: exactPlans,
       checkAgain: false,
-      canApply: false,
     });
   });
 
-  test("stale, then Check again, then fresh: the slots are compared and the offer goes", async () => {
-    isSlotsFreshForSkip.mockReturnValueOnce(false).mockReturnValueOnce(true);
-    const stale = await check();
-    expect(setCheckView({ checking: false, again: false, result: stale, failed: false })).toMatchObject({
-      notice: "stale",
-      plans: [{ kind: "apply" }],
+  test("stale, then Check again, still stale: the notice and the offer stay", () => {
+    expect(view({ again: true, result: read(false, applyPlans) })).toEqual({
+      kind: "stale",
+      plans: applyPlans,
       checkAgain: true,
-      canApply: true,
-    });
-    // Check again runs: the button stays (disabled by `checking`) and Apply can't start.
-    expect(setCheckView({ checking: true, again: true, failed: false })).toEqual({
-      notice: "checking",
-      checkAgain: true,
-      canApply: false,
-    });
-    const fresh = await check();
-    expect(setCheckView({ checking: false, again: true, result: fresh, failed: false })).toEqual({
-      notice: "checked",
-      plans,
-      checkAgain: false,
-      canApply: true,
-    });
-    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
-  });
-
-  test("stale, then Check again, still stale: the notice and the offer stay", async () => {
-    isSlotsFreshForSkip.mockReturnValue(false);
-    const first = await check();
-    expect(setCheckView({ checking: false, again: false, result: first, failed: false })).toMatchObject({
-      notice: "stale",
-      checkAgain: true,
-    });
-    const again = await check();
-    expect(setCheckView({ checking: false, again: true, result: again, failed: false })).toMatchObject({
-      notice: "stale",
-      plans: [{ kind: "apply" }],
-      checkAgain: true,
-      canApply: true,
     });
   });
 
-  test("a failed check says why and offers no Check again", async () => {
-    fetchInGameLoadouts.mockRejectedValue(new InGameLoadoutsError("Bungie is down", false));
-    expect(setCheckView({ checking: false, again: true, result: await check(), failed: false })).toEqual({
-      notice: "error",
+  test("a failed read offers Check again, unless the session is gone", () => {
+    expect(view({ result: { ok: false, error: "Bungie is down", reauth: false } })).toEqual({
+      kind: "error",
       error: "Bungie is down",
-      checkAgain: false,
-      canApply: true,
+      checkAgain: true,
     });
-    expect(setCheckView({ checking: false, again: false, failed: true })).toMatchObject({
-      notice: "error",
-      error: "Couldn't check with Bungie",
+    expect(view({ failed: true })).toEqual({ kind: "error", error: "Couldn't check with Bungie", checkAgain: true });
+    expect(view({ result: { ok: false, error: "Sign in again", reauth: true } })).toMatchObject({
+      kind: "error",
+      checkAgain: false,
     });
   });
 
-  test("slots read without the profile", async () => {
-    isSlotsFreshForSkip.mockReturnValue(true);
-    const result = await check({ refreshArmory: async () => ({ error: new Error("down"), isSuccess: false }) });
-    expect(setCheckView({ checking: false, again: false, result, failed: false })).toMatchObject({
-      notice: "no-profile",
+  test("slots read without the profile", () => {
+    expect(view({ result: read(true, exactPlans, false) })).toEqual({
+      kind: "no-profile",
+      plans: exactPlans,
       checkAgain: false,
     });
+  });
+});
+
+describe("withCheckDeadline", () => {
+  test("a check that never answers ends as an error", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = withCheckDeadline(new Promise<SetCheck>(() => {}), 1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await pending).toEqual({ ok: false, error: "Bungie didn't answer in time", reauth: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("an answer in time passes through", async () => {
+    const answer = { ok: false, error: "x", reauth: true } as const;
+    expect(await withCheckDeadline(Promise.resolve(answer), 1000)).toBe(answer);
   });
 });

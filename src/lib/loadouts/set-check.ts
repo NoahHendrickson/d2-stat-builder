@@ -97,30 +97,40 @@ export interface SetCheckState {
   failed: boolean;
 }
 
-/** What the Apply dialog shows for its check (see RunConfirmDialog). */
-export interface SetCheckView {
-  /** The line under the slot list. */
-  notice?: "checking" | "error" | "stale" | "no-profile" | "checked";
-  /** With notice "error". */
-  error?: string;
-  /** The per-slot plans of a finished check. */
-  plans?: SetSlotPlan[];
-  /**
-   * Offer Check again: Bungie sent an older copy of the slots, so reading them again in a
-   * few seconds can still compare them. It stays while that re-check runs.
-   */
-  checkAgain: boolean;
-  /** Apply in-game can start: no check is running. */
-  canApply: boolean;
+/**
+ * What the Apply dialog shows for its check (see RunConfirmDialog). `checkAgain` offers
+ * Check again: after an older copy of the slots or a failed read, reading again in a few
+ * seconds can still work. It stays, disabled, while that re-check runs.
+ */
+export type SetCheckView = { checkAgain: boolean } & (
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "error"; error: string }
+  /** stale: Bungie sent an older copy of the slots, so every slot is planned "apply". */
+  | { kind: "stale" | "no-profile" | "checked"; plans: SetSlotPlan[] }
+);
+
+export function setCheckView({ checking, again, result, failed }: SetCheckState): SetCheckView {
+  if (checking) return { kind: "checking", checkAgain: again };
+  if (!result) {
+    return failed
+      ? { kind: "error", error: "Couldn't check with Bungie", checkAgain: true }
+      : { kind: "idle", checkAgain: false };
+  }
+  // A dead session signs in again instead.
+  if (!result.ok) return { kind: "error", error: result.error, checkAgain: !result.reauth };
+  const kind = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
+  return { kind, plans: result.plans, checkAgain: kind === "stale" };
 }
 
-export function setCheckView(state: SetCheckState): SetCheckView {
-  if (state.checking) return { notice: "checking", checkAgain: state.again, canApply: false };
-  const { result } = state;
-  if (!result?.ok) {
-    const error = result ? result.error : state.failed ? "Couldn't check with Bungie" : undefined;
-    return error ? { notice: "error", error, checkAgain: false, canApply: true } : { checkAgain: false, canApply: true };
-  }
-  const notice = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
-  return { notice, plans: result.plans, checkAgain: !result.trusted, canApply: true };
+/** How long the Apply dialog waits for a check before it gives up and Apply comes back. */
+export const SET_CHECK_DEADLINE_MS = 30_000;
+
+/** `check`, or an error once `ms` pass without an answer (neither read has a timeout). */
+export function withCheckDeadline(check: Promise<SetCheck>, ms = SET_CHECK_DEADLINE_MS): Promise<SetCheck> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<SetCheck>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, error: "Bungie didn't answer in time", reauth: false }), ms);
+  });
+  return Promise.race([check, late]).finally(() => clearTimeout(timer));
 }

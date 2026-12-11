@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -12,7 +12,13 @@ import {
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "@/lib/loadouts/activity-sets";
-import { setCheckView, type SetCheck, type SetCheckState } from "@/lib/loadouts/set-check";
+import {
+  setCheckView,
+  withCheckDeadline,
+  type SetCheck,
+  type SetCheckState,
+  type SetCheckView,
+} from "@/lib/loadouts/set-check";
 import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
 import type { SlotDifference, SlotMatchKind } from "@/lib/loadouts/slot-match";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
@@ -151,6 +157,29 @@ export function describeDifference(d: SlotDifference, manifest: Manifest): strin
   }
 }
 
+/** The line under the Apply dialog's slot list. */
+function checkNotice(view: SetCheckView): ReactNode {
+  switch (view.kind) {
+    case "idle":
+      return null;
+    case "checking":
+      return "Checking with Bungie…";
+    case "error":
+      return (
+        <span className="text-warning">
+          {view.error.replace(/\.?$/, ".")}{" "}
+          {view.checkAgain ? "Check again in a few seconds." : "Close this and try again."}
+        </span>
+      );
+    case "stale":
+      return "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Check again in a few seconds.";
+    case "no-profile":
+      return "Checked your slots with the game just now, but Bungie didn't send your profile, so where your gear is comes from this page's copy.";
+    case "checked":
+      return "Checked against the game just now.";
+  }
+}
+
 /**
  * What running a set will do, slot by slot, before anything is overwritten. It opens
  * checking the game (see checkActivitySet) and lists what differs in each slot. When
@@ -182,7 +211,8 @@ function RunConfirmDialog({
     onOpenChange(next);
   };
   const view = setCheckView(check);
-  const planByIndex = view.plans && new Map(view.plans.map((p) => [p.index, p]));
+  const checking = view.kind === "checking";
+  const planByIndex = "plans" in view ? new Map(view.plans.map((p) => [p.index, p])) : undefined;
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -252,17 +282,7 @@ function RunConfirmDialog({
           })}
         </ol>
         <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
-          {view.notice === "checking"
-            ? "Checking with Bungie…"
-            : view.notice === "error"
-              ? <span className="text-warning">{view.error?.replace(/\.?$/, ".")} Close this and try again.</span>
-              : view.notice === "stale"
-                ? "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Check again in a few seconds."
-                : view.notice === "no-profile"
-                  ? "Checked your slots with the game just now, but Bungie didn't send your profile, so where your gear is comes from this page's copy."
-                  : view.notice === "checked"
-                    ? "Checked against the game just now."
-                    : null}
+          {checkNotice(view)}
         </p>
         <label className="flex cursor-pointer items-center gap-2 text-sm">
           <Checkbox checked={forceAll} onCheckedChange={(v) => setForceAll(v === true)} />
@@ -270,8 +290,8 @@ function RunConfirmDialog({
         </label>
         <DialogFooter>
           {view.checkAgain && (
-            <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={check.checking}>
-              <HugeiconsIcon icon={RefreshIcon} className={cn(check.checking && "animate-spin")} aria-hidden />
+            <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={checking}>
+              <HugeiconsIcon icon={RefreshIcon} className={cn(checking && "animate-spin")} aria-hidden />
               Check again
             </Button>
           )}
@@ -279,7 +299,7 @@ function RunConfirmDialog({
             Cancel
           </Button>
           <Button
-            disabled={!view.canApply}
+            disabled={checking}
             onClick={() => {
               const force = forceAll;
               setForceAll(false);
@@ -332,8 +352,12 @@ export function ActivitySetFooter({
   const [confirming, setConfirming] = useState(false);
   // Each open checks again, and so does Check again; a check that lands after the dialog
   // closed only fills the closed dialog, and the next mutate() drops it. Not reset on
-  // close, so the dialog keeps its content while it fades out.
-  const check = useMutation({ mutationFn: ({ set: s }: { set: ActivitySet; again: boolean }) => onCheck(s) });
+  // close, so the dialog keeps its content while it fades out. `again` is unused by the
+  // check: it rides in the variables so the dialog reads which button started the running
+  // check from the same mutation (v5 swaps variables and clears data on each mutate()).
+  const check = useMutation({
+    mutationFn: ({ set: s }: { set: ActivitySet; again: boolean }) => withCheckDeadline(onCheck(s)),
+  });
 
   return (
     <div className="flex flex-col gap-2">

@@ -109,6 +109,7 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
   - `toast(rx)` waits for a toast whose title matches and returns it; `toasts()` lists the current titles.
 - **`stub`:**
   - `requests`: every `/api` call as `{ method, path, body, status }`. `writes()` returns the non-GET ones; `last(method, pathPrefix)` the latest matching one.
+  - `hold(pathPrefix)` / `release(pathPrefix)`: hold every request under a path until released, to see a busy state; held requests are answered from the store as it is at release.
   - `store`: `loadouts` (Map by id), `settings`, `usage` (Map by query key), `ingameSlots`. Bodies the real route would reject get a 400, as they would there.
   - `user`: the fake session's user.
 - **`step(label, fn)`:** name a step after its feature-map sub-feature ID (`lo-edit: …`).
