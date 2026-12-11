@@ -176,7 +176,8 @@ function RunConfirmDialog({
               : `Each loadout is equipped on your ${className} and saved over its in-game slot. Slots that already match are skipped and keep their saved weapons and fashion (checked again when you start); for updated slots, unset weapons are saved as whatever you have on. You'll end up wearing the last one.`}
           </DialogDescription>
         </DialogHeader>
-        <ol className="flex flex-col gap-1.5 text-sm">
+        {/* Ten slots with their differences can outgrow the screen; the list scrolls, the buttons stay. */}
+        <ol className="d2-scroll flex max-h-[50dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
           {set.slots.map((s) => {
             const saved = loadouts.find((l) => l.id === s.loadoutId);
             const plan = planByIndex?.get(s.index);
