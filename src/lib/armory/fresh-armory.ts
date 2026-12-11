@@ -12,7 +12,8 @@ const CLOCK_SLACK_MS = 2000;
  * Re-read the profile from Bungie before acting on gear: the page's copy can be minutes
  * old. Bungie can serve a cached profile for a few seconds after gear moves, so with a
  * `since` (epoch ms) it waits briefly for one minted after then; 0 takes the first read.
- * Resolves to the newest armory read, or undefined when every read failed.
+ * Resolves to the newest armory read, or undefined when every read failed (a failed
+ * refetch's cached data doesn't count).
  */
 export async function rereadProfile(
   refresh: () => Promise<RefreshResult>,
@@ -21,7 +22,8 @@ export async function rereadProfile(
   let latest: Armory | undefined;
   for (let i = 0; i < FRESH_PROFILE_TRIES; i++) {
     const result = await refresh().catch(() => undefined);
-    if (result?.data) {
+    // A failed refetch still hands back the cached profile: only a successful one is a read.
+    if (result?.isSuccess && result.data) {
       latest = result.data;
       if ((result.mintedAt ?? NaN) >= since - CLOCK_SLACK_MS) return latest;
     }

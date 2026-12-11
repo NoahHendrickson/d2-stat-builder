@@ -69,6 +69,13 @@ describe("checkActivitySet", () => {
     expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false });
   });
 
+  test("a failed refetch's cached profile isn't a read", async () => {
+    const result = await check({
+      refreshArmory: async () => ({ data: liveArmory, mintedAt: 1, error: new Error("down"), isSuccess: false }),
+    });
+    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false });
+  });
+
   test("a failed slots read says why, and whether to sign in again", async () => {
     fetchInGameLoadouts.mockRejectedValue(new InGameLoadoutsError("Bungie needs you to sign in again", true));
     expect(await check()).toEqual({ ok: false, error: "Bungie needs you to sign in again", reauth: true });

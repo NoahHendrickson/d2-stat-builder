@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   dismissApplyProgress();
   requestMoves.mockReset().mockResolvedValue({ ok: true });
-  refreshArmory.mockImplementation(async () => ({ data: {}, mintedAt: Date.now() }));
+  refreshArmory.mockImplementation(async () => ({ data: {}, mintedAt: Date.now(), isSuccess: true, error: null }));
   inventory = {
     characters: [{ id: "H", classType: 1, equipped: {}, inventory: {}, postmaster: [] }],
     vault: { [BUCKETS.kinetic]: ["a", "b", "c"].map(gun) },
