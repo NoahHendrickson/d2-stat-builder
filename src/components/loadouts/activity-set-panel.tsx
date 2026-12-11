@@ -165,7 +165,7 @@ function RunConfirmDialog({
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
         <DialogHeader className="pr-8">
           <DialogTitle>
             {mode === "check" ? `Check ${set.name} against the game` : `Apply ${set.name} to the game?`}
@@ -176,8 +176,9 @@ function RunConfirmDialog({
               : `Each loadout is equipped on your ${className} and saved over its in-game slot. Slots that already match are skipped and keep their saved weapons and fashion (checked again when you start); for updated slots, unset weapons are saved as whatever you have on. You'll end up wearing the last one.`}
           </DialogDescription>
         </DialogHeader>
-        {/* Ten slots with their differences can outgrow the screen; the list scrolls, the buttons stay. */}
-        <ol className="d2-scroll flex max-h-[50dvh] flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
+        {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
+            screen's height and only this list gives way, scrolling, so the buttons stay. */}
+        <ol className="d2-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
           {set.slots.map((s) => {
             const saved = loadouts.find((l) => l.id === s.loadoutId);
             const plan = planByIndex?.get(s.index);
