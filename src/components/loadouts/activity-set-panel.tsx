@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   FloppyDiskIcon,
@@ -10,8 +11,9 @@ import {
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "@/lib/loadouts/activity-sets";
+import type { SetCheck } from "@/lib/loadouts/set-check";
 import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
-import type { SetSlotPlan, SlotMatchKind } from "@/lib/loadouts/slot-match";
+import type { SlotDifference, SlotMatchKind } from "@/lib/loadouts/slot-match";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { ArmorThumb } from "@/components/armor-thumb";
@@ -111,22 +113,62 @@ const PREVIEW_BADGE: Record<SlotMatchKind, { text: string; className: string }> 
   apply: { text: "Update", className: "text-muted-foreground" },
 };
 
-/** What running a set will do, slot by slot, before anything is overwritten. */
+/** How many of a slot's differences are listed before "and N more". */
+const SHOWN_DIFFERENCES = 4;
+
+/** One line of what differs in a slot, for the Apply dialog. */
+export function describeDifference(d: SlotDifference, manifest: Manifest): string {
+  const plugName = (hash: number) =>
+    manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? `#${hash}`;
+  const itemName = (item: string) => (item === "subclass" ? "Subclass" : item === "artifact" ? "Artifact" : item);
+  switch (d.kind) {
+    case "empty":
+      return "The slot is empty";
+    case "dismantled":
+      return "The slot holds an item that's no longer in your inventory";
+    case "partial-loadout":
+      return "The loadout doesn't set all five armor pieces";
+    case "away":
+      return `${d.item} isn't on this character`;
+    case "missing":
+      return d.item === "subclass" || d.item === "artifact"
+        ? `The ${d.item} in the slot is a different one`
+        : `${d.item} isn't in the slot`;
+    case "unrecorded":
+      return d.item === "subclass" || d.item === "artifact"
+        ? `The slot doesn't record the ${d.item}'s plugs`
+        : `The slot doesn't record ${d.item}'s mods`;
+    case "unsaved-socket":
+      return `${d.item}: a mod socket isn't saved in the slot`;
+    case "protected-shader":
+      return `${d.item} wears a shader that couldn't be put back`;
+    case "plug": {
+      const has = d.current === undefined ? "nothing" : plugName(d.current);
+      const wants = d.wanted === undefined ? "leaves it empty" : `has ${plugName(d.wanted)}`;
+      return `${itemName(d.item)}: the slot has ${has}, the loadout ${wants}`;
+    }
+  }
+}
+
+/**
+ * What running a set will do, slot by slot, before anything is overwritten. It opens
+ * checking the game (see checkActivitySet) and lists what differs in each slot.
+ */
 function RunConfirmDialog({
   set,
   open,
   loadouts,
-  slotPlan,
-  previewFresh,
+  check,
+  manifest,
   onOpenChange,
   onConfirm,
 }: {
   set: ActivitySet;
   open: boolean;
   loadouts: readonly SavedLoadout[];
-  /** Shared `planSetSlots` result for the open set, or null while slots aren't loaded. */
-  slotPlan: readonly SetSlotPlan[] | null;
-  previewFresh: boolean;
+  /** The check the dialog opened with; `checking` until Bungie answers. */
+  check: { checking: boolean; result?: SetCheck; failed?: boolean };
+  manifest: Manifest;
   onOpenChange: (open: boolean) => void;
   onConfirm: (forceAll: boolean) => void;
 }) {
@@ -135,24 +177,26 @@ function RunConfirmDialog({
     if (!next) setForceAll(false);
     onOpenChange(next);
   };
-  const planByIndex = useMemo(
-    () => (slotPlan ? new Map(slotPlan.map((p) => [p.index, p])) : null),
-    [slotPlan],
-  );
+  const checked = check.result?.ok ? check.result : undefined;
+  const error = check.result && !check.result.ok ? check.result.error : check.failed ? "Couldn't check with Bungie" : undefined;
+  const plans = checked?.plans;
+  const planByIndex = useMemo(() => (plans ? new Map(plans.map((p) => [p.index, p])) : null), [plans]);
+  const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
         <DialogHeader className="pr-8">
           <DialogTitle>Apply {set.name} to the game?</DialogTitle>
           <DialogDescription>
-            Each loadout is equipped on your {CLASS_NAMES[set.classType] ?? "character"} and
-            saved over its in-game slot. Slots that already match are skipped and keep their
-            saved weapons and fashion (re-checked live when you start); for updated slots,
-            unset weapons are saved as whatever you have on. You&apos;ll end up wearing the
-            last one.
+            Each loadout is equipped on your {className} and saved over its in-game slot. Slots
+            that already match are skipped and keep their saved weapons and fashion (checked
+            again when you start); for updated slots, unset weapons are saved as whatever you
+            have on. You&apos;ll end up wearing the last one.
           </DialogDescription>
         </DialogHeader>
-        <ol className="flex flex-col gap-1.5 text-sm">
+        {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
+            screen's height and only this list gives way, scrolling, so the buttons stay. */}
+        <ol className="d2-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
           {set.slots.map((s) => {
             const saved = loadouts.find((l) => l.id === s.loadoutId);
             const plan = planByIndex?.get(s.index);
@@ -163,7 +207,7 @@ function RunConfirmDialog({
                 ? undefined
                 : forceAll
                   ? { text: "Re-save", className: "text-muted-foreground" }
-                  : plan && previewFresh
+                  : plan
                     ? PREVIEW_BADGE[plan.kind]
                     : undefined;
             const title = blocked
@@ -173,24 +217,51 @@ function RunConfirmDialog({
               : saved
                 ? saved.loadout.name
                 : "Deleted loadout (skipped)";
+            const differences = !forceAll && plan && plan.kind !== "blocked" ? plan.differences : [];
+            const hidden = differences.length - SHOWN_DIFFERENCES;
             return (
-              <li key={s.index} className="flex min-w-0 items-baseline gap-3">
-                <span className="d2-label w-12 shrink-0 text-[10px]">Slot {s.index + 1}</span>
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate",
-                    (blocked || !saved) && "text-warning",
+              <li key={s.index} className="flex min-w-0 flex-col gap-0.5">
+                <div className="flex min-w-0 items-baseline gap-3">
+                  <span className="d2-label w-12 shrink-0 text-[10px]">Slot {s.index + 1}</span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate",
+                      (blocked || !saved) && "text-warning",
+                    )}
+                  >
+                    {title}
+                  </span>
+                  {badge && (
+                    <span className={cn("shrink-0 text-xs", badge.className)}>{badge.text}</span>
                   )}
-                >
-                  {title}
-                </span>
-                {badge && (
-                  <span className={cn("shrink-0 text-xs", badge.className)}>{badge.text}</span>
+                </div>
+                {differences.length > 0 && (
+                  <ul className="text-muted-foreground ml-15 flex flex-col gap-0.5 text-xs leading-4">
+                    {differences.slice(0, SHOWN_DIFFERENCES).map((d, i) => (
+                      <li key={i} className="break-words">
+                        {describeDifference(d, manifest)}
+                      </li>
+                    ))}
+                    {hidden > 0 && <li>and {hidden} more</li>}
+                  </ul>
                 )}
               </li>
             );
           })}
         </ol>
+        <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
+          {check.checking
+            ? "Checking with Bungie…"
+            : error
+              ? <span className="text-warning">{error.replace(/\.?$/, ".")} Close this and try again.</span>
+              : checked && !checked.trusted
+                ? "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Close this and try again in a few seconds."
+                : checked && !checked.profileRead
+                  ? "Checked your slots with the game just now, but Bungie didn't send your profile, so where your gear is comes from this page's copy."
+                  : checked
+                    ? "Checked against the game just now."
+                    : null}
+        </p>
         <label className="flex cursor-pointer items-center gap-2 text-sm">
           <Checkbox checked={forceAll} onCheckedChange={(v) => setForceAll(v === true)} />
           <span>Re-save all slots (don&apos;t skip matching ones)</span>
@@ -222,8 +293,6 @@ function RunConfirmDialog({
 export function ActivitySetFooter({
   set,
   loadouts,
-  slotPlan,
-  previewFresh,
   status,
   saveAttention,
   onSaveAttentionEnd,
@@ -232,12 +301,12 @@ export function ActivitySetFooter({
   onRun,
   onStop,
   onMoveGear,
+  onCheck,
+  manifest,
 }: {
   /** The working copy; its name may still be blank. */
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
-  slotPlan: readonly SetSlotPlan[] | null;
-  previewFresh: boolean;
   status: SetFooterStatus;
   /** Above 0 pulses Save, pointing out what's unsaved; a new value replays it. */
   saveAttention: number;
@@ -247,8 +316,15 @@ export function ActivitySetFooter({
   onRun: (set: ActivitySet, forceAll: boolean) => void;
   onStop: () => void;
   onMoveGear: (set: ActivitySet) => void;
+  /** Re-reads the game and plans every slot of `set` (see checkActivitySet). */
+  onCheck: (set: ActivitySet) => Promise<SetCheck>;
+  manifest: Manifest;
 }) {
   const [confirming, setConfirming] = useState(false);
+  // Each open checks again; a check that lands after the dialog closed only fills the
+  // closed dialog, and the next open's mutate() drops it. Not reset on close, so the
+  // dialog keeps its content while it fades out.
+  const check = useMutation({ mutationFn: (s: ActivitySet) => onCheck(s) });
 
   return (
     <div className="flex flex-col gap-2">
@@ -288,7 +364,10 @@ export function ActivitySetFooter({
           <Button
             variant="emphatic"
             className="w-full gap-1.5"
-            onClick={() => setConfirming(true)}
+            onClick={() => {
+              setConfirming(true);
+              check.mutate(set);
+            }}
             disabled={!status.canApply}
           >
             <HugeiconsIcon icon={GameController03Icon} aria-hidden />
@@ -305,9 +384,9 @@ export function ActivitySetFooter({
             set={set}
             open={confirming}
             loadouts={loadouts}
-            slotPlan={slotPlan}
-            previewFresh={previewFresh}
-            onOpenChange={setConfirming}
+            check={{ checking: check.isPending, result: check.data, failed: check.isError }}
+            manifest={manifest}
+            onOpenChange={(next) => !next && setConfirming(false)}
             onConfirm={(forceAll) => {
               setConfirming(false);
               onRun(set, forceAll);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
@@ -12,8 +12,13 @@ import { runActivitySet } from "@/lib/loadouts/activity-set-run";
 import { useGearBlocked, useGearJob, type GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { moveGear } from "@/lib/loadouts/gear-move";
 import { wantedGear } from "@/lib/loadouts/gear-move-plan";
-import { isSlotsFreshForPreview, rereadInGameSlots, useSlotsSettling } from "@/lib/loadouts/ingame-save";
-import { planSetSlots } from "@/lib/loadouts/slot-match";
+import {
+  storeSlotsRead,
+  rereadInGameSlots,
+  useSlotsSettling,
+} from "@/lib/loadouts/ingame-save";
+import { checkActivitySet } from "@/lib/loadouts/set-check";
+import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
@@ -110,34 +115,16 @@ export function InGameLoadoutsView({
       if (wrote) void rereadInGameSlots(queryClient, set.characterId);
     });
 
-  const previewFresh =
-    !settling &&
-    !!activeSet &&
-    !!inGame &&
-    character?.id === activeSet.characterId &&
-    activeSetCharacter?.id === activeSet.characterId &&
-    isSlotsFreshForPreview(activeSet.characterId, inGame, sets.slotsQuery.dataUpdatedAt || Date.now());
-
-  const activeSlotPlan = useMemo(() => {
-    if (
-      !activeSet ||
-      !inGame ||
-      !activeSetCharacter ||
-      character?.id !== activeSet.characterId ||
-      activeSetCharacter.id !== activeSet.characterId
-    ) {
-      return null;
+  /** Re-read the game for a set; the slots it read become the page's when they're newer. */
+  const checkSet = async (set: ActivitySet) => {
+    const result = await checkActivitySet({ set, loadouts: sets.all, armory, refreshArmory, manifest });
+    if (!result.ok) {
+      if (result.reauth) void handleSessionExpired(queryClient);
+    } else {
+      storeSlotsRead(queryClient, set.characterId, result.inGame, result.receivedAt);
     }
-    return planSetSlots({
-      set: activeSet,
-      loadouts: sets.all,
-      inGame,
-      armory,
-      character: activeSetCharacter,
-      manifest,
-      trustSlots: previewFresh,
-    });
-  }, [activeSet, inGame, activeSetCharacter, character, sets.all, armory, manifest, previewFresh]);
+    return result;
+  };
 
   const moveSetGear = (set: ActivitySet) => {
     const setCharacter = armory.characters.find((c) => c.id === set.characterId);
@@ -280,11 +267,11 @@ export function InGameLoadoutsView({
             slotGrid={slotGrid}
             run={setRun}
             canRun={!gearLocked && sets.loadoutsLoaded}
-            slotPlan={activeSlotPlan}
-            previewFresh={previewFresh}
             onRun={runSet}
             onMoveGear={moveSetGear}
+            onCheck={checkSet}
             onDelete={(set) => setDialog({ kind: "delete-set", set })}
+            manifest={manifest}
           />
         </nav>
 

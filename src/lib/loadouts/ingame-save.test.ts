@@ -9,12 +9,13 @@ import {
   equipInGameSlot,
   inGameLoadoutsKey,
   isMintedFresh,
-  isSlotsFreshForPreview,
+  isReadNewerThanWrite,
   recordSlotWrite,
   relabelInGameSlot,
   rereadInGameSlots,
   SKIP_FRESHNESS_SLACK_MS,
   slotSnapshotLanded,
+  storeSlotsRead,
 } from "./ingame-save";
 
 const signOut = vi.hoisted(() => vi.fn(async () => {}));
@@ -276,8 +277,8 @@ describe("equipInGameSlot and isMintedFresh", () => {
     });
     const updated = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c-opt"))!;
     expect(updated.mintedAt).toBe(mintedAt);
-    expect(isSlotsFreshForPreview("c-opt", { mintedAt: updated.mintedAt }, 50_000)).toBe(false);
-    expect(isSlotsFreshForPreview("c-opt", { mintedAt: Date.now() + 3000 }, Date.now())).toBe(true);
+    expect(isReadNewerThanWrite("c-opt", { mintedAt: updated.mintedAt }, 50_000)).toBe(false);
+    expect(isReadNewerThanWrite("c-opt", { mintedAt: Date.now() + 3000 }, Date.now())).toBe(true);
     expect(updated.slots[0]).toEqual({
       index: 0,
       nameHash: 7,
@@ -291,5 +292,26 @@ describe("equipInGameSlot and isMintedFresh", () => {
         { itemInstanceId: "art1", itemHash: 400, plugs: { 3: 70, 5: 80 } },
       ],
     });
+  });
+});
+
+describe("storeSlotsRead", () => {
+  const read = (mintedAt: number): InGameLoadoutsResponse =>
+    ({ slots: [filled(0)], mintedAt, serverNow: mintedAt }) as unknown as InGameLoadoutsResponse;
+
+  test("keeps a read minted after the last write and drops an older one", () => {
+    const queryClient = new QueryClient();
+    recordSlotWrite("c-store", 100_000);
+    expect(storeSlotsRead(queryClient, "c-store", read(90_000), 90_000)).toBe(false);
+    expect(queryClient.getQueryData(inGameLoadoutsKey("c-store"))).toBeUndefined();
+    const fresh = read(200_000);
+    expect(storeSlotsRead(queryClient, "c-store", fresh, 200_000)).toBe(true);
+    expect(queryClient.getQueryData(inGameLoadoutsKey("c-store"))).toBe(fresh);
+  });
+
+  test("with `since`, a read must also be minted after it", () => {
+    const queryClient = new QueryClient();
+    expect(storeSlotsRead(queryClient, "c-since", read(150_000), 150_000, 300_000)).toBe(false);
+    expect(storeSlotsRead(queryClient, "c-since", read(400_000), 400_000, 300_000)).toBe(true);
   });
 });

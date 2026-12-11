@@ -2,7 +2,8 @@
 // write into it, delegating compilation to `compileLoadout` and diffing to `planFromLive`
 // so matching can never drift from real applies. Anything ambiguous (empty slot,
 // dismantled item, off-character gear, partial armor, unset armor mod socket, protected
-// shader) falls back to "apply" so a slot is never skipped with wrong gear or mods.
+// shader) falls back to "apply" so a slot is never skipped with wrong gear or mods. Each
+// "apply" says why, for the Apply dialog.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
 import type { ArmorPiece } from "../armory/normalize";
@@ -21,6 +22,7 @@ import {
   planFromLive,
   type LiveItem,
   type LiveSocket,
+  type PlannedPlug,
 } from "./apply-targets";
 import { compileLoadout } from "./compile-loadout";
 import { baselineEnergy } from "./energy";
@@ -33,13 +35,35 @@ import type { SavedLoadout } from "./types";
 /** What running a set needs to do for one slot. */
 export type SlotMatchKind = "exact" | "relabel-only" | "apply";
 
-/** Whether every armor piece and weapon saved in `slot` is currently on `characterId`. */
-export function allSlotItemsOnCharacter(
+/**
+ * Why a slot doesn't match its loadout, as data; the Apply dialog words it. `item` is the
+ * piece or weapon's name, or "subclass" / "artifact".
+ */
+export type SlotDifference =
+  | { kind: "empty" }
+  | { kind: "dismantled" }
+  | { kind: "partial-loadout" }
+  | { kind: "away"; item: string }
+  | { kind: "missing"; item: string }
+  | { kind: "unrecorded"; item: string }
+  | { kind: "unsaved-socket"; item: string }
+  | { kind: "protected-shader"; item: string }
+  /** A plug the apply would change: `wanted` undefined means the loadout empties the socket. */
+  | { kind: "plug"; item: string; current?: number; wanted?: number };
+
+/** A slot's match, with what differs (empty unless "apply"). */
+export interface SlotMatch {
+  kind: SlotMatchKind;
+  differences: SlotDifference[];
+}
+
+/** The first armor piece or weapon saved in `slot` that isn't on `characterId` right now. */
+export function offCharacterItem(
   slot: InGameLoadoutSlot,
   characterId: string,
   pieceMap: ReadonlyMap<string, ArmorPiece>,
   weaponMap: ReadonlyMap<string, LoadoutWeapon>,
-): boolean {
+): ArmorPiece | LoadoutWeapon | undefined {
   for (const item of slot.items) {
     const gear = pieceMap.get(item.itemInstanceId) ?? weaponMap.get(item.itemInstanceId);
     if (!gear) continue; // Subclass or artifact — always lives on the character.
@@ -47,9 +71,9 @@ export function allSlotItemsOnCharacter(
       (gear.location === "equipped" || gear.location === "inventory") &&
       gear.characterId === characterId &&
       !gear.postmaster;
-    if (!onChar) return false;
+    if (!onChar) return gear;
   }
-  return true;
+  return undefined;
 }
 
 /** Build a `LiveSocket[]` array from a slot item's sparse `index → plugHash` plug record. */
@@ -74,13 +98,15 @@ export interface SlotMatchInput {
   manifest: Manifest;
 }
 
+const apply = (difference: SlotDifference): SlotMatch => ({ kind: "apply", differences: [difference] });
+
 /**
  * Compare what `slot` currently holds in-game against what applying `saved` + `identifiers`
  * would save. Returns:
  * - `"exact"` when every piece is on this character and every specified piece, mod,
  *   subclass plug, artifact perk, cosmetic, and slot label already matches;
  * - `"relabel-only"` when all gear and plugs match on this character and only labels differ;
- * - `"apply"` otherwise (must stage/equip, plug, and snapshot).
+ * - `"apply"` otherwise (must stage/equip, plug, and snapshot), with what differs.
  */
 export function classifySlotMatch({
   slot,
@@ -92,39 +118,48 @@ export function classifySlotMatch({
   pieceMap = new Map(armory.pieces.map((p) => [p.instanceId, p])),
   weaponMap = new Map((armory.weapons ?? []).map((w) => [w.instanceId, w])),
   manifest,
-}: SlotMatchInput): SlotMatchKind {
-  if (slot.empty) return "apply";
+}: SlotMatchInput): SlotMatch {
+  if (slot.empty) return apply({ kind: "empty" });
   // A dismantled item in the slot must not be kept as a match.
-  if (slot.items.some((item) => item.itemHash === undefined)) return "apply";
+  if (slot.items.some((item) => item.itemHash === undefined)) {
+    return apply({ kind: "dismantled" });
+  }
   // Gear in the vault or on another character can't be equipped by EquipLoadout and
   // shouldn't be skipped as "already up to date".
-  if (!allSlotItemsOnCharacter(slot, character.id, pieceMap, weaponMap)) return "apply";
+  const away = offCharacterItem(slot, character.id, pieceMap, weaponMap);
+  if (away) return apply({ kind: "away", item: away.name });
 
   const pieces = resolved.armor.flatMap((a) => (a.piece ? [a.piece] : []));
   // Require all five armor slots; a partial loadout stays conservative and applies.
-  if (pieces.length !== ARMOR_SLOTS.length) return "apply";
+  if (pieces.length !== ARMOR_SLOTS.length) return apply({ kind: "partial-loadout" });
 
   const slotById = new Map(slot.items.map((item) => [item.itemInstanceId, item]));
   for (const piece of pieces) {
-    if (!slotById.get(piece.instanceId)?.plugs) return "apply";
+    const item = slotById.get(piece.instanceId);
+    if (!item) return apply({ kind: "missing", item: piece.name });
+    if (!item.plugs) return apply({ kind: "unrecorded", item: piece.name });
   }
 
   // Weapons specified by the loadout must all be present in the slot.
   // Armor-only loadouts (no weapons set) keep whatever weapons the slot already holds.
   for (const w of resolved.weapons) {
-    if (w.weapon && !slotById.has(w.weapon.instanceId)) return "apply";
+    if (w.weapon && !slotById.has(w.weapon.instanceId)) return apply({ kind: "missing", item: w.weapon.name });
   }
 
   // Subclass & artifact owned by this character must be present in the slot with plugs.
   const subclassItem = resolved.subclass
     ? character.subclassItems.find((s) => s.itemHash === resolved.subclass!.itemHash)
     : undefined;
-  if (subclassItem && !slotById.get(subclassItem.instanceId)?.plugs) return "apply";
+  if (subclassItem && !slotById.get(subclassItem.instanceId)?.plugs) {
+    return apply({ kind: slotById.has(subclassItem.instanceId) ? "unrecorded" : "missing", item: "subclass" });
+  }
 
   const artifactItem = resolved.artifact
     ? (character.artifacts ?? []).find((a) => a.itemHash === resolved.artifact!.itemHash)
     : undefined;
-  if (artifactItem && !slotById.get(artifactItem.instanceId)?.plugs) return "apply";
+  if (artifactItem && !slotById.get(artifactItem.instanceId)?.plugs) {
+    return apply({ kind: slotById.has(artifactItem.instanceId) ? "unrecorded" : "missing", item: "artifact" });
+  }
 
   // Verify every managed general/other armor mod socket is explicitly stored in the slot
   // (not UNSET_PLUG_HASH), and build LiveItems populated with the slot's plugs + energy.
@@ -136,7 +171,7 @@ export function classifySlotMatch({
     const slotPlugs = slotById.get(p.instanceId)!.plugs!;
     for (const s of p.sockets) {
       if ((s.kind === "general" || s.kind === "other") && slotPlugs[s.index] === undefined) {
-        return "apply";
+        return apply({ kind: "unsaved-socket", item: p.name });
       }
     }
     const baseUsed = baselineEnergy(
@@ -196,18 +231,26 @@ export function classifySlotMatch({
   // Unrecoverable-shader protection must be judged against live sockets on the server.
   for (const target of compiled.targets.items) {
     if (target.kind === "cosmetic" && target.sockets.some((s) => s.protect !== undefined)) {
-      return "apply";
+      return apply({ kind: "protected-shader", item: pieceMap.get(target.itemInstanceId)?.name ?? "armor" });
     }
   }
 
+  const itemName = (id: string, kind: PlannedPlug["kind"]) =>
+    kind === "subclass" || kind === "artifact" ? kind : (pieceMap.get(id)?.name ?? "armor");
   const diff = planFromLive(compiled.targets, (id) => slotLive.get(id), NO_PROTECTED_PLUGS);
-  if (diff.plugs.length > 0) return "apply";
+  const differences: SlotDifference[] = diff.plugs.map((p) => ({
+    kind: "plug",
+    item: itemName(p.itemInstanceId, p.kind),
+    ...(p.current !== undefined ? { current: p.current } : {}),
+    ...(p.clear ? {} : { wanted: p.plugItemHash }),
+  }));
+  if (differences.length > 0) return { kind: "apply", differences };
 
   const sameLabels =
     slot.nameHash === identifiers.nameHash &&
     slot.iconHash === identifiers.iconHash &&
     slot.colorHash === identifiers.colorHash;
-  return sameLabels ? "exact" : "relabel-only";
+  return { kind: sameLabels ? "exact" : "relabel-only", differences: [] };
 }
 
 export type SetSlotPlan =
@@ -219,11 +262,13 @@ export type SetSlotPlan =
       saved: SavedLoadout;
       identifiers: SlotIdentifiers;
       resolved: ResolvedLoadout;
+      /** Why it applies; empty when the slot wasn't compared (`trustSlots` off). */
+      differences: SlotDifference[];
     };
 
 /**
  * Plan what running `set` will do for every assigned slot. Shared by `runActivitySet` and
- * the confirmation dialog preview so both always agree.
+ * the Apply dialog so both always agree.
  */
 export function planSetSlots({
   set,
@@ -268,7 +313,7 @@ export function planSetSlots({
         reason: `${saved.loadout.name} has armor that isn't in your inventory`,
       };
     }
-    const kind: SlotMatchKind = trustSlots
+    const match: SlotMatch = trustSlots
       ? classifySlotMatch({
           slot,
           identifiers,
@@ -280,7 +325,7 @@ export function planSetSlots({
           weaponMap,
           manifest,
         })
-      : "apply";
-    return { kind, index: assignment.index, slot, saved, identifiers, resolved };
+      : { kind: "apply", differences: [] };
+    return { ...match, index: assignment.index, slot, saved, identifiers, resolved };
   });
 }

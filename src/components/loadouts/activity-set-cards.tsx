@@ -9,8 +9,8 @@ import {
 } from "@hugeicons/core-free-icons";
 import { MAX_ACTIVITY_SET_NAME_LENGTH, type ActivitySet } from "@/lib/loadouts/activity-sets";
 import type { SetRunJob } from "@/lib/loadouts/gear-job";
+import type { SetCheck } from "@/lib/loadouts/set-check";
 import { setFooterStatus } from "@/lib/loadouts/set-draft";
-import type { SetSlotPlan } from "@/lib/loadouts/slot-match";
 import { ActivitySetFooter } from "@/components/loadouts/activity-set-panel";
 import {
   SetCard,
@@ -18,6 +18,7 @@ import {
   SetRowAction,
   UNSAVED_DOT,
 } from "@/components/loadouts/set-card";
+import type { Manifest } from "@/lib/manifest/load";
 import type { SetEditor } from "@/components/loadouts/use-set-editor";
 import { Input } from "@/components/ui/input";
 
@@ -27,23 +28,23 @@ export function ActivitySetCards({
   slotGrid,
   run,
   canRun,
-  slotPlan,
-  previewFresh,
   onRun,
   onMoveGear,
+  onCheck,
   onDelete,
+  manifest,
 }: {
   sets: SetEditor;
   /** Drawn inside the open set. */
   slotGrid: ReactNode;
   run: SetRunJob | null;
   canRun: boolean;
-  /** Shared `planSetSlots` output for the open set, or null while slots aren't loaded. */
-  slotPlan: readonly SetSlotPlan[] | null;
-  previewFresh: boolean;
   onRun: (set: ActivitySet, forceAll: boolean) => void;
   onMoveGear: (set: ActivitySet) => void;
+  onCheck: (set: ActivitySet) => Promise<SetCheck>;
   onDelete: (set: ActivitySet) => void;
+  /** Names the plugs a check lists. */
+  manifest: Manifest;
 }) {
   const [renamingId, setRenamingId] = useState<string>();
   const { activeSet, newSet, saving, unsaved } = sets;
@@ -123,8 +124,6 @@ export function ActivitySetCards({
               <ActivitySetFooter
                 set={set}
                 loadouts={sets.setLoadouts}
-                slotPlan={open ? slotPlan : null}
-                previewFresh={previewFresh}
                 status={setFooterStatus({
                   set,
                   isNew: !!newSet,
@@ -141,6 +140,8 @@ export function ActivitySetCards({
                 onRun={onRun}
                 onStop={() => run?.stop?.()}
                 onMoveGear={onMoveGear}
+                onCheck={onCheck}
+                manifest={manifest}
               />
             </div>
           </SetCard>

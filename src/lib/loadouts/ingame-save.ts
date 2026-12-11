@@ -134,17 +134,22 @@ export function isReadNewerThanWrite(
 }
 
 /**
- * Whether cached slots on the page are safe to preview match badges against before a run
- * starts. Shares the exact `mintedAfterWrite` rule used by `rereadInGameSlots` and
- * `isSlotsFreshForSkip`, so a settled read is always fresh for preview too.
+ * Make `response` the page's slots for `characterId` when Bungie minted it clearly after
+ * our last write there (and after `since`, when given); an older read is dropped so it
+ * can't undo an optimistic update. Returns whether it was stored.
  */
-export function isSlotsFreshForPreview(
+export function storeSlotsRead(
+  queryClient: QueryClient,
   characterId: string,
-  response: Pick<InGameLoadoutsResponse, "mintedAt" | "serverNow">,
+  response: InGameLoadoutsResponse,
   receivedAt: number = Date.now(),
+  since?: number,
 ): boolean {
-  if (settling.get().has(characterId)) return false;
-  return isReadNewerThanWrite(characterId, response, receivedAt);
+  const lastWrite = lastSlotWriteAt.get(characterId);
+  const writeAt = since === undefined ? lastWrite : Math.max(since, lastWrite ?? -Infinity);
+  if (!mintedAfterWrite(response.mintedAt, writeAt, clockOffsetFor(response, receivedAt))) return false;
+  queryClient.setQueryData(inGameLoadoutsKey(characterId), response);
+  return true;
 }
 
 /** Patch one slot in the shared in-game loadouts cache without touching `mintedAt`. */
@@ -231,19 +236,10 @@ export async function rereadInGameSlots(
 ): Promise<void> {
   markSettling(characterId, 1);
   try {
-    const writeAt = Math.max(since, lastSlotWriteAt.get(characterId) ?? -Infinity);
     for (let i = 0; i < SLOT_REREAD_TRIES; i++) {
       await new Promise((r) => setTimeout(r, SLOT_REREAD_DELAY_MS));
       const fresh = await fetchInGameLoadouts(characterId).catch(() => null);
-      const receivedAt = Date.now();
-      const clockOffsetMs =
-        fresh && typeof fresh.serverNow === "number" && Number.isFinite(fresh.serverNow)
-          ? fresh.serverNow - receivedAt
-          : 0;
-      if (fresh && mintedAfterWrite(fresh.mintedAt, writeAt, clockOffsetMs)) {
-        queryClient.setQueryData(inGameLoadoutsKey(characterId), fresh);
-        return;
-      }
+      if (fresh && storeSlotsRead(queryClient, characterId, fresh, Date.now(), since)) return;
     }
   } finally {
     markSettling(characterId, -1);

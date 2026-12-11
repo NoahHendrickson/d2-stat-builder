@@ -257,7 +257,7 @@ function classify(
     character,
     armory,
     manifest,
-  });
+  }).kind;
 }
 
 describe("classifySlotMatch", () => {
@@ -330,6 +330,73 @@ describe("classifySlotMatch", () => {
       i === 0 ? ({ ...p, location: "vault", characterId: undefined } as ArmorPiece) : p,
     );
     expect(classify(matchingSlot(), makeLoadout(), labels, vaulted)).toBe("apply");
+  });
+});
+
+describe("classifySlotMatch says what differs", () => {
+  const explain = (slot: InGameLoadoutSlot, saved: SavedLoadout) =>
+    classifySlotMatch({
+      slot,
+      identifiers: labels,
+      saved,
+      resolved: resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap),
+      character,
+      armory: {
+        characters: [character],
+        pieces,
+        weapons: [weapon],
+        fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]),
+      } as unknown as Armory,
+      manifest,
+    });
+
+  test("nothing for a match or a relabel", () => {
+    expect(explain(matchingSlot(), makeLoadout())).toEqual({ kind: "exact", differences: [] });
+    expect(explain(matchingSlot({ nameHash: 9 }), makeLoadout())).toEqual({ kind: "relabel-only", differences: [] });
+  });
+
+  test("a minor stat mod in the slot where the loadout has the major one (5 points apart)", () => {
+    const slot = matchingSlot();
+    slot.items[0].plugs = { ...slot.items[0].plugs, 0: MOD_STAT_1 };
+    expect(explain(slot, makeLoadout())).toEqual({
+      kind: "apply",
+      differences: [{ kind: "plug", item: "helmet", current: MOD_STAT_1, wanted: MOD_STAT_3 }],
+    });
+    // Unpinned, the major mod may land on another piece, but it's still a change.
+    expect(explain(slot, makeLoadout({ pinned: false })).kind).toBe("apply");
+  });
+
+  test("a leftover mod the loadout clears, and a subclass plug", () => {
+    const slot = matchingSlot();
+    slot.items[0].plugs = { ...slot.items[0].plugs, 2: MOD_FONT_3 };
+    slot.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs = { 0: 301, 5: 101, 7: 201 };
+    expect(explain(slot, makeLoadout()).differences).toEqual([
+      { kind: "plug", item: "helmet", current: MOD_FONT_3 },
+      { kind: "plug", item: "subclass", current: 301, wanted: 302 },
+    ]);
+  });
+
+  test("artifact perks that swap sockets still match", () => {
+    const saved = makeLoadout();
+    const art = saved.loadout.equipped.find((e) => e.hash === ART_HASH)!;
+    art.socketOverrides = { 0: ART_PERK_1, 1: ART_PERK_2 };
+    const slot = matchingSlot();
+    slot.items.find((i) => i.itemInstanceId === "art-1")!.plugs = { 0: ART_PERK_2, 1: ART_PERK_1 };
+    // compileLoadout keeps each perk in the socket it already holds, so a swap is no change.
+    expect(explain(slot, saved)).toEqual({ kind: "exact", differences: [] });
+  });
+
+  test("why a slot can't be compared", () => {
+    expect(explain(matchingSlot({ empty: true, items: [] }), makeLoadout()).differences).toEqual([{ kind: "empty" }]);
+    const noHelmet = matchingSlot();
+    noHelmet.items = noHelmet.items.filter((i) => i.itemInstanceId !== "armor-helmet");
+    expect(explain(noHelmet, makeLoadout()).differences).toEqual([{ kind: "missing", item: "helmet" }]);
+    const noSubclassPlugs = matchingSlot();
+    delete noSubclassPlugs.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs;
+    expect(explain(noSubclassPlugs, makeLoadout()).differences).toEqual([{ kind: "unrecorded", item: "subclass" }]);
+    const noSubclass = matchingSlot();
+    noSubclass.items = noSubclass.items.filter((i) => i.itemInstanceId !== "sub-arc");
+    expect(explain(noSubclass, makeLoadout()).differences).toEqual([{ kind: "missing", item: "subclass" }]);
   });
 });
 
