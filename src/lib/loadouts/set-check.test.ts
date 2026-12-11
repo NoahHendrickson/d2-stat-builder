@@ -25,7 +25,7 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
-const { checkActivitySet } = await import("./set-check");
+const { checkActivitySet, setCheckView } = await import("./set-check");
 
 const set: ActivitySet = { id: "s", name: "Raid", characterId: "c1", classType: 0, slots: [] };
 const pageArmory = { characters: [{ id: "c1" }], pieces: [] } as unknown as Armory;
@@ -87,5 +87,86 @@ describe("checkActivitySet", () => {
       refreshArmory: async () => ({ data: { ...liveArmory, characters: [] }, mintedAt: 1, isSuccess: true, error: null }),
     });
     expect(result).toEqual({ ok: false, error: "Its character is no longer on your account", reauth: false });
+  });
+});
+
+describe("setCheckView: the Apply dialog's check", () => {
+  const plans = [{ index: 0, kind: "exact" }];
+  beforeEach(() => {
+    fetchInGameLoadouts.mockReset().mockResolvedValue(inGame);
+    isSlotsFreshForSkip.mockReset();
+    planSetSlots.mockReset().mockImplementation(({ trustSlots }) => (trustSlots ? plans : [{ index: 0, kind: "apply" }]));
+  });
+
+  test("opening checks, and Apply waits for it", () => {
+    expect(setCheckView({ checking: true, again: false, failed: false })).toEqual({
+      notice: "checking",
+      checkAgain: false,
+      canApply: false,
+    });
+  });
+
+  test("stale, then Check again, then fresh: the slots are compared and the offer goes", async () => {
+    isSlotsFreshForSkip.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const stale = await check();
+    expect(setCheckView({ checking: false, again: false, result: stale, failed: false })).toMatchObject({
+      notice: "stale",
+      plans: [{ kind: "apply" }],
+      checkAgain: true,
+      canApply: true,
+    });
+    // Check again runs: the button stays (disabled by `checking`) and Apply can't start.
+    expect(setCheckView({ checking: true, again: true, failed: false })).toEqual({
+      notice: "checking",
+      checkAgain: true,
+      canApply: false,
+    });
+    const fresh = await check();
+    expect(setCheckView({ checking: false, again: true, result: fresh, failed: false })).toEqual({
+      notice: "checked",
+      plans,
+      checkAgain: false,
+      canApply: true,
+    });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+  });
+
+  test("stale, then Check again, still stale: the notice and the offer stay", async () => {
+    isSlotsFreshForSkip.mockReturnValue(false);
+    const first = await check();
+    expect(setCheckView({ checking: false, again: false, result: first, failed: false })).toMatchObject({
+      notice: "stale",
+      checkAgain: true,
+    });
+    const again = await check();
+    expect(setCheckView({ checking: false, again: true, result: again, failed: false })).toMatchObject({
+      notice: "stale",
+      plans: [{ kind: "apply" }],
+      checkAgain: true,
+      canApply: true,
+    });
+  });
+
+  test("a failed check says why and offers no Check again", async () => {
+    fetchInGameLoadouts.mockRejectedValue(new InGameLoadoutsError("Bungie is down", false));
+    expect(setCheckView({ checking: false, again: true, result: await check(), failed: false })).toEqual({
+      notice: "error",
+      error: "Bungie is down",
+      checkAgain: false,
+      canApply: true,
+    });
+    expect(setCheckView({ checking: false, again: false, failed: true })).toMatchObject({
+      notice: "error",
+      error: "Couldn't check with Bungie",
+    });
+  });
+
+  test("slots read without the profile", async () => {
+    isSlotsFreshForSkip.mockReturnValue(true);
+    const result = await check({ refreshArmory: async () => ({ error: new Error("down"), isSuccess: false }) });
+    expect(setCheckView({ checking: false, again: false, result, failed: false })).toMatchObject({
+      notice: "no-profile",
+      checkAgain: false,
+    });
   });
 });

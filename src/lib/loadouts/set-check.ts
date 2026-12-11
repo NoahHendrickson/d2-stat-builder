@@ -85,3 +85,42 @@ export async function checkActivitySet({
   });
   return { ok: true, plans, trusted, inGame, receivedAt, armory: current, profileRead: !!read, character };
 }
+
+/** Where the Apply dialog's check stands. */
+export interface SetCheckState {
+  /** A check is running. */
+  checking: boolean;
+  /** The running or last check came from Check again. */
+  again: boolean;
+  result?: SetCheck;
+  /** The check threw. */
+  failed: boolean;
+}
+
+/** What the Apply dialog shows for its check (see RunConfirmDialog). */
+export interface SetCheckView {
+  /** The line under the slot list. */
+  notice?: "checking" | "error" | "stale" | "no-profile" | "checked";
+  /** With notice "error". */
+  error?: string;
+  /** The per-slot plans of a finished check. */
+  plans?: SetSlotPlan[];
+  /**
+   * Offer Check again: Bungie sent an older copy of the slots, so reading them again in a
+   * few seconds can still compare them. It stays while that re-check runs.
+   */
+  checkAgain: boolean;
+  /** Apply in-game can start: no check is running. */
+  canApply: boolean;
+}
+
+export function setCheckView(state: SetCheckState): SetCheckView {
+  if (state.checking) return { notice: "checking", checkAgain: state.again, canApply: false };
+  const { result } = state;
+  if (!result?.ok) {
+    const error = result ? result.error : state.failed ? "Couldn't check with Bungie" : undefined;
+    return error ? { notice: "error", error, checkAgain: false, canApply: true } : { checkAgain: false, canApply: true };
+  }
+  const notice = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
+  return { notice, plans: result.plans, checkAgain: !result.trusted, canApply: true };
+}

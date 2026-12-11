@@ -34,6 +34,8 @@ export function createStub({ profile, seed = {} }) {
     // Like the real table: one record per query key, replaced when the query runs again.
     usage: new Map(Object.entries(seed.usage ?? {}).map(([key, pieces]) => [key, new Map(pieces)])),
     ingameSlots: seed.ingameSlots ?? Array.from({ length: 10 }, (_, index) => ({ index, nameHash: 101, iconHash: 201, colorHash: 301, items: [], empty: true })),
+    // How old the in-game slots read is, in ms. Above 5000 the app treats it as Bungie's older cached copy.
+    ingameSlotsAgeMs: 0,
     entries: new Map((seed.farmList ?? []).map((e) => [e.id, e])),
     // Crafting pattern progress by weapon name (GET /api/bungie/patterns).
     patterns: { ...seed.patterns },
@@ -221,7 +223,7 @@ export function createStub({ profile, seed = {} }) {
       return { status: 200, body: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", headers: { "content-type": "application/x-ndjson" } };
     }],
     ["POST", /^\/api\/bungie\/apply-loadout\/cancel$/, () => json(200, { ok: true })],
-    ["GET", /^\/api\/bungie\/ingame-loadouts$/, () => json(200, { slots: store.ingameSlots, identifiers: IDENTIFIERS, mintedAt: now() })],
+    ["GET", /^\/api\/bungie\/ingame-loadouts$/, () => json(200, { slots: store.ingameSlots, identifiers: IDENTIFIERS, mintedAt: now() - store.ingameSlotsAgeMs })],
     ["POST", /^\/api\/bungie\/ingame-loadouts$/, (b) => (Number.isInteger(b?.loadoutIndex) ? json(200, { ok: true }) : bad())],
     ["PATCH", /^\/api\/bungie\/ingame-loadouts$/, (b) => {
       const slot = store.ingameSlots[b?.loadoutIndex];

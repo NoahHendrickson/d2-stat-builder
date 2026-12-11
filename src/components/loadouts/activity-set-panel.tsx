@@ -7,11 +7,12 @@ import {
   FloppyDiskIcon,
   GameController03Icon,
   Loading03Icon,
+  RefreshIcon,
 } from "@hugeicons/core-free-icons";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "@/lib/loadouts/activity-sets";
-import type { SetCheck } from "@/lib/loadouts/set-check";
+import { setCheckView, type SetCheck, type SetCheckState } from "@/lib/loadouts/set-check";
 import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
 import type { SlotDifference, SlotMatchKind } from "@/lib/loadouts/slot-match";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
@@ -152,7 +153,8 @@ export function describeDifference(d: SlotDifference, manifest: Manifest): strin
 
 /**
  * What running a set will do, slot by slot, before anything is overwritten. It opens
- * checking the game (see checkActivitySet) and lists what differs in each slot.
+ * checking the game (see checkActivitySet) and lists what differs in each slot. When
+ * Bungie sends an older copy of the slots, Check again re-runs that check in place.
  */
 function RunConfirmDialog({
   set,
@@ -160,15 +162,17 @@ function RunConfirmDialog({
   loadouts,
   check,
   manifest,
+  onCheckAgain,
   onOpenChange,
   onConfirm,
 }: {
   set: ActivitySet;
   open: boolean;
   loadouts: readonly SavedLoadout[];
-  /** The check the dialog opened with; `checking` until Bungie answers. */
-  check: { checking: boolean; result?: SetCheck; failed?: boolean };
+  /** The dialog's latest check; `checking` until Bungie answers. */
+  check: SetCheckState;
   manifest: Manifest;
+  onCheckAgain: () => void;
   onOpenChange: (open: boolean) => void;
   onConfirm: (forceAll: boolean) => void;
 }) {
@@ -177,10 +181,8 @@ function RunConfirmDialog({
     if (!next) setForceAll(false);
     onOpenChange(next);
   };
-  const checked = check.result?.ok ? check.result : undefined;
-  const error = check.result && !check.result.ok ? check.result.error : check.failed ? "Couldn't check with Bungie" : undefined;
-  const plans = checked?.plans;
-  const planByIndex = useMemo(() => (plans ? new Map(plans.map((p) => [p.index, p])) : null), [plans]);
+  const view = setCheckView(check);
+  const planByIndex = view.plans && new Map(view.plans.map((p) => [p.index, p]));
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -250,15 +252,15 @@ function RunConfirmDialog({
           })}
         </ol>
         <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
-          {check.checking
+          {view.notice === "checking"
             ? "Checking with Bungie…"
-            : error
-              ? <span className="text-warning">{error.replace(/\.?$/, ".")} Close this and try again.</span>
-              : checked && !checked.trusted
-                ? "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Close this and try again in a few seconds."
-                : checked && !checked.profileRead
+            : view.notice === "error"
+              ? <span className="text-warning">{view.error?.replace(/\.?$/, ".")} Close this and try again.</span>
+              : view.notice === "stale"
+                ? "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Check again in a few seconds."
+                : view.notice === "no-profile"
                   ? "Checked your slots with the game just now, but Bungie didn't send your profile, so where your gear is comes from this page's copy."
-                  : checked
+                  : view.notice === "checked"
                     ? "Checked against the game just now."
                     : null}
         </p>
@@ -267,10 +269,17 @@ function RunConfirmDialog({
           <span>Re-save all slots (don&apos;t skip matching ones)</span>
         </label>
         <DialogFooter>
+          {view.checkAgain && (
+            <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={check.checking}>
+              <HugeiconsIcon icon={RefreshIcon} className={cn(check.checking && "animate-spin")} aria-hidden />
+              Check again
+            </Button>
+          )}
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
           <Button
+            disabled={!view.canApply}
             onClick={() => {
               const force = forceAll;
               setForceAll(false);
@@ -321,10 +330,10 @@ export function ActivitySetFooter({
   manifest: Manifest;
 }) {
   const [confirming, setConfirming] = useState(false);
-  // Each open checks again; a check that lands after the dialog closed only fills the
-  // closed dialog, and the next open's mutate() drops it. Not reset on close, so the
-  // dialog keeps its content while it fades out.
-  const check = useMutation({ mutationFn: (s: ActivitySet) => onCheck(s) });
+  // Each open checks again, and so does Check again; a check that lands after the dialog
+  // closed only fills the closed dialog, and the next mutate() drops it. Not reset on
+  // close, so the dialog keeps its content while it fades out.
+  const check = useMutation({ mutationFn: ({ set: s }: { set: ActivitySet; again: boolean }) => onCheck(s) });
 
   return (
     <div className="flex flex-col gap-2">
@@ -366,7 +375,7 @@ export function ActivitySetFooter({
             className="w-full gap-1.5"
             onClick={() => {
               setConfirming(true);
-              check.mutate(set);
+              check.mutate({ set, again: false });
             }}
             disabled={!status.canApply}
           >
@@ -384,8 +393,14 @@ export function ActivitySetFooter({
             set={set}
             open={confirming}
             loadouts={loadouts}
-            check={{ checking: check.isPending, result: check.data, failed: check.isError }}
+            check={{
+              checking: check.isPending,
+              again: check.variables?.again ?? false,
+              result: check.data,
+              failed: check.isError,
+            }}
             manifest={manifest}
+            onCheckAgain={() => check.mutate({ set, again: true })}
             onOpenChange={(next) => !next && setConfirming(false)}
             onConfirm={(forceAll) => {
               setConfirming(false);
