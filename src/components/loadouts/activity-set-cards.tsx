@@ -9,6 +9,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { MAX_ACTIVITY_SET_NAME_LENGTH, type ActivitySet } from "@/lib/loadouts/activity-sets";
 import type { SetRunJob } from "@/lib/loadouts/gear-job";
+import type { SetCheck } from "@/lib/loadouts/set-check";
 import { setFooterStatus } from "@/lib/loadouts/set-draft";
 import type { SetSlotPlan } from "@/lib/loadouts/slot-match";
 import { ActivitySetFooter } from "@/components/loadouts/activity-set-panel";
@@ -31,6 +32,7 @@ export function ActivitySetCards({
   previewFresh,
   onRun,
   onMoveGear,
+  onCheck,
   onDelete,
 }: {
   sets: SetEditor;
@@ -43,6 +45,7 @@ export function ActivitySetCards({
   previewFresh: boolean;
   onRun: (set: ActivitySet, forceAll: boolean) => void;
   onMoveGear: (set: ActivitySet) => void;
+  onCheck: (set: ActivitySet) => Promise<SetCheck>;
   onDelete: (set: ActivitySet) => void;
 }) {
   const [renamingId, setRenamingId] = useState<string>();
@@ -141,6 +144,7 @@ export function ActivitySetCards({
                 onRun={onRun}
                 onStop={() => run?.stop?.()}
                 onMoveGear={onMoveGear}
+                onCheck={onCheck}
               />
             </div>
           </SetCard>

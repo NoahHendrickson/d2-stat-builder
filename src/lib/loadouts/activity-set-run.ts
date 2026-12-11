@@ -7,7 +7,6 @@ import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { freshArmory } from "@/lib/armory/fresh-armory";
 import type { Manifest } from "@/lib/manifest/load";
-import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import type { ActivitySet } from "./activity-sets";
 import { applySavedLoadout } from "./apply-client";
 import { dismissApplyProgress } from "./apply-progress";
@@ -16,11 +15,8 @@ import { runGearJob, type SetRunJob, type SetSlotProgress } from "./gear-job";
 import {
   createLoadoutActionGap,
   equipInGameSlot,
-  fetchInGameLoadouts,
   fullyApplied,
   holdSlotsSettling,
-  InGameLoadoutsError,
-  isSlotsFreshForSkip,
   recordSlotWrite,
   relabelInGameSlot,
   settleSnapshot,
@@ -36,7 +32,8 @@ import {
   type KnownSpots,
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
-import { allSlotItemsOnCharacter, planSetSlots, type SetSlotPlan } from "./slot-match";
+import { checkActivitySet } from "./set-check";
+import { allSlotItemsOnCharacter, type SetSlotPlan } from "./slot-match";
 import { canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
 import type { SavedLoadout } from "./types";
 
@@ -172,37 +169,15 @@ async function run(
     },
   });
 
-  // Start both fetches in parallel, awaiting slots first so a dead session or slots error
-  // reports immediately instead of waiting out freshArmory retries.
-  const armoryPromise = freshArmory(refreshArmory, 0, armory);
-  let inGame: InGameLoadoutsResponse;
-  try {
-    inGame = await fetchInGameLoadouts(set.characterId);
-  } catch (err) {
-    toast.error(`Couldn't run ${set.name}`, err instanceof Error ? err.message : undefined);
-    if (err instanceof InGameLoadoutsError && err.reauth) void handleSessionExpired(queryClient);
+  const check = await checkActivitySet({ set, loadouts, armory, refreshArmory, manifest, forceAll });
+  if (!check.ok) {
+    toast.error(`Couldn't run ${set.name}`, check.error);
+    if (check.reauth) void handleSessionExpired(queryClient);
     return false;
   }
-  const slotsReceivedAt = Date.now();
-  let baseArmory = await armoryPromise;
+  const { plans, character: initialCharacter } = check;
+  let baseArmory = check.armory;
   let current = baseArmory;
-
-  const initialCharacter = current.characters.find((c) => c.id === set.characterId);
-  if (!initialCharacter) {
-    toast.error(`Couldn't run ${set.name}`, "Its character is no longer on your account");
-    return false;
-  }
-
-  const canSkip = !forceAll && isSlotsFreshForSkip(set.characterId, inGame, slotsReceivedAt);
-  const plans = planSetSlots({
-    set,
-    loadouts,
-    inGame,
-    armory: current,
-    character: initialCharacter,
-    manifest,
-    trustSlots: canSkip,
-  });
 
   const toRelabel: RunnableSlot[] = [];
   const toApply: RunnableSlot[] = [];

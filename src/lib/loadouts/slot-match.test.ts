@@ -9,7 +9,7 @@ import type { InGameLoadoutSlot, SlotIdentifiers } from "../bungie/ingame-loadou
 import type { Manifest } from "../manifest/load";
 import { resolveLoadout } from "./resolve";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
-import { classifySlotMatch, planSetSlots } from "./slot-match";
+import { classifySlotMatch, explainSlotMatch, planSetSlots } from "./slot-match";
 import type { SavedLoadout } from "./types";
 
 const CHAR = "2305843009200000001";
@@ -330,6 +330,66 @@ describe("classifySlotMatch", () => {
       i === 0 ? ({ ...p, location: "vault", characterId: undefined } as ArmorPiece) : p,
     );
     expect(classify(matchingSlot(), makeLoadout(), labels, vaulted)).toBe("apply");
+  });
+});
+
+describe("explainSlotMatch says what differs", () => {
+  const explain = (slot: InGameLoadoutSlot, saved: SavedLoadout) =>
+    explainSlotMatch({
+      slot,
+      identifiers: labels,
+      saved,
+      resolved: resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap),
+      character,
+      armory: {
+        characters: [character],
+        pieces,
+        weapons: [weapon],
+        fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]),
+      } as unknown as Armory,
+      manifest,
+    });
+
+  test("nothing for a match", () => {
+    expect(explain(matchingSlot(), makeLoadout())).toEqual({ kind: "exact", differences: [] });
+  });
+
+  test("a minor stat mod in the slot where the loadout has the major one (5 points apart)", () => {
+    const slot = matchingSlot();
+    slot.items[0].plugs = { ...slot.items[0].plugs, 0: MOD_STAT_1 };
+    expect(explain(slot, makeLoadout())).toEqual({
+      kind: "apply",
+      differences: ["helmet: the slot has Minor Mod, the loadout has Major Mod"],
+    });
+    // Unpinned, the major mod may land on another piece, but it's still a change.
+    expect(explain(slot, makeLoadout({ pinned: false })).kind).toBe("apply");
+  });
+
+  test("a leftover mod the loadout clears, and a subclass plug", () => {
+    const slot = matchingSlot();
+    slot.items[0].plugs = { ...slot.items[0].plugs, 2: MOD_FONT_3 };
+    slot.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs = { 0: 301, 5: 101, 7: 201 };
+    expect(explain(slot, makeLoadout()).differences).toEqual([
+      "helmet: the slot has Font Mod, the loadout leaves it empty",
+      "Subclass: the slot has Fist of Havoc, the loadout has Thundercrash",
+    ]);
+  });
+
+  test("why a slot can't be compared", () => {
+    expect(explain(matchingSlot({ empty: true, items: [] }), makeLoadout())).toEqual({
+      kind: "apply",
+      differences: ["The slot is empty"],
+    });
+    const noHelmet = matchingSlot();
+    noHelmet.items = noHelmet.items.filter((i) => i.itemInstanceId !== "armor-helmet");
+    expect(explain(noHelmet, makeLoadout()).differences).toEqual(["helmet isn't in the slot"]);
+  });
+
+  test("labels alone are reported for a relabel", () => {
+    expect(explain(matchingSlot({ nameHash: 9 }), makeLoadout())).toEqual({
+      kind: "relabel-only",
+      differences: ["Name, icon or colour"],
+    });
   });
 });
 

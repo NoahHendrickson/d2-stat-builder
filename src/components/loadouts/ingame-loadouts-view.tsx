@@ -12,7 +12,15 @@ import { runActivitySet } from "@/lib/loadouts/activity-set-run";
 import { useGearBlocked, useGearJob, type GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { moveGear } from "@/lib/loadouts/gear-move";
 import { wantedGear } from "@/lib/loadouts/gear-move-plan";
-import { isSlotsFreshForPreview, rereadInGameSlots, useSlotsSettling } from "@/lib/loadouts/ingame-save";
+import {
+  inGameLoadoutsKey,
+  isReadNewerThanWrite,
+  isSlotsFreshForPreview,
+  rereadInGameSlots,
+  useSlotsSettling,
+} from "@/lib/loadouts/ingame-save";
+import { checkActivitySet } from "@/lib/loadouts/set-check";
+import { handleSessionExpired } from "@/lib/auth/sign-out";
 import { planSetSlots } from "@/lib/loadouts/slot-match";
 import type { InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import { CLASS_NAMES } from "@/lib/armory/stats";
@@ -109,6 +117,17 @@ export function InGameLoadoutsView({
     }).then((wrote) => {
       if (wrote) void rereadInGameSlots(queryClient, set.characterId);
     });
+
+  /** Re-read the game for a set; the slots it read become the page's when they're newer. */
+  const checkSet = async (set: ActivitySet) => {
+    const result = await checkActivitySet({ set, loadouts: sets.all, armory, refreshArmory, manifest });
+    if (!result.ok) {
+      if (result.reauth) void handleSessionExpired(queryClient);
+    } else if (isReadNewerThanWrite(set.characterId, result.inGame, result.receivedAt)) {
+      queryClient.setQueryData(inGameLoadoutsKey(set.characterId), result.inGame);
+    }
+    return result;
+  };
 
   const previewFresh =
     !settling &&
@@ -238,7 +257,11 @@ export function InGameLoadoutsView({
                   label="Reload from the game"
                   icon={RefreshIcon}
                   iconClassName={cn((isFetching || settling) && "animate-spin")}
-                  onClick={() => void refetch()}
+                  onClick={() => {
+                    // The slot details read where each item is from the profile.
+                    void refetch();
+                    void refreshArmory();
+                  }}
                   disabled={isFetching || !character}
                 />
               )
@@ -284,6 +307,7 @@ export function InGameLoadoutsView({
             previewFresh={previewFresh}
             onRun={runSet}
             onMoveGear={moveSetGear}
+            onCheck={checkSet}
             onDelete={(set) => setDialog({ kind: "delete-set", set })}
           />
         </nav>
