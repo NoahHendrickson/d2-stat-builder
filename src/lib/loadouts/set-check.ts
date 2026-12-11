@@ -85,3 +85,52 @@ export async function checkActivitySet({
   });
   return { ok: true, plans, trusted, inGame, receivedAt, armory: current, profileRead: !!read, character };
 }
+
+/** Where the Apply dialog's check stands. */
+export interface SetCheckState {
+  /** A check is running. */
+  checking: boolean;
+  /** The running or last check came from Check again. */
+  again: boolean;
+  result?: SetCheck;
+  /** The check threw. */
+  failed: boolean;
+}
+
+/**
+ * What the Apply dialog shows for its check (see RunConfirmDialog). `checkAgain` offers
+ * Check again: after an older copy of the slots or a failed read, reading again in a few
+ * seconds can still work. It stays, disabled, while that re-check runs.
+ */
+export type SetCheckView = { checkAgain: boolean } & (
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "error"; error: string }
+  /** stale: Bungie sent an older copy of the slots, so every slot is planned "apply". */
+  | { kind: "stale" | "no-profile" | "checked"; plans: SetSlotPlan[] }
+);
+
+export function setCheckView({ checking, again, result, failed }: SetCheckState): SetCheckView {
+  if (checking) return { kind: "checking", checkAgain: again };
+  if (!result) {
+    return failed
+      ? { kind: "error", error: "Couldn't check with Bungie", checkAgain: true }
+      : { kind: "idle", checkAgain: false };
+  }
+  // A dead session signs in again instead.
+  if (!result.ok) return { kind: "error", error: result.error, checkAgain: !result.reauth };
+  const kind = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
+  return { kind, plans: result.plans, checkAgain: kind === "stale" };
+}
+
+/** How long the Apply dialog waits for a check before it gives up and Apply comes back. */
+export const SET_CHECK_DEADLINE_MS = 30_000;
+
+/** `check`, or an error once `ms` pass without an answer (neither read has a timeout). */
+export function withCheckDeadline(check: Promise<SetCheck>, ms = SET_CHECK_DEADLINE_MS): Promise<SetCheck> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<SetCheck>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false, error: "Bungie didn't answer in time", reauth: false }), ms);
+  });
+  return Promise.race([check, late]).finally(() => clearTimeout(timer));
+}

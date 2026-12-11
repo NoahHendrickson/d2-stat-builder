@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import type { ActivitySet } from "./activity-sets";
+import type { SetCheck, SetCheckState } from "./set-check";
+import type { SetSlotPlan } from "./slot-match";
 
 const fetchInGameLoadouts = vi.fn();
 const isSlotsFreshForSkip = vi.fn();
@@ -25,7 +27,7 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
-const { checkActivitySet } = await import("./set-check");
+const { checkActivitySet, setCheckView, withCheckDeadline } = await import("./set-check");
 
 const set: ActivitySet = { id: "s", name: "Raid", characterId: "c1", classType: 0, slots: [] };
 const pageArmory = { characters: [{ id: "c1" }], pieces: [] } as unknown as Armory;
@@ -87,5 +89,76 @@ describe("checkActivitySet", () => {
       refreshArmory: async () => ({ data: { ...liveArmory, characters: [] }, mintedAt: 1, isSuccess: true, error: null }),
     });
     expect(result).toEqual({ ok: false, error: "Its character is no longer on your account", reauth: false });
+  });
+});
+
+describe("setCheckView: the Apply dialog's check", () => {
+  const applyPlans = [{ index: 0, kind: "apply" }] as unknown as SetSlotPlan[];
+  const exactPlans = [{ index: 0, kind: "exact" }] as unknown as SetSlotPlan[];
+  const read = (trusted: boolean, plans: SetSlotPlan[], profileRead = true): SetCheck =>
+    ({ ok: true, trusted, plans, profileRead }) as unknown as SetCheck;
+  const view = (state: Partial<SetCheckState>) =>
+    setCheckView({ checking: false, again: false, failed: false, ...state });
+
+  test("opening checks", () => {
+    expect(view({ checking: true })).toEqual({ kind: "checking", checkAgain: false });
+  });
+
+  test("stale, then Check again, then fresh: the slots are compared and the offer goes", () => {
+    expect(view({ result: read(false, applyPlans) })).toEqual({ kind: "stale", plans: applyPlans, checkAgain: true });
+    // While Check again runs, its button stays (disabled by "checking").
+    expect(view({ checking: true, again: true })).toEqual({ kind: "checking", checkAgain: true });
+    expect(view({ again: true, result: read(true, exactPlans) })).toEqual({
+      kind: "checked",
+      plans: exactPlans,
+      checkAgain: false,
+    });
+  });
+
+  test("stale, then Check again, still stale: the notice and the offer stay", () => {
+    expect(view({ again: true, result: read(false, applyPlans) })).toEqual({
+      kind: "stale",
+      plans: applyPlans,
+      checkAgain: true,
+    });
+  });
+
+  test("a failed read offers Check again, unless the session is gone", () => {
+    expect(view({ result: { ok: false, error: "Bungie is down", reauth: false } })).toEqual({
+      kind: "error",
+      error: "Bungie is down",
+      checkAgain: true,
+    });
+    expect(view({ failed: true })).toEqual({ kind: "error", error: "Couldn't check with Bungie", checkAgain: true });
+    expect(view({ result: { ok: false, error: "Sign in again", reauth: true } })).toMatchObject({
+      kind: "error",
+      checkAgain: false,
+    });
+  });
+
+  test("slots read without the profile", () => {
+    expect(view({ result: read(true, exactPlans, false) })).toEqual({
+      kind: "no-profile",
+      plans: exactPlans,
+      checkAgain: false,
+    });
+  });
+});
+
+describe("withCheckDeadline", () => {
+  test("a check that never answers ends as an error", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = withCheckDeadline(new Promise<SetCheck>(() => {}), 1000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await pending).toEqual({ ok: false, error: "Bungie didn't answer in time", reauth: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("an answer in time passes through", async () => {
+    const answer = { ok: false, error: "x", reauth: true } as const;
+    expect(await withCheckDeadline(Promise.resolve(answer), 1000)).toBe(answer);
   });
 });

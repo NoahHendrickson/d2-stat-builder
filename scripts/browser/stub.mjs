@@ -34,6 +34,8 @@ export function createStub({ profile, seed = {} }) {
     // Like the real table: one record per query key, replaced when the query runs again.
     usage: new Map(Object.entries(seed.usage ?? {}).map(([key, pieces]) => [key, new Map(pieces)])),
     ingameSlots: seed.ingameSlots ?? Array.from({ length: 10 }, (_, index) => ({ index, nameHash: 101, iconHash: 201, colorHash: 301, items: [], empty: true })),
+    // How old the in-game slots read is, in ms. Above 5000 the app treats it as Bungie's older cached copy.
+    ingameSlotsAgeMs: 0,
     entries: new Map((seed.farmList ?? []).map((e) => [e.id, e])),
     // Crafting pattern progress by weapon name (GET /api/bungie/patterns).
     patterns: { ...seed.patterns },
@@ -221,7 +223,7 @@ export function createStub({ profile, seed = {} }) {
       return { status: 200, body: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", headers: { "content-type": "application/x-ndjson" } };
     }],
     ["POST", /^\/api\/bungie\/apply-loadout\/cancel$/, () => json(200, { ok: true })],
-    ["GET", /^\/api\/bungie\/ingame-loadouts$/, () => json(200, { slots: store.ingameSlots, identifiers: IDENTIFIERS, mintedAt: now() })],
+    ["GET", /^\/api\/bungie\/ingame-loadouts$/, () => json(200, { slots: store.ingameSlots, identifiers: IDENTIFIERS, mintedAt: now() - store.ingameSlotsAgeMs })],
     ["POST", /^\/api\/bungie\/ingame-loadouts$/, (b) => (Number.isInteger(b?.loadoutIndex) ? json(200, { ok: true }) : bad())],
     ["PATCH", /^\/api\/bungie\/ingame-loadouts$/, (b) => {
       const slot = store.ingameSlots[b?.loadoutIndex];
@@ -266,8 +268,13 @@ export function createStub({ profile, seed = {} }) {
     return json(501, { error: `no stub for ${method} ${u.pathname}` });
   }
 
+  /** Held path prefixes: a request whose path starts with one waits for `release(prefix)`. */
+  const holds = new Map();
+
   /** CDP `Fetch.requestPaused` handler for `launchBrowser({ onRequest })`. */
   async function onRequest({ requestId, request }, page) {
+    const path = new URL(request.url).pathname;
+    for (const [prefix, hold] of holds) if (path.startsWith(prefix)) await hold.promise;
     const res = handle(request.method, request.url, request.postData);
     if (res === "passthrough") return page.continueRequest(requestId);
     await page.fulfill(requestId, res.status, res.body, res.headers ?? { "content-type": "application/json" });
@@ -277,6 +284,17 @@ export function createStub({ profile, seed = {} }) {
     handle, onRequest, store, requests, unstubbed, user: STUB_USER,
     /** Requests that would have changed something on Bungie, Neon, or Discord. */
     writes: () => requests.filter((r) => r.method !== "GET"),
+    /** Hold every request whose path starts with `prefix` (answered from the store as it is when released). */
+    hold: (prefix) => {
+      let release;
+      const promise = new Promise((r) => (release = r));
+      holds.set(prefix, { promise, release });
+    },
+    /** Answer the requests held under `prefix`, and stop holding new ones. */
+    release: (prefix) => {
+      holds.get(prefix)?.release();
+      holds.delete(prefix);
+    },
     /** The latest request with this method whose path starts with `pathPrefix`. */
     last: (method, pathPrefix) => requests.filter((r) => r.method === method && r.path.startsWith(pathPrefix)).at(-1),
   };
