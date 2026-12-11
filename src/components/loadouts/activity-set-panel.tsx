@@ -6,7 +6,6 @@ import {
   FloppyDiskIcon,
   GameController03Icon,
   Loading03Icon,
-  RefreshIcon,
 } from "@hugeicons/core-free-icons";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
@@ -127,15 +126,13 @@ interface CheckState {
 
 /**
  * What running a set will do, slot by slot, before anything is overwritten. It opens
- * checking the game (see checkActivitySet) and lists what differs in each slot; Check
- * again re-reads it.
+ * checking the game (see checkActivitySet) and lists what differs in each slot.
  */
 function RunConfirmDialog({
   set,
   open,
   loadouts,
   check,
-  onCheck,
   onOpenChange,
   onConfirm,
 }: {
@@ -143,7 +140,6 @@ function RunConfirmDialog({
   open: boolean;
   loadouts: readonly SavedLoadout[];
   check: CheckState;
-  onCheck: () => void;
   onOpenChange: (open: boolean) => void;
   onConfirm: (forceAll: boolean) => void;
 }) {
@@ -230,9 +226,9 @@ function RunConfirmDialog({
           {check.checking
             ? "Checking with Bungie…"
             : check.error
-              ? <span className="text-warning">{check.error}</span>
+              ? <span className="text-warning">{check.error.replace(/\.?$/, ".")} Close this and try again.</span>
               : checked && !checked.trusted
-                ? "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Check again in a few seconds."
+                ? "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Close this and try again in a few seconds."
                 : checked
                   ? "Checked against the game just now."
                   : null}
@@ -242,10 +238,6 @@ function RunConfirmDialog({
           <span>Re-save all slots (don&apos;t skip matching ones)</span>
         </label>
         <DialogFooter>
-          <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheck} disabled={check.checking}>
-            <HugeiconsIcon icon={RefreshIcon} className={cn(check.checking && "animate-spin")} aria-hidden />
-            Check again
-          </Button>
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
           </Button>
@@ -379,7 +371,6 @@ export function ActivitySetFooter({
             open={confirming}
             loadouts={loadouts}
             check={check}
-            onCheck={runCheck}
             onOpenChange={(next) => !next && closeDialog()}
             onConfirm={(forceAll) => {
               closeDialog();

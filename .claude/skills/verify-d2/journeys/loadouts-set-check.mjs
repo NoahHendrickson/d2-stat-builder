@@ -40,11 +40,14 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     expect(/Matches/.test(text) && /The slot is empty/.test(text), "each slot shows its match and what differs");
     await shot("apply-dialog", { within: dialog });
     expect(stub.writes().filter((r) => r.path.startsWith("/api/bungie")).length === 0, "checking wrote nothing to the game");
-    const slotsMid = reads("/api/bungie/ingame-loadouts");
-    await page.click({ role: "button", name: "Check again" }, { within: dialog });
-    await page.waitFor(() => reads("/api/bungie/ingame-loadouts") > slotsMid);
-    await page.waitForText(/Checked against the game just now/, { within: dialog });
+    expect(!(await page.exists({ role: "button", name: /check/i }, { within: dialog })), "no manual check button");
     await page.press("Escape");
     await page.waitFor(dialog, { gone: true });
+    // Reopening checks again.
+    await page.waitFor(async () => (await page.count(apply)) === 1);
+    const slotsMid = reads("/api/bungie/ingame-loadouts");
+    await page.click(apply);
+    await page.waitFor(() => reads("/api/bungie/ingame-loadouts") > slotsMid);
+    await page.waitForText(/Checked against the game just now/, { within: dialog });
   });
 }
