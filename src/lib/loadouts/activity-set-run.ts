@@ -33,7 +33,7 @@ import {
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
 import { checkActivitySet } from "./set-check";
-import { allSlotItemsOnCharacter, type SetSlotPlan } from "./slot-match";
+import { offCharacterItem, type SetSlotPlan } from "./slot-match";
 import { canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
 import type { SavedLoadout } from "./types";
 
@@ -357,7 +357,7 @@ async function run(
     if (!stopping && !cancelled && !signedOut && lastRunnable && lastWasSkipped) {
       const pieceMap = new Map(current.pieces.map((p) => [p.instanceId, p]));
       const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
-      const onCharacter = allSlotItemsOnCharacter(lastRunnable.slot, set.characterId, pieceMap, weaponMap);
+      const onCharacter = !offCharacterItem(lastRunnable.slot, set.characterId, pieceMap, weaponMap);
       if (onCharacter) {
         update({ phase: `Equipping slot ${lastRunnable.index + 1}…` });
         await actionGap.wait();

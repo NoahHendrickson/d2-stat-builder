@@ -9,7 +9,7 @@ import type { InGameLoadoutSlot, SlotIdentifiers } from "../bungie/ingame-loadou
 import type { Manifest } from "../manifest/load";
 import { resolveLoadout } from "./resolve";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
-import { classifySlotMatch, explainSlotMatch, planSetSlots } from "./slot-match";
+import { classifySlotMatch, planSetSlots } from "./slot-match";
 import type { SavedLoadout } from "./types";
 
 const CHAR = "2305843009200000001";
@@ -257,7 +257,7 @@ function classify(
     character,
     armory,
     manifest,
-  });
+  }).kind;
 }
 
 describe("classifySlotMatch", () => {
@@ -333,9 +333,9 @@ describe("classifySlotMatch", () => {
   });
 });
 
-describe("explainSlotMatch says what differs", () => {
+describe("classifySlotMatch says what differs", () => {
   const explain = (slot: InGameLoadoutSlot, saved: SavedLoadout) =>
-    explainSlotMatch({
+    classifySlotMatch({
       slot,
       identifiers: labels,
       saved,
@@ -350,8 +350,9 @@ describe("explainSlotMatch says what differs", () => {
       manifest,
     });
 
-  test("nothing for a match", () => {
+  test("nothing for a match or a relabel", () => {
     expect(explain(matchingSlot(), makeLoadout())).toEqual({ kind: "exact", differences: [] });
+    expect(explain(matchingSlot({ nameHash: 9 }), makeLoadout())).toEqual({ kind: "relabel-only", differences: [] });
   });
 
   test("a minor stat mod in the slot where the loadout has the major one (5 points apart)", () => {
@@ -359,7 +360,7 @@ describe("explainSlotMatch says what differs", () => {
     slot.items[0].plugs = { ...slot.items[0].plugs, 0: MOD_STAT_1 };
     expect(explain(slot, makeLoadout())).toEqual({
       kind: "apply",
-      differences: ["helmet: the slot has Minor Mod, the loadout has Major Mod"],
+      differences: [{ kind: "plug", item: "helmet", current: MOD_STAT_1, wanted: MOD_STAT_3 }],
     });
     // Unpinned, the major mod may land on another piece, but it's still a change.
     expect(explain(slot, makeLoadout({ pinned: false })).kind).toBe("apply");
@@ -370,26 +371,32 @@ describe("explainSlotMatch says what differs", () => {
     slot.items[0].plugs = { ...slot.items[0].plugs, 2: MOD_FONT_3 };
     slot.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs = { 0: 301, 5: 101, 7: 201 };
     expect(explain(slot, makeLoadout()).differences).toEqual([
-      "helmet: the slot has Font Mod, the loadout leaves it empty",
-      "Subclass: the slot has Fist of Havoc, the loadout has Thundercrash",
+      { kind: "plug", item: "helmet", current: MOD_FONT_3 },
+      { kind: "plug", item: "subclass", current: 301, wanted: 302 },
     ]);
   });
 
-  test("why a slot can't be compared", () => {
-    expect(explain(matchingSlot({ empty: true, items: [] }), makeLoadout())).toEqual({
-      kind: "apply",
-      differences: ["The slot is empty"],
-    });
-    const noHelmet = matchingSlot();
-    noHelmet.items = noHelmet.items.filter((i) => i.itemInstanceId !== "armor-helmet");
-    expect(explain(noHelmet, makeLoadout()).differences).toEqual(["helmet isn't in the slot"]);
+  test("artifact perks that swap sockets still match", () => {
+    const saved = makeLoadout();
+    const art = saved.loadout.equipped.find((e) => e.hash === ART_HASH)!;
+    art.socketOverrides = { 0: ART_PERK_1, 1: ART_PERK_2 };
+    const slot = matchingSlot();
+    slot.items.find((i) => i.itemInstanceId === "art-1")!.plugs = { 0: ART_PERK_2, 1: ART_PERK_1 };
+    // compileLoadout keeps each perk in the socket it already holds, so a swap is no change.
+    expect(explain(slot, saved)).toEqual({ kind: "exact", differences: [] });
   });
 
-  test("labels alone are reported for a relabel", () => {
-    expect(explain(matchingSlot({ nameHash: 9 }), makeLoadout())).toEqual({
-      kind: "relabel-only",
-      differences: ["Name, icon or colour"],
-    });
+  test("why a slot can't be compared", () => {
+    expect(explain(matchingSlot({ empty: true, items: [] }), makeLoadout()).differences).toEqual([{ kind: "empty" }]);
+    const noHelmet = matchingSlot();
+    noHelmet.items = noHelmet.items.filter((i) => i.itemInstanceId !== "armor-helmet");
+    expect(explain(noHelmet, makeLoadout()).differences).toEqual([{ kind: "missing", item: "helmet" }]);
+    const noSubclassPlugs = matchingSlot();
+    delete noSubclassPlugs.items.find((i) => i.itemInstanceId === "sub-arc")!.plugs;
+    expect(explain(noSubclassPlugs, makeLoadout()).differences).toEqual([{ kind: "unrecorded", item: "subclass" }]);
+    const noSubclass = matchingSlot();
+    noSubclass.items = noSubclass.items.filter((i) => i.itemInstanceId !== "sub-arc");
+    expect(explain(noSubclass, makeLoadout()).differences).toEqual([{ kind: "missing", item: "subclass" }]);
   });
 });
 

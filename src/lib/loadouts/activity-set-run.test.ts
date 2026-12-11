@@ -17,7 +17,7 @@ const slotSnapshotLanded = vi.fn();
 const holdSlotsSettling = vi.fn();
 const handleSessionExpired = vi.fn();
 const planSetSlots = vi.fn<(...args: unknown[]) => SetSlotPlan[]>();
-const allSlotItemsOnCharacter = vi.fn();
+const offCharacterItem = vi.fn();
 const orderSlots = vi.fn();
 const canSafelyReorder = vi.fn();
 const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
@@ -44,7 +44,7 @@ vi.mock("./ingame-save", () => ({
 }));
 vi.mock("./slot-match", () => ({
   planSetSlots: (...args: unknown[]) => planSetSlots(...args),
-  allSlotItemsOnCharacter: (...args: unknown[]) => allSlotItemsOnCharacter(...args),
+  offCharacterItem: (...args: unknown[]) => offCharacterItem(...args),
 }));
 vi.mock("./slot-order", () => ({
   canSafelyReorder: (...args: unknown[]) => canSafelyReorder(...args),
@@ -118,7 +118,7 @@ describe("runActivitySet", () => {
     holdSlotsSettling.mockReset();
     handleSessionExpired.mockReset();
     planSetSlots.mockReset();
-    allSlotItemsOnCharacter.mockReset();
+    offCharacterItem.mockReset();
     orderSlots.mockReset();
     canSafelyReorder.mockReset();
     toastMock.success.mockReset();
@@ -131,7 +131,7 @@ describe("runActivitySet", () => {
     equipInGameSlot.mockResolvedValue({ ok: true });
     isSlotsFreshForSkip.mockReturnValue(true);
     holdSlotsSettling.mockReturnValue(vi.fn());
-    allSlotItemsOnCharacter.mockReturnValue(true);
+    offCharacterItem.mockReturnValue(undefined);
     canSafelyReorder.mockReturnValue(false);
     orderSlots.mockImplementation((entries: { item: unknown }[]) => entries.map((e) => e.item));
     planSetSlots.mockImplementation((arg: unknown) => {
@@ -370,7 +370,7 @@ describe("runActivitySet", () => {
 
   test("falls back to applySavedLoadout without snapshot if an earlier apply vaulted the last slot's gear", async () => {
     planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
-    allSlotItemsOnCharacter.mockReturnValue(false);
+    offCharacterItem.mockReturnValue({ name: "Boots" });
     const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
     await runActivitySet({
       set,

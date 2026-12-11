@@ -18,6 +18,7 @@ import {
   SetRowAction,
   UNSAVED_DOT,
 } from "@/components/loadouts/set-card";
+import type { Manifest } from "@/lib/manifest/load";
 import type { SetEditor } from "@/components/loadouts/use-set-editor";
 import { Input } from "@/components/ui/input";
 
@@ -31,6 +32,7 @@ export function ActivitySetCards({
   onMoveGear,
   onCheck,
   onDelete,
+  manifest,
 }: {
   sets: SetEditor;
   /** Drawn inside the open set. */
@@ -41,6 +43,8 @@ export function ActivitySetCards({
   onMoveGear: (set: ActivitySet) => void;
   onCheck: (set: ActivitySet) => Promise<SetCheck>;
   onDelete: (set: ActivitySet) => void;
+  /** Names the plugs a check lists. */
+  manifest: Manifest;
 }) {
   const [renamingId, setRenamingId] = useState<string>();
   const { activeSet, newSet, saving, unsaved } = sets;
@@ -137,6 +141,7 @@ export function ActivitySetCards({
                 onStop={() => run?.stop?.()}
                 onMoveGear={onMoveGear}
                 onCheck={onCheck}
+                manifest={manifest}
               />
             </div>
           </SetCard>

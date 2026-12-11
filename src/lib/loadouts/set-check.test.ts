@@ -22,6 +22,8 @@ vi.mock("./ingame-save", () => ({
   InGameLoadoutsError,
 }));
 vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSlots(...args) }));
+// rereadProfile waits between its tries; the waits don't matter here.
+vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
 const { checkActivitySet } = await import("./set-check");
 
@@ -48,7 +50,7 @@ describe("checkActivitySet", () => {
 
   test("plans from the profile and slots it just read", async () => {
     const result = await check();
-    expect(result).toMatchObject({ ok: true, trusted: true, armory: liveArmory, inGame });
+    expect(result).toMatchObject({ ok: true, trusted: true, armory: liveArmory, profileRead: true, inGame });
     expect(planSetSlots.mock.calls[0][0]).toMatchObject({ armory: liveArmory, inGame, trustSlots: true });
   });
 
@@ -64,7 +66,7 @@ describe("checkActivitySet", () => {
     const result = await check({
       refreshArmory: async () => ({ error: new Error("down"), isSuccess: false }),
     });
-    expect(result).toMatchObject({ ok: true, armory: pageArmory });
+    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false });
   });
 
   test("a failed slots read says why, and whether to sign in again", async () => {

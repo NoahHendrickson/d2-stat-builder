@@ -2,9 +2,9 @@
 
 // Checking an activity set against the game: re-read the profile and the character's
 // in-game slots from Bungie, then plan every slot from those reads. Running a set starts
-// with this, and the Check dialog shows its result, so both judge a slot the same way.
+// with this, and the Apply dialog shows its result, so both judge a slot the same way.
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
-import { freshArmory } from "@/lib/armory/fresh-armory";
+import { rereadProfile } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
@@ -26,6 +26,11 @@ export type SetCheck =
       /** Browser clock when the slots arrived. */
       receivedAt: number;
       armory: Armory;
+      /**
+       * False when every profile re-read failed and `armory` is the page's copy, which can
+       * be minutes old: only the slots were read from the game.
+       */
+      profileRead: boolean;
       character: ArmoryCharacter;
     }
   | { ok: false; error: string; reauth: boolean };
@@ -50,7 +55,7 @@ export async function checkActivitySet({
 }): Promise<SetCheck> {
   // Both reads at once; the slots first, so a dead session or a slots error reports
   // without waiting out the profile's retries.
-  const armoryPromise = freshArmory(refreshArmory, 0, armory);
+  const profilePromise = rereadProfile(refreshArmory, 0);
   let inGame: InGameLoadoutsResponse;
   try {
     inGame = await fetchInGameLoadouts(set.characterId);
@@ -62,7 +67,8 @@ export async function checkActivitySet({
     };
   }
   const receivedAt = Date.now();
-  const current = await armoryPromise;
+  const read = await profilePromise;
+  const current = read ?? armory;
   const character = current.characters.find((c) => c.id === set.characterId);
   if (!character) {
     return { ok: false, error: "Its character is no longer on your account", reauth: false };
@@ -77,5 +83,5 @@ export async function checkActivitySet({
     manifest,
     trustSlots: trusted,
   });
-  return { ok: true, plans, trusted, inGame, receivedAt, armory: current, character };
+  return { ok: true, plans, trusted, inGame, receivedAt, armory: current, profileRead: !!read, character };
 }

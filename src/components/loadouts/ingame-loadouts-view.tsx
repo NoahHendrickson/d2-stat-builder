@@ -13,8 +13,7 @@ import { useGearBlocked, useGearJob, type GearMoveTarget } from "@/lib/loadouts/
 import { moveGear } from "@/lib/loadouts/gear-move";
 import { wantedGear } from "@/lib/loadouts/gear-move-plan";
 import {
-  inGameLoadoutsKey,
-  isReadNewerThanWrite,
+  storeSlotsRead,
   rereadInGameSlots,
   useSlotsSettling,
 } from "@/lib/loadouts/ingame-save";
@@ -121,8 +120,8 @@ export function InGameLoadoutsView({
     const result = await checkActivitySet({ set, loadouts: sets.all, armory, refreshArmory, manifest });
     if (!result.ok) {
       if (result.reauth) void handleSessionExpired(queryClient);
-    } else if (isReadNewerThanWrite(set.characterId, result.inGame, result.receivedAt)) {
-      queryClient.setQueryData(inGameLoadoutsKey(set.characterId), result.inGame);
+    } else {
+      storeSlotsRead(queryClient, set.characterId, result.inGame, result.receivedAt);
     }
     return result;
   };
@@ -226,11 +225,7 @@ export function InGameLoadoutsView({
                   label="Reload from the game"
                   icon={RefreshIcon}
                   iconClassName={cn((isFetching || settling) && "animate-spin")}
-                  onClick={() => {
-                    // The slot details read where each item is from the profile.
-                    void refetch();
-                    void refreshArmory();
-                  }}
+                  onClick={() => void refetch()}
                   disabled={isFetching || !character}
                 />
               )
@@ -276,6 +271,7 @@ export function InGameLoadoutsView({
             onMoveGear={moveSetGear}
             onCheck={checkSet}
             onDelete={(set) => setDialog({ kind: "delete-set", set })}
+            manifest={manifest}
           />
         </nav>
 
