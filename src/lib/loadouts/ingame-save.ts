@@ -133,20 +133,6 @@ export function isReadNewerThanWrite(
   );
 }
 
-/**
- * Whether cached slots on the page are safe to preview match badges against before a run
- * starts. Shares the exact `mintedAfterWrite` rule used by `rereadInGameSlots` and
- * `isSlotsFreshForSkip`, so a settled read is always fresh for preview too.
- */
-export function isSlotsFreshForPreview(
-  characterId: string,
-  response: Pick<InGameLoadoutsResponse, "mintedAt" | "serverNow">,
-  receivedAt: number = Date.now(),
-): boolean {
-  if (settling.get().has(characterId)) return false;
-  return isReadNewerThanWrite(characterId, response, receivedAt);
-}
-
 /** Patch one slot in the shared in-game loadouts cache without touching `mintedAt`. */
 function patchCachedSlot(
   queryClient: QueryClient,

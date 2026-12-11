@@ -11,7 +11,6 @@ import { MAX_ACTIVITY_SET_NAME_LENGTH, type ActivitySet } from "@/lib/loadouts/a
 import type { SetRunJob } from "@/lib/loadouts/gear-job";
 import type { SetCheck } from "@/lib/loadouts/set-check";
 import { setFooterStatus } from "@/lib/loadouts/set-draft";
-import type { SetSlotPlan } from "@/lib/loadouts/slot-match";
 import { ActivitySetFooter } from "@/components/loadouts/activity-set-panel";
 import {
   SetCard,
@@ -28,8 +27,6 @@ export function ActivitySetCards({
   slotGrid,
   run,
   canRun,
-  slotPlan,
-  previewFresh,
   onRun,
   onMoveGear,
   onCheck,
@@ -40,9 +37,6 @@ export function ActivitySetCards({
   slotGrid: ReactNode;
   run: SetRunJob | null;
   canRun: boolean;
-  /** Shared `planSetSlots` output for the open set, or null while slots aren't loaded. */
-  slotPlan: readonly SetSlotPlan[] | null;
-  previewFresh: boolean;
   onRun: (set: ActivitySet, forceAll: boolean) => void;
   onMoveGear: (set: ActivitySet) => void;
   onCheck: (set: ActivitySet) => Promise<SetCheck>;
@@ -126,8 +120,6 @@ export function ActivitySetCards({
               <ActivitySetFooter
                 set={set}
                 loadouts={sets.setLoadouts}
-                slotPlan={open ? slotPlan : null}
-                previewFresh={previewFresh}
                 status={setFooterStatus({
                   set,
                   isNew: !!newSet,

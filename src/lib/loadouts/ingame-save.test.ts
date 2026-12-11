@@ -9,7 +9,7 @@ import {
   equipInGameSlot,
   inGameLoadoutsKey,
   isMintedFresh,
-  isSlotsFreshForPreview,
+  isReadNewerThanWrite,
   recordSlotWrite,
   relabelInGameSlot,
   rereadInGameSlots,
@@ -276,8 +276,8 @@ describe("equipInGameSlot and isMintedFresh", () => {
     });
     const updated = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c-opt"))!;
     expect(updated.mintedAt).toBe(mintedAt);
-    expect(isSlotsFreshForPreview("c-opt", { mintedAt: updated.mintedAt }, 50_000)).toBe(false);
-    expect(isSlotsFreshForPreview("c-opt", { mintedAt: Date.now() + 3000 }, Date.now())).toBe(true);
+    expect(isReadNewerThanWrite("c-opt", { mintedAt: updated.mintedAt }, 50_000)).toBe(false);
+    expect(isReadNewerThanWrite("c-opt", { mintedAt: Date.now() + 3000 }, Date.now())).toBe(true);
     expect(updated.slots[0]).toEqual({
       index: 0,
       nameHash: 7,

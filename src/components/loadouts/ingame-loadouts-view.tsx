@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Add01Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
@@ -15,13 +15,11 @@ import { wantedGear } from "@/lib/loadouts/gear-move-plan";
 import {
   inGameLoadoutsKey,
   isReadNewerThanWrite,
-  isSlotsFreshForPreview,
   rereadInGameSlots,
   useSlotsSettling,
 } from "@/lib/loadouts/ingame-save";
 import { checkActivitySet } from "@/lib/loadouts/set-check";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
-import { planSetSlots } from "@/lib/loadouts/slot-match";
 import type { InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { CharacterEmblemTabs } from "@/components/builder/class-emblem-tabs";
@@ -128,35 +126,6 @@ export function InGameLoadoutsView({
     }
     return result;
   };
-
-  const previewFresh =
-    !settling &&
-    !!activeSet &&
-    !!inGame &&
-    character?.id === activeSet.characterId &&
-    activeSetCharacter?.id === activeSet.characterId &&
-    isSlotsFreshForPreview(activeSet.characterId, inGame, sets.slotsQuery.dataUpdatedAt || Date.now());
-
-  const activeSlotPlan = useMemo(() => {
-    if (
-      !activeSet ||
-      !inGame ||
-      !activeSetCharacter ||
-      character?.id !== activeSet.characterId ||
-      activeSetCharacter.id !== activeSet.characterId
-    ) {
-      return null;
-    }
-    return planSetSlots({
-      set: activeSet,
-      loadouts: sets.all,
-      inGame,
-      armory,
-      character: activeSetCharacter,
-      manifest,
-      trustSlots: previewFresh,
-    });
-  }, [activeSet, inGame, activeSetCharacter, character, sets.all, armory, manifest, previewFresh]);
 
   const moveSetGear = (set: ActivitySet) => {
     const setCharacter = armory.characters.find((c) => c.id === set.characterId);
@@ -303,8 +272,6 @@ export function InGameLoadoutsView({
             slotGrid={slotGrid}
             run={setRun}
             canRun={!gearLocked && sets.loadoutsLoaded}
-            slotPlan={activeSlotPlan}
-            previewFresh={previewFresh}
             onRun={runSet}
             onMoveGear={moveSetGear}
             onCheck={checkSet}

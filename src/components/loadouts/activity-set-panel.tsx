@@ -13,7 +13,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "@/lib/loadouts/activity-sets";
 import type { SetCheck } from "@/lib/loadouts/set-check";
 import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
-import type { SetSlotPlan, SlotMatchKind } from "@/lib/loadouts/slot-match";
+import type { SlotMatchKind } from "@/lib/loadouts/slot-match";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { ArmorThumb } from "@/components/armor-thumb";
@@ -126,17 +126,14 @@ interface CheckState {
 }
 
 /**
- * What running a set will do, slot by slot, before anything is overwritten. Opened from
- * Check, it re-reads the game first and lists what differs in each slot; opened from
- * Apply, it shows the page's last read until Check is pressed.
+ * What running a set will do, slot by slot, before anything is overwritten. It opens
+ * checking the game (see checkActivitySet) and lists what differs in each slot; Check
+ * again re-reads it.
  */
 function RunConfirmDialog({
   set,
   open,
-  mode,
   loadouts,
-  slotPlan,
-  previewFresh,
   check,
   onCheck,
   onOpenChange,
@@ -144,11 +141,7 @@ function RunConfirmDialog({
 }: {
   set: ActivitySet;
   open: boolean;
-  mode: "apply" | "check";
   loadouts: readonly SavedLoadout[];
-  /** Shared `planSetSlots` result for the open set, or null while slots aren't loaded. */
-  slotPlan: readonly SetSlotPlan[] | null;
-  previewFresh: boolean;
   check: CheckState;
   onCheck: () => void;
   onOpenChange: (open: boolean) => void;
@@ -160,20 +153,19 @@ function RunConfirmDialog({
     onOpenChange(next);
   };
   const checked = check.result;
-  const plans = checked?.plans ?? slotPlan;
+  const plans = checked?.plans;
   const planByIndex = useMemo(() => (plans ? new Map(plans.map((p) => [p.index, p])) : null), [plans]);
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-md">
         <DialogHeader className="pr-8">
-          <DialogTitle>
-            {mode === "check" ? `Check ${set.name} against the game` : `Apply ${set.name} to the game?`}
-          </DialogTitle>
+          <DialogTitle>Apply {set.name} to the game?</DialogTitle>
           <DialogDescription>
-            {mode === "check"
-              ? `Reads your ${className}'s in-game slots and gear from Bungie again, then compares each slot with its loadout.`
-              : `Each loadout is equipped on your ${className} and saved over its in-game slot. Slots that already match are skipped and keep their saved weapons and fashion (checked again when you start); for updated slots, unset weapons are saved as whatever you have on. You'll end up wearing the last one.`}
+            Each loadout is equipped on your {className} and saved over its in-game slot. Slots
+            that already match are skipped and keep their saved weapons and fashion (checked
+            again when you start); for updated slots, unset weapons are saved as whatever you
+            have on. You&apos;ll end up wearing the last one.
           </DialogDescription>
         </DialogHeader>
         {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
@@ -193,9 +185,7 @@ function RunConfirmDialog({
                     ? checked.trusted && plan
                       ? PREVIEW_BADGE[plan.kind]
                       : PREVIEW_BADGE.apply
-                    : plan && previewFresh
-                      ? PREVIEW_BADGE[plan.kind]
-                      : undefined;
+                    : undefined;
             const title = blocked
               ? plan.name
                 ? `${plan.name} (${plan.reason})`
@@ -254,7 +244,7 @@ function RunConfirmDialog({
         <DialogFooter>
           <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheck} disabled={check.checking}>
             <HugeiconsIcon icon={RefreshIcon} className={cn(check.checking && "animate-spin")} aria-hidden />
-            {checked || check.error ? "Check again" : "Check"}
+            Check again
           </Button>
           <Button variant="outline" onClick={() => handleOpenChange(false)}>
             Cancel
@@ -282,8 +272,6 @@ function RunConfirmDialog({
 export function ActivitySetFooter({
   set,
   loadouts,
-  slotPlan,
-  previewFresh,
   status,
   saveAttention,
   onSaveAttentionEnd,
@@ -297,8 +285,6 @@ export function ActivitySetFooter({
   /** The working copy; its name may still be blank. */
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
-  slotPlan: readonly SetSlotPlan[] | null;
-  previewFresh: boolean;
   status: SetFooterStatus;
   /** Above 0 pulses Save, pointing out what's unsaved; a new value replays it. */
   saveAttention: number;
@@ -311,7 +297,7 @@ export function ActivitySetFooter({
   /** Re-reads the game and plans every slot of `set` (see checkActivitySet). */
   onCheck: (set: ActivitySet) => Promise<SetCheck>;
 }) {
-  const [dialog, setDialog] = useState<"apply" | "check" | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [check, setCheck] = useState<CheckState>({ checking: false });
   // Only the latest check lands; one from before the dialog closed is dropped.
   const checkRun = useRef(0);
@@ -330,7 +316,7 @@ export function ActivitySetFooter({
   };
   const closeDialog = () => {
     checkRun.current++;
-    setDialog(null);
+    setConfirming(false);
     setCheck({ checking: false });
   };
 
@@ -372,23 +358,14 @@ export function ActivitySetFooter({
           <Button
             variant="emphatic"
             className="w-full gap-1.5"
-            onClick={() => setDialog("apply")}
-            disabled={!status.canApply}
-          >
-            <HugeiconsIcon icon={GameController03Icon} aria-hidden />
-            Apply in-game
-          </Button>
-          <Button
-            variant="outline"
-            className="w-full gap-1.5"
             onClick={() => {
-              setDialog("check");
+              setConfirming(true);
               runCheck();
             }}
             disabled={!status.canApply}
           >
-            <HugeiconsIcon icon={RefreshIcon} aria-hidden />
-            Check against the game
+            <HugeiconsIcon icon={GameController03Icon} aria-hidden />
+            Apply in-game
           </Button>
           <MoveGearButton
             target={{ kind: "set", setId: set.id }}
@@ -399,11 +376,8 @@ export function ActivitySetFooter({
           />
           <RunConfirmDialog
             set={set}
-            open={dialog !== null}
-            mode={dialog ?? "apply"}
+            open={confirming}
             loadouts={loadouts}
-            slotPlan={slotPlan}
-            previewFresh={previewFresh}
             check={check}
             onCheck={runCheck}
             onOpenChange={(next) => !next && closeDialog()}

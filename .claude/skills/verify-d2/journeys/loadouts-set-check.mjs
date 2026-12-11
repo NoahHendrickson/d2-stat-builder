@@ -1,5 +1,5 @@
-// Loadouts > In-game tab: Check against the game re-reads the profile and slots and lists
-// what differs per slot, writing nothing. See features/loadouts.md (lo-set-check).
+// Loadouts > In-game tab: Apply in-game opens its dialog by re-reading the profile and
+// slots and lists what differs per slot, writing nothing until confirmed. See features/loadouts.md (lo-set-check).
 import { meta as loadoutsMeta } from "./loadouts.mjs";
 export const meta = {
   ...loadoutsMeta,
@@ -11,7 +11,7 @@ export const meta = {
   },
 };
 export default async function ({ page, app, stub, step, shot, expect, log }) {
-  await step("lo-set-check: Check re-reads the game and says what differs per slot", async () => {
+  await step("lo-set-check: Apply checks the game first and says what differs per slot", async () => {
     await app.open("/loadouts");
     await page.click({ role: "tab", name: "In-game" });
     await page.waitFor({ role: "radio", name: "Slot 2, Dungeon" });
@@ -24,30 +24,27 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.waitFor({ role: "radio", name: /^Slot 1, Empty: Raid build/i });
     await page.click({ role: "button", name: "Save set" });
     await app.toast(/Raid saved/);
-    const checkBtn = { role: "button", name: "Check against the game" };
-    await page.waitFor(checkBtn);
+    const apply = { role: "button", name: "Apply in-game" };
+    await page.waitFor(apply);
     await shot("footer");
-    const before = stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/ingame-loadouts")).length;
-    const profBefore = stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/profile")).length;
-    await page.click(checkBtn);
-    const dialog = { role: "dialog", name: "Check Raid against the game" };
+    const reads = (path) => stub.requests.filter((r) => r.method === "GET" && r.path.startsWith(path)).length;
+    const slotsBefore = reads("/api/bungie/ingame-loadouts");
+    const profileBefore = reads("/api/bungie/profile");
+    await page.click(apply);
+    const dialog = { role: "dialog", name: "Apply Raid to the game?" };
     await page.waitFor(dialog);
-    await page.waitForText(/Checked against the game just now|older copy|sign in|Couldn/, { within: dialog });
-    const after = stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/ingame-loadouts")).length;
-    const profAfter = stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/profile")).length;
-    expect(after > before, "Check re-read the in-game slots");
-    expect(profAfter > profBefore, "Check re-read the profile");
-    log(await page.text(dialog));
-    await shot("check-dialog", { within: dialog });
-    expect(stub.writes().filter((r) => r.path.startsWith("/api/bungie")).length === 0, "Check wrote nothing to the game");
+    await page.waitForText(/Checked against the game just now/, { within: dialog });
+    expect(reads("/api/bungie/ingame-loadouts") > slotsBefore, "opening Apply re-read the in-game slots");
+    expect(reads("/api/bungie/profile") > profileBefore, "opening Apply re-read the profile");
+    const text = await page.text(dialog);
+    expect(/Matches/.test(text) && /The slot is empty/.test(text), "each slot shows its match and what differs");
+    await shot("apply-dialog", { within: dialog });
+    expect(stub.writes().filter((r) => r.path.startsWith("/api/bungie")).length === 0, "checking wrote nothing to the game");
+    const slotsMid = reads("/api/bungie/ingame-loadouts");
     await page.click({ role: "button", name: "Check again" }, { within: dialog });
+    await page.waitFor(() => reads("/api/bungie/ingame-loadouts") > slotsMid);
     await page.waitForText(/Checked against the game just now/, { within: dialog });
     await page.press("Escape");
     await page.waitFor(dialog, { gone: true });
-    await page.waitFor(async () => (await page.count({ role: "button", name: "Apply in-game" })) === 1);
-    await page.click({ role: "button", name: "Apply in-game" });
-    const confirm = { role: "dialog", name: /^Apply .* to the game\?$/ };
-    await page.waitFor(confirm);
-    await shot("apply-dialog-before-check", { within: confirm });
   });
 }
