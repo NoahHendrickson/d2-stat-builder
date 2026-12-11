@@ -185,7 +185,7 @@ export function LoadingScreenView({
       aria-live="polite"
       // The Slate theme's gradient, always dark inside, whatever the app theme.
       className={cn(
-        "dark text-foreground fixed inset-0 z-[60] overflow-hidden transition-opacity ease-out",
+        "dark text-foreground fixed inset-0 z-(--layer-loading) overflow-hidden transition-opacity ease-out",
         fading && "pointer-events-none opacity-0",
       )}
       style={{ backgroundImage: "var(--slate-gradient)", transitionDuration: `${FADE_MS}ms` }}

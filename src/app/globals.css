@@ -35,6 +35,15 @@
  * screen: the same scene under a frosted light-grey wash with dark type.
  */
 :root {
+  /* Stacking of the portalled layers, lowest first, used as z-(--layer-*). A later
+     portal wins a tie, so each layer that must stay on top gets its own rung: toasts
+     show over an open dialog or drawer, but never cover an open menu's items, and a
+     tooltip (a toast's Close included) shows over all of them. */
+  --layer-overlay: 50; /* dialogs, drawers */
+  --layer-toast: 55;
+  --layer-popup: 56; /* menus, selects, popovers */
+  --layer-tooltip: 57;
+  --layer-loading: 60; /* the full-screen loader */
   /* The hover ring (d2-hover-ring), shared with d2-attention's pulse: its strength
      over --foreground, and its gap from the control. */
   --d2-ring-alpha: 55%;
