@@ -78,7 +78,8 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     await page.waitFor(again, { within: dialog });
     let text = await page.text(dialog);
     expect(!/Matches|Update\b|Skipped/.test(text) && text.match(/Unsure/g)?.length === 3, "a stale read shows only Unsure");
-    expect((await page.attr(apply, "disabled", { within: dialog })) !== null, "stale slots disable Apply");
+    expect((await page.attr(apply, "disabled", { within: dialog })) === null, "stale slots allow Apply");
+    expect(/Apply will update all available slots/.test(text), "the dialog explains how unsure slots will be saved");
     expect(!/Close this/.test(text), "the notice points at Check again, not at closing");
     await shot("stale", { within: dialog });
 
@@ -98,6 +99,7 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     await page.click(again);
     await page.waitForText(/Couldn’t verify your current inventory/, { within: dialog });
     expect((await page.text(dialog)).match(/Unsure/g)?.length === 3, "an old profile also hides all verdicts");
+    expect((await page.attr(apply, "disabled", { within: dialog })) === null, "old inventory allows Apply");
     // A failed request is a single dialog error, with no per-slot verdicts.
     const slots = stub.store.ingameSlots;
     stub.store.ingameSlots = null;
@@ -122,5 +124,20 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect((await page.attr(apply, "disabled", { within: dialog })) === null, "Apply in-game is enabled again");
     await shot("checked-again");
     expect(stub.writes().filter((r) => r.path.startsWith("/api/bungie")).length === 0, "checking wrote nothing to the game");
+  });
+
+  await step("lo-set-apply-unsure: confirm an update while Bungie still serves old slots", async () => {
+    const dialog = { role: "dialog", name: "Apply Raid to the game?" };
+    const apply = { role: "button", name: "Apply in-game" };
+    await page.press("Escape");
+    await page.waitFor(dialog, { gone: true });
+    stub.store.ingameSlotsAgeMs = 60_000;
+    await page.waitFor(async () => (await page.count(apply)) === 1);
+    await page.click(apply);
+    await page.waitForText(/Apply will update all available slots/, { within: dialog });
+    await page.click(apply, { within: dialog });
+    const saves = () => stub.writes().filter(r => r.path === "/api/bungie/apply-loadout").map(r => r.body.snapshot?.loadoutIndex);
+    await page.waitFor(() => saves().length >= 3, { timeout: 15000 });
+    expect(saves().sort().join(",") === "0,1,2", "each unsure slot requested a save, including the previously matching slot");
   });
 }

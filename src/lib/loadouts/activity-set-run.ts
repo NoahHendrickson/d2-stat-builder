@@ -181,7 +181,7 @@ async function run(
     if (check.reauth) void handleSessionExpired(queryClient);
     return false;
   }
-  if (check.kind === "unsure" || !previewStillHolds(preview, check) || check.staging.left.length) {
+  if (check.kind === "unsure" || !previewStillHolds(preview, check)) {
     toast.warning("Check the set again", "The gear, slots or planned changes need a fresh preview.");
     return false;
   }

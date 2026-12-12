@@ -8,6 +8,7 @@ import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { rereadProfileResult } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
+import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip, type SlotsRead, freshAt, clockOffsetFor, SKIP_FRESHNESS_SLACK_MS } from "./ingame-save";
@@ -15,8 +16,11 @@ import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
 
-function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[]) {
-  return JSON.stringify([set, set.slots.map(s => loadouts.find(l => l.id === s.loadoutId))]);
+function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame: SlotsRead) {
+  return JSON.stringify([set, set.slots.map(s => {
+    const slot = inGame.slots.find(item => item.index === s.index);
+    return [loadouts.find(l => l.id === s.loadoutId), slot && slotLabelsInSet(slot, s.labels, inGame.identifiers)];
+  })]);
 }
 
 export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loadouts: readonly SavedLoadout[],
@@ -24,7 +28,7 @@ export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loa
   if (check?.kind !== "checked" || check.forced || check.armory !== armory) return false;
   const now = Date.now();
   return check.revision === gearRevision() && check.manifest === manifest &&
-    check.fingerprint === fingerprint(set, loadouts) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
+    check.fingerprint === fingerprint(set, loadouts, check.inGame) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
     freshAt(check.profileMint, now + clockOffsetFor(check.inGame)) &&
     isSlotsFreshForSkip(set.characterId, check.inGame, now);
 }
@@ -46,42 +50,40 @@ interface Checked {
 
 export type SetCheck =
   | { kind: "error"; error: string; reauth: boolean }
-  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead }
+  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string; room: SetStaging["room"] }
   | Checked;
 
 /** A run can reuse an unchanged preview. Otherwise both reads and staging are refreshed. */
 export async function checkForRun(
-  request: Parameters<typeof checkActivitySet>[0] & { armory: Armory; preview?: SetCheck },
+  request: CheckRequest & { armory: Armory; preview?: SetCheck; forceAll: boolean },
 ): Promise<SetCheck> {
   const { preview, set, loadouts, manifest, armory, forceAll } = request;
   if (!reusableCheck(preview, set, loadouts, manifest, armory)) {
-    return withCheckDeadline(checkActivitySet(request));
+    // Only confirmation of the Unsure preview authorizes fallback on stale reads.
+    if (preview?.kind === "unsure") return withCheckDeadline(checkActivitySet(request, "update-unsure"));
+    return withCheckDeadline(checkActivitySet(request, forceAll ? "resave" : "compare"));
   }
   const check = forceAll ? forceApply(preview) : preview;
   // The inventory queue may have settled since the preview, even with no new gear job.
   return { ...check, staging: planSetStaging(check.plans, set.characterId, request.queryClient) };
 }
 
-export async function checkActivitySet({
-  set,
-  loadouts,
-  refreshArmory,
-  manifest,
-  forceAll = false,
-  queryClient,
-}: {
+interface CheckRequest {
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
-  /** Re-reads the profile from Bungie (useArmory's refetch). */
   refreshArmory: () => Promise<RefreshResult>;
   manifest: Manifest;
-  /** Plan every slot as "apply" without comparing. */
-  forceAll?: boolean;
   queryClient: QueryClient;
-}): Promise<SetCheck> {
+}
+
+export async function checkActivitySet(
+  { set, loadouts, refreshArmory, manifest, queryClient }: CheckRequest,
+  mode: "compare" | "resave" | "update-unsure" = "compare",
+): Promise<SetCheck> {
   // Both reads at once; the slots first, so a dead session or a slots error reports
   // without waiting out the profile's retries.
-  const input = { startedAt: Date.now(), revision: gearRevision(), fingerprint: fingerprint(set, loadouts), manifest };
+  const startedAt = Date.now();
+  const revision = gearRevision();
   const profilePromise = rereadProfileResult(refreshArmory, 0);
   let inGame: SlotsRead;
   try {
@@ -94,21 +96,30 @@ export async function checkActivitySet({
     };
   }
   const read = await profilePromise;
-  // Judge each read at its own receipt. A slow profile must not age the parallel slots read.
-  if (!read || read.data.incomplete || !freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame))) {
-    return { kind: "unsure", reason: "inventory", inGame };
+  const input = { inGame, fingerprint: fingerprint(set, loadouts, inGame) };
+  if (!read || read.data.incomplete) {
+    // Apply can retry a missing profile, but cannot resolve gear without one.
+    if (mode === "update-unsure") return { kind: "error", error: "Couldn't load your full inventory from Bungie", reauth: false };
+    return { kind: "unsure", reason: "inventory", ...input, room: [] };
   }
   const armory = read.data;
   const character = armory.characters.find((c) => c.id === set.characterId);
   if (!character) {
     return { kind: "error", error: "Its character is no longer on your account", reauth: false };
   }
-  if (input.revision !== gearRevision() || !isSlotsFreshForSkip(set.characterId, inGame)) {
-    return { kind: "unsure", reason: "slots", inGame };
-  }
+  // Freshness is required to skip a save. Even an older complete read can
+  // supply the gear for an explicit update. Judge each read at its own receipt.
+  const currentInventory = freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame));
+  const current = currentInventory && revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
+  const forceAll = mode !== "compare" || !current;
   const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
   const staging = planSetStaging(plans, set.characterId, queryClient);
-  return { kind: "checked", ...input, staging, plans, forced: forceAll, inGame, profileMint: read.mintedAt, armory, character };
+  if (!current && mode !== "update-unsure") {
+    // Preview displacements without reporting matches or missing items from old data.
+    return { kind: "unsure", reason: currentInventory ? "slots" : "inventory", ...input, room: staging.room };
+  }
+  return { kind: "checked", ...input, startedAt, revision, manifest, staging, plans, forced: forceAll,
+    profileMint: read.mintedAt, armory, character };
 }
 
 function forceApply(check: Checked): Checked {
@@ -117,16 +128,19 @@ function forceApply(check: Checked): Checked {
 }
 
 const work = { exact: 1, "relabel-only": 2, apply: 3 };
-function roomSteps(check: Checked) {
-  return check.staging.room.map(({ item, to }) =>
+function roomSteps(room: SetStaging["room"]) {
+  return room.map(({ item, to }) =>
     [item.key, to.kind, to.kind === "character" && to.characterId, to.kind === "character" && !!to.equipped]);
 }
 
 /** A recheck can narrow the work. Extra writes or different displacements need a new preview. */
 export function previewStillHolds(preview: SetCheck | undefined, check: Checked): boolean {
   if (!preview) return true;
-  if (preview.kind !== "checked" || (preview.forced && !check.forced)) return false;
-  if (JSON.stringify(roomSteps(check)) !== JSON.stringify(roomSteps(preview))) return false;
+  if (preview.kind === "error") return false;
+  const room = preview.kind === "unsure" ? preview.room : preview.staging.room;
+  if (JSON.stringify(roomSteps(check.staging.room)) !== JSON.stringify(roomSteps(room))) return false;
+  if (preview.kind === "unsure") return check.forced && preview.fingerprint === check.fingerprint;
+  if (preview.forced && !check.forced) return false;
   return check.plans.every(plan => {
     if (plan.kind === "blocked") return true;
     const old = preview.plans.find(p => p.index === plan.index);

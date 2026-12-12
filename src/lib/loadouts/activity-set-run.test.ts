@@ -381,7 +381,7 @@ describe("runActivitySet", () => {
     );
   });
 
-  test("Re-save all bypasses matching, but stale reads never plan or write", async () => {
+  test("Re-save all bypasses matching, but a stale read alone never authorizes writes", async () => {
     const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
     await runActivitySet({
       set,
@@ -404,9 +404,81 @@ describe("runActivitySet", () => {
         queryClient: new QueryClient(), forceAll,
       });
     }
-    expect(planSetSlots).not.toHaveBeenCalled();
     expect(applySavedLoadout).not.toHaveBeenCalled();
     expect(equipInGameSlot).not.toHaveBeenCalled();
+  });
+
+  const runArgs = () => ({
+    set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(), forceAll: false,
+    refreshArmory: async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }),
+  });
+
+  test.each(["slots", "inventory", "recovered"])("confirming Unsure updates every available slot (%s)", async reason => {
+    const args = runArgs();
+    if (reason === "inventory") args.refreshArmory = async () => ({
+      data: lagging, mintedAt: Date.now() - 60_000, isSuccess: true, error: null,
+    });
+    if (reason === "slots") isSlotsFreshForSkip.mockReturnValue(false);
+    const preview = await checkActivitySet(reason === "recovered" ? {
+      ...args, refreshArmory: async () => ({ data: { ...lagging, incomplete: true }, mintedAt: Date.now(), isSuccess: true, error: null }),
+    } : args);
+    expect(preview.kind).toBe("unsure");
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(await runActivitySet({ ...args, preview })).toBe(true);
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(planSetSlots.mock.lastCall?.[0]).toMatchObject({ forceAll: true });
+    expect(applySavedLoadout.mock.calls.map(([req]) => req.snapshot.loadoutIndex)).toEqual([0, 1]);
+    expect(relabelInGameSlot).not.toHaveBeenCalled();
+  });
+
+  test("an Unsure confirmation cannot overwrite an edited build or changed slot labels", async () => {
+    const args = runArgs();
+    isSlotsFreshForSkip.mockReturnValue(false);
+    const preview = await checkActivitySet(args);
+    const edited = [{ ...loadouts[0], version: 2 }, loadouts[1]];
+    expect(await runActivitySet({ ...args, preview, loadouts: edited })).toBe(false);
+    const renamed = defaultInGame();
+    renamed.identifiers.names.push({ hash: 4, name: "B" });
+    renamed.slots[0].nameHash = 4;
+    fetchInGameLoadouts.mockResolvedValue(renamed);
+    expect(await runActivitySet({ ...args, preview })).toBe(false);
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+  });
+
+  test("a previewed match stays protected when the run gets stale data", async () => {
+    const args = runArgs();
+    planSetSlots.mockReturnValueOnce(planFor(["exact", "exact"]));
+    const preview = await checkActivitySet(args);
+    isSlotsFreshForSkip.mockReturnValue(false);
+    expect(await runActivitySet({ ...args, preview })).toBe(false);
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+  });
+
+  test("an Unsure run explains a transfer blocker before writing any slot", async () => {
+    const args = runArgs();
+    isSlotsFreshForSkip.mockReturnValue(false);
+    const plans = planFor(["apply", "apply"]);
+    const first = plans[0];
+    if (first.kind === "blocked") throw new Error("Expected a runnable slot");
+    first.gear = lagging.pieces;
+    planSetSlots.mockReturnValue(plans);
+    const preview = await checkActivitySet(args);
+    expect(await runActivitySet({ ...args, preview })).toBe(false);
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(toastMock.warning).toHaveBeenCalledWith("Stopped before saving slots", "Refresh your inventory before moving gear");
+  });
+
+  test("Apply retries incomplete inventory and stops if it still cannot resolve gear", async () => {
+    const args = { ...runArgs(), refreshArmory: async () => ({
+      data: { ...lagging, incomplete: true as const }, mintedAt: Date.now(), isSuccess: true, error: null,
+    }) };
+    const preview = await checkActivitySet(args);
+    expect(preview.kind).toBe("unsure");
+    expect(await runActivitySet({ ...args, preview })).toBe(false);
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(planSetSlots).not.toHaveBeenCalled();
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(toastMock.error).toHaveBeenCalledWith("Couldn't run Raid", expect.stringContaining("full inventory"));
   });
 
   test("returns false when all slots already matched (no writes), and equips last slot", async () => {

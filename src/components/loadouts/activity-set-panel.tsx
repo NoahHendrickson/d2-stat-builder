@@ -189,8 +189,8 @@ function checkNotice(view: SetCheckView): ReactNode {
       );
     case "unsure":
       return view.reason === "slots"
-        ? "Couldn’t verify your latest slots. Check again in a few seconds."
-        : "Couldn’t verify your current inventory. Check again in a few seconds.";
+        ? "Couldn’t verify your latest slots. Apply will update all available slots."
+        : "Couldn’t verify your current inventory. Apply will retry and update all available slots.";
     case "checked":
       return "Checked against the game just now.";
   }
@@ -229,7 +229,12 @@ function RunConfirmDialog({
   const view = setCheckView(check);
   const checking = view.kind === "checking";
   const checked = view.kind === "checked" ? view : undefined;
-  const { room = [], left = [] } = checked?.staging ?? {};
+  const unsure = view.kind === "unsure";
+  const room = unsure ? view.room : checked?.staging.room ?? [];
+  const left = checked?.staging.left ?? [];
+  const canApply = unsure
+    ? set.slots.some(s => loadouts.some(l => l.id === s.loadoutId))
+    : left.length === 0 && checked?.plans.some(p => p.kind !== "blocked");
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -237,8 +242,8 @@ function RunConfirmDialog({
         <DialogHeader className="pr-8">
           <DialogTitle>Apply {set.name} to the game?</DialogTitle>
           <DialogDescription>
-            {forceAll ? "Re-save all available slots." : "Slots matching the specified gear and settings are skipped."} Updates
-            overwrite in-game slots and save current weapons where unspecified. Gear may
+            {!unsure && (forceAll ? "Re-save all available slots. " : "Slots matching the specified gear and settings are skipped. ")}
+            Updates overwrite in-game slots and save current weapons where unspecified. Gear may
             move through the vault. Your {className} equips the last available loadout.
           </DialogDescription>
         </DialogHeader>
@@ -295,10 +300,12 @@ function RunConfirmDialog({
         <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
           {checkNotice(view)}
         </p>
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <Checkbox checked={forceAll} disabled={view.kind !== "checked"} onCheckedChange={(v) => setForceAll(v === true)} />
-          <span>Re-save all slots</span>
-        </label>
+        {checked && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <Checkbox checked={forceAll} onCheckedChange={(v) => setForceAll(v === true)} />
+            <span>Re-save all slots</span>
+          </label>
+        )}
         <DialogFooter>
           {(view.checkAgain || left.length > 0) && (
             <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={checking}>
@@ -310,7 +317,7 @@ function RunConfirmDialog({
             Cancel
           </Button>
           <Button
-            disabled={left.length > 0 || !checked?.plans.some(p => p.kind !== "blocked")}
+            disabled={!canApply}
             onClick={() => {
               const force = forceAll;
               setForceAll(false);
