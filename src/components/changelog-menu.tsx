@@ -1,9 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore, type ReactElement } from "react";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { Copy01Icon } from "@hugeicons/core-free-icons";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { TooltipLabel } from "@/components/ui/tooltip";
 import { CHANGELOG } from "@/lib/changelog";
 import { seenFlag } from "@/lib/seen-flag";
+import { toast } from "@/lib/toast";
 
 let isOpen = false;
 const listeners = new Set<() => void>();
@@ -66,6 +71,19 @@ function formatDate(date: string): string {
   return dateFormat.format(new Date(`${date}T00:00:00Z`));
 }
 
+const version = process.env.NEXT_PUBLIC_BUILD_VERSION ?? "Local build";
+const commit = process.env.NEXT_PUBLIC_BUILD_SHA;
+const build = commit ? `${version} (${commit})` : version;
+
+async function copyBuild() {
+  try {
+    await navigator.clipboard.writeText(build);
+    toast.success("Build copied");
+  } catch {
+    toast.error("Couldn’t copy build", build);
+  }
+}
+
 /**
  * The Changelog: a menu off the sidebar's Changelog row, listing every entry in
  * lib/changelog.ts as a card, newest first, scrolling back to the first release. The
@@ -93,9 +111,21 @@ export function ChangelogMenu({ trigger }: { trigger: ReactElement }) {
         initialFocus={list}
         className="d2-frost max-h-[min(var(--available-height),40rem)] w-96 max-w-[calc(100vw-1rem)] gap-0 p-0"
       >
-        <PopoverTitle className="border-foreground/10 border-b px-4 py-3 text-base">
-          Changelog
-        </PopoverTitle>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-foreground/10 py-2 pr-2 pl-4">
+          <PopoverTitle className="text-base">Changelog</PopoverTitle>
+          <TooltipLabel label={`Copy build ${build}${version.startsWith("v") ? " · UTC" : ""}`}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground hover:text-foreground text-xs tabular-nums"
+              aria-label={`Copy build ${version}`}
+              onClick={copyBuild}
+            >
+              {version}
+              <HugeiconsIcon icon={Copy01Icon} aria-hidden />
+            </Button>
+          </TooltipLabel>
+        </div>
         <div
           ref={list}
           tabIndex={-1}
