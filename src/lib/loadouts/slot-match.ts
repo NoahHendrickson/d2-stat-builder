@@ -249,10 +249,6 @@ export function classifySlotMatch({
   return { kind: sameLabels ? "exact" : "relabel-only", differences: [] };
 }
 
-export type SlotNote =
-  | { kind: "retained"; piece: string; socket: "tuning" | "artifice" }
-  | { kind: "unavailable" };
-
 export type SetSlotPlan =
   | { kind: "blocked"; index: number; name?: string; reason: string }
   | {
@@ -265,8 +261,6 @@ export type SetSlotPlan =
       /** Include automatic legendary replacements when reserving and moving gear. */
       gear: (ArmorPiece | LoadoutWeapon)[];
       compiled: CompiledLoadout;
-      moves?: (ArmorPiece | LoadoutWeapon)[];
-      notes?: SlotNote[];
       differences: SlotDifference[];
     };
 
@@ -281,7 +275,7 @@ export function planSetSlots({
   armory,
   character,
   manifest,
-  trustSlots,
+  forceAll,
 }: {
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
@@ -289,7 +283,7 @@ export function planSetSlots({
   armory: Armory;
   character: ArmoryCharacter;
   manifest: Manifest;
-  trustSlots: boolean;
+  forceAll: boolean;
 }): SetSlotPlan[] {
   const pieceMap = new Map(armory.pieces.map((p) => [p.instanceId, p]));
   const weaponMap = new Map((armory.weapons ?? []).map((w) => [w.instanceId, w]));
@@ -322,9 +316,9 @@ export function planSetSlots({
     const reason = compiled.problem;
     if (reason) return { kind: "blocked", index: assignment.index, name: saved.loadout.name, reason };
     const gear = [...compiled.equipArmor, ...compiled.equipWeapons];
-    const moves = gear.filter(p => p.postmaster || p.characterId !== character.id);
-    const match: SlotMatch = trustSlots
-      ? classifySlotMatch({
+    const match: SlotMatch = forceAll
+      ? { kind: "apply", differences: [] }
+      : classifySlotMatch({
           slot, compiled,
           identifiers,
           saved,
@@ -334,20 +328,7 @@ export function planSetSlots({
           pieceMap,
           weaponMap,
           manifest,
-        })
-      : { kind: "apply", differences: [] };
-    const notes: SlotNote[] = [];
-    if (match.kind !== "apply") {
-      for (const piece of compiled.equipArmor) {
-        const plugs = slot.items.find(i => i.itemInstanceId === piece.instanceId)?.plugs;
-        for (const s of piece.armorSockets ?? []) {
-          if (s.kind !== "tuning" && s.kind !== "artifice") continue;
-          if (compiled.plan.assigned[piece.instanceId]?.[s.index] || !plugs?.[s.index] || plugs[s.index] === s.plugHash) continue;
-          notes.push({ kind: "retained", piece: piece.name, socket: s.kind });
-        }
-      }
-      if (slot.items.some(item => !item.itemHash)) notes.push({ kind: "unavailable" });
-    }
-    return { ...match, compiled, gear, ...(moves.length ? { moves } : {}), ...(notes.length ? { notes } : {}), index: assignment.index, slot, saved, identifiers, resolved };
+        });
+    return { ...match, compiled, gear, index: assignment.index, slot, saved, identifiers, resolved };
   });
 }

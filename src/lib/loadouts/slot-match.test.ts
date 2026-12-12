@@ -445,7 +445,7 @@ describe("planSetSlots after a reorder", () => {
       } as unknown as Armory,
       character,
       manifest,
-      trustSlots: true,
+      forceAll: false,
     });
 
   test("only the two swapped slots are re-applied, with the labels that moved along", () => {
@@ -494,14 +494,14 @@ describe("strict saved contents", () => {
     expect(classify(slot, saved)).toBe("exact");
   });
 
-  test.each([true, false])("blocks unsupported weapon plugs even with trustSlots=%s", trustSlots => {
+  test.each([true, false])("blocks unsupported weapon plugs even with forceAll=%s", forceAll => {
     const saved = makeLoadout({ withWeapon: true });
     saved.loadout.equipped.find(e => e.hash === 700)!.socketOverrides = { 2: 900 };
     expect(planSetSlots({
       set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
       loadouts: [saved], inGame: { slots: [matchingSlot()], identifiers: {
         names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }],
-      } }, armory: { pieces, weapons: [weapon], characters: [character] } as unknown as Armory, character, manifest, trustSlots,
+      } }, armory: { pieces, weapons: [weapon], characters: [character] } as unknown as Armory, character, manifest, forceAll,
     })[0]).toMatchObject({ kind: "blocked", reason: expect.stringContaining("unsupported") });
   });
 });
@@ -513,11 +513,33 @@ describe("activity set preflight and readback", () => {
   const planFor = (saved: SavedLoadout, armory: Armory) => {
     const [plan] = planSetSlots({
       set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
-      loadouts: [saved], inGame, armory, character, manifest, trustSlots: true,
+      loadouts: [saved], inGame, armory, character, manifest, forceAll: false,
     });
     if (plan.kind === "blocked") throw new Error(plan.reason);
     return plan;
   };
+
+  test("Spire to Default updates 1–8 and preserves 9–14 and 17 with the matching weapon vaulted", () => {
+    const saved = makeLoadout({ withWeapon: true });
+    const indices = [...Array.from({ length: 14 }, (_, index) => index), 16];
+    const slots = indices.map(index => {
+      const slot = matchingSlot({ index });
+      // Spire changed only the first eight slots to a different copy of the same gun.
+      if (index < 8) slot.items.find(item => item.itemInstanceId === weapon.instanceId)!.itemInstanceId = "other-copy";
+      return slot;
+    });
+    const armory: Armory = {
+      pieces, characters: [character], fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]),
+      weapons: [{ ...weapon, instanceId: "other-copy" }, { ...weapon, location: "vault", characterId: undefined }],
+    };
+    const plans = planSetSlots({
+      set: { id: "s", name: "Default", characterId: CHAR, classType: 0,
+        slots: indices.map(index => ({ index, loadoutId: saved.id, labels })) },
+      loadouts: [saved], inGame: { ...inGame, slots }, armory, character, manifest, forceAll: false,
+    });
+    expect(plans.filter(p => p.kind === "apply").map(p => p.index + 1)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(plans.filter(p => p.kind === "exact").map(p => p.index + 1)).toEqual([9, 10, 11, 12, 13, 14, 17]);
+  });
 
   test("reserves and plans capacity for the legendary needed before a cross-slot exotic swap", () => {
     const saved = makeLoadout({ withWeapon: true });
@@ -527,7 +549,7 @@ describe("activity set preflight and readback", () => {
       { ...weapon, instanceId: "spare", name: "Replacement", location: "vault", characterId: undefined },
     ] } as Armory;
     const plan = planFor(saved, armory);
-    expect(plan.moves?.map(m => m.name)).toContain("Replacement");
+    expect(plan.gear.map(m => m.name)).toContain("Replacement");
     const staging = planSetStaging([plan], CHAR, new QueryClient());
     expect(staging.reserved).toContain("spare");
     // Even with every named item on character, capacity must be checked.

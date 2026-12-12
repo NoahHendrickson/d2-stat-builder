@@ -6,8 +6,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
-import { rereadProfileResult } from "@/lib/armory/fresh-armory";
+import { sleep } from "@/lib/sleep";
+import { readProfileOnce, rereadProfileResult } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
+import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip, type SlotsRead, freshAt, clockOffsetFor, SKIP_FRESHNESS_SLACK_MS } from "./ingame-save";
@@ -15,139 +17,150 @@ import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
 
-function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[]) {
-  return JSON.stringify([set, set.slots.map(s => loadouts.find(l => l.id === s.loadoutId))]);
+function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame: SlotsRead) {
+  return JSON.stringify([set, set.slots.map(s => {
+    const slot = inGame.slots.find(item => item.index === s.index);
+    return [loadouts.find(l => l.id === s.loadoutId), slot && slotLabelsInSet(slot, s.labels, inGame.identifiers)];
+  })]);
 }
 
 export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loadouts: readonly SavedLoadout[],
-  manifest: Manifest, armory: Armory): check is Extract<SetCheck, { ok: true }> {
-  if (!check?.ok || !check.trusted || !check.profileRead || check.armory !== armory) return false;
+  manifest: Manifest, armory: Armory): check is Checked {
+  if (check?.kind !== "checked" || check.forced || check.armory !== armory) return false;
   const now = Date.now();
   return check.revision === gearRevision() && check.manifest === manifest &&
-    check.fingerprint === fingerprint(set, loadouts) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
+    check.fingerprint === fingerprint(set, loadouts, check.inGame) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
     freshAt(check.profileMint, now + clockOffsetFor(check.inGame)) &&
     isSlotsFreshForSkip(set.characterId, check.inGame, now);
 }
 
+interface Checked {
+  kind: "checked";
+  plans: SetSlotPlan[];
+  staging: SetStaging;
+  forced: boolean;
+  inGame: SlotsRead;
+  startedAt: number;
+  revision: number;
+  fingerprint: string;
+  manifest: Manifest;
+  profileMint?: number;
+  armory: Armory;
+  character: ArmoryCharacter;
+}
+
 export type SetCheck =
-  | {
-      ok: true;
-      plans: SetSlotPlan[];
-      staging?: SetStaging;
-      /**
-       * The slots read was fresh enough to compare against. When false (or `forceAll`),
-       * every runnable slot is planned "apply", with no differences.
-       */
-      trusted: boolean;
-      fresh: boolean;
-      inGame: SlotsRead;
-      startedAt: number;
-      revision: number;
-      fingerprint: string;
-      manifest: Manifest;
-      profileMint?: number;
-      armory: Armory;
-      /**
-       * False when every profile re-read failed and `armory` is the page's copy, which can
-       * be minutes old: only the slots were read from the game.
-       */
-      profileRead: boolean;
-      character: ArmoryCharacter;
-    }
-  | { ok: false; error: string; reauth: boolean };
+  | { kind: "error"; error: string; reauth: boolean }
+  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string; room: SetStaging["room"] }
+  | Checked;
 
 /** A run can reuse an unchanged preview. Otherwise both reads and staging are refreshed. */
 export async function checkForRun(
-  request: Parameters<typeof checkActivitySet>[0] & { preview?: SetCheck },
+  request: CheckRequest & { armory: Armory; preview?: SetCheck; forceAll: boolean },
 ): Promise<SetCheck> {
   const { preview, set, loadouts, manifest, armory, forceAll } = request;
   if (!reusableCheck(preview, set, loadouts, manifest, armory)) {
-    return withCheckDeadline(checkActivitySet(request));
+    // Only confirmation of the Unsure preview authorizes fallback on stale reads.
+    if (preview?.kind === "unsure") return withCheckDeadline(checkActivitySet(request, "update-unsure"));
+    return withCheckDeadline(checkActivitySet(request, forceAll ? "resave" : "compare"));
   }
   const check = forceAll ? forceApply(preview) : preview;
   // The inventory queue may have settled since the preview, even with no new gear job.
   return { ...check, staging: planSetStaging(check.plans, set.characterId, request.queryClient) };
 }
 
-export async function checkActivitySet({
-  set,
-  loadouts,
-  armory,
-  refreshArmory,
-  manifest,
-  forceAll = false,
-  queryClient,
-}: {
+interface CheckRequest {
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
-  /** Used when every profile re-read fails. */
-  armory: Armory;
-  /** Re-reads the profile from Bungie (useArmory's refetch). */
   refreshArmory: () => Promise<RefreshResult>;
   manifest: Manifest;
-  /** Plan every slot as "apply" without comparing. */
-  forceAll?: boolean;
   queryClient: QueryClient;
-}): Promise<SetCheck> {
-  // Both reads at once; the slots first, so a dead session or a slots error reports
-  // without waiting out the profile's retries.
-  const input = { startedAt: Date.now(), revision: gearRevision(), fingerprint: fingerprint(set, loadouts), manifest };
-  const profilePromise = rereadProfileResult(refreshArmory, 0);
-  let inGame: SlotsRead;
+}
+
+/** Give Bungie's cache one chance to catch up, without refetching the current half. */
+async function readForComparison(characterId: string, refresh: CheckRequest["refreshArmory"], retry: boolean) {
+  const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
+  if (!retry || !profile || profile.data.incomplete) return { slots, profile };
+
+  const offset = clockOffsetFor(slots);
+  const oldSlots = !freshAt(slots.mintedAt, slots.stamp.receivedAt + offset);
+  const oldInventory = !freshAt(profile.mintedAt, profile.receivedAt + offset);
+  if (!oldSlots && !oldInventory) return { slots, profile };
+
+  await sleep(1000);
+  const [nextSlots, nextProfile] = await Promise.all([
+    oldSlots ? fetchInGameLoadouts(characterId) : slots,
+    oldInventory ? readProfileOnce(refresh) : profile,
+  ]);
+  return { slots: nextSlots, profile: nextProfile };
+}
+
+export async function checkActivitySet(
+  { set, loadouts, refreshArmory, manifest, queryClient }: CheckRequest,
+  mode: "compare" | "resave" | "update-unsure" = "compare",
+): Promise<SetCheck> {
+  const startedAt = Date.now();
+  const revision = gearRevision();
+  let reads;
   try {
-    inGame = await fetchInGameLoadouts(set.characterId);
+    reads = await readForComparison(set.characterId, refreshArmory, mode !== "update-unsure");
   } catch (err) {
     return {
-      ok: false,
+      kind: "error",
       error: err instanceof Error ? err.message : "Couldn't load your in-game loadouts",
       reauth: err instanceof InGameLoadoutsError && err.reauth,
     };
   }
-  const read = await profilePromise;
-  const current = read?.data ?? armory;
-  const character = current.characters.find((c) => c.id === set.characterId);
-  if (!character) {
-    return { ok: false, error: "Its character is no longer on your account", reauth: false };
+  const { slots: inGame, profile: read } = reads;
+  const input = { inGame, fingerprint: fingerprint(set, loadouts, inGame) };
+  if (!read || read.data.incomplete) {
+    // Apply can retry a missing profile, but cannot resolve gear without one.
+    if (mode === "update-unsure") return { kind: "error", error: "Couldn't load your full inventory from Bungie", reauth: false };
+    return { kind: "unsure", reason: "inventory", ...input, room: [] };
   }
-  // Judge each read at its own receipt. A slow profile must not age the parallel slots read.
-  const profileRead = !!read && !read.data.incomplete && freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame));
-  const fresh = input.revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
-  const trusted = fresh && !forceAll;
-  const plans = planSetSlots({
-    set,
-    loadouts,
-    inGame,
-    armory: current,
-    character,
-    manifest,
-    trustSlots: trusted,
-  });
-  const staging = profileRead ? planSetStaging(plans, set.characterId, queryClient) : undefined;
-  return { ok: true, ...input, staging, plans, trusted, fresh, inGame, profileMint: read?.mintedAt, armory: current, profileRead, character };
+  const armory = read.data;
+  const character = armory.characters.find((c) => c.id === set.characterId);
+  if (!character) {
+    return { kind: "error", error: "Its character is no longer on your account", reauth: false };
+  }
+  // Freshness is required to skip a save. Even an older complete read can
+  // supply the gear for an explicit update. Judge each read at its own receipt.
+  const currentInventory = freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame));
+  const current = currentInventory && revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
+  const forceAll = mode !== "compare" || !current;
+  const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
+  const staging = planSetStaging(plans, set.characterId, queryClient);
+  if (!current && mode !== "update-unsure") {
+    // Preview displacements without reporting matches or missing items from old data.
+    return { kind: "unsure", reason: currentInventory ? "slots" : "inventory", ...input, room: staging.room };
+  }
+  return { kind: "checked", ...input, startedAt, revision, manifest, staging, plans, forced: forceAll,
+    profileMint: read.mintedAt, armory, character };
 }
 
-type Checked = Extract<SetCheck, { ok: true }>;
-
-export function forceApply(check: Checked): Checked {
-  return { ...check, trusted: false, plans: check.plans.map(plan => plan.kind === "blocked"
+function forceApply(check: Checked): Checked {
+  return { ...check, forced: true, plans: check.plans.map(plan => plan.kind === "blocked"
     ? plan : { ...plan, kind: "apply", differences: [] }) };
 }
 
 const work = { exact: 1, "relabel-only": 2, apply: 3 };
-function roomSteps(check: Checked) {
-  return check.staging?.room.map(({ item, to }) =>
-    [item.key, to.kind, to.kind === "character" && to.characterId, to.kind === "character" && !!to.equipped]) ?? [];
+function roomSteps(room: SetStaging["room"]) {
+  return room.map(({ item, to }) =>
+    [item.key, to.kind, to.kind === "character" && to.characterId, to.kind === "character" && !!to.equipped]);
 }
 
 /** A recheck can narrow the work. Extra writes or different displacements need a new preview. */
-export function previewStillHolds(preview: SetCheck | undefined, check: Checked, forceAll: boolean): boolean {
+export function previewStillHolds(preview: SetCheck | undefined, check: Checked): boolean {
   if (!preview) return true;
-  if (!preview.ok) return false;
-  if (JSON.stringify(roomSteps(check)) !== JSON.stringify(roomSteps(preview))) return false;
+  if (preview.kind === "error") return false;
+  const room = preview.kind === "unsure" ? preview.room : preview.staging.room;
+  if (JSON.stringify(roomSteps(check.staging.room)) !== JSON.stringify(roomSteps(room))) return false;
+  if (preview.kind === "unsure") return check.forced && preview.fingerprint === check.fingerprint;
+  if (preview.forced && !check.forced) return false;
   return check.plans.every(plan => {
     if (plan.kind === "blocked") return true;
     const old = preview.plans.find(p => p.index === plan.index);
-    return old && old.kind !== "blocked" && (forceAll || work[plan.kind] <= work[old.kind])
+    return old && old.kind !== "blocked" && (check.forced || work[plan.kind] <= work[old.kind])
       && JSON.stringify(old.saved) === JSON.stringify(plan.saved)
       && JSON.stringify(old.identifiers) === JSON.stringify(plan.identifiers);
   });
@@ -172,32 +185,28 @@ export interface SetCheckState {
 export type SetCheckView = { checkAgain: boolean } & (
   | { kind: "idle" }
   | { kind: "checking" }
-  | { kind: "error"; error: string }
-  /** stale: Bungie sent an older copy of the slots, so every slot is planned "apply". */
-  | { kind: "stale" | "no-profile" | "checked"; plans: SetSlotPlan[] }
+  | SetCheck
 );
 
 export function setCheckView({ checking, again, result, failed }: SetCheckState): SetCheckView {
   if (checking) return { kind: "checking", checkAgain: again };
   if (!result) {
     return failed
-      ? { kind: "error", error: "Couldn't check with Bungie", checkAgain: true }
+      ? { kind: "error", error: "Couldn't check with Bungie", reauth: false, checkAgain: true }
       : { kind: "idle", checkAgain: false };
   }
-  // A dead session signs in again instead.
-  if (!result.ok) return { kind: "error", error: result.error, checkAgain: !result.reauth };
-  const kind = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
-  return { kind, plans: result.plans, checkAgain: kind !== "checked" };
+  const checkAgain = result.kind === "unsure" || (result.kind === "error" && !result.reauth);
+  return { ...result, checkAgain };
 }
 
-/** How long the Apply dialog waits for a check before it gives up and Apply comes back. */
+/** How long the Apply dialog waits for a check before offering Check again. */
 export const SET_CHECK_DEADLINE_MS = 30_000;
 
 /** `check`, or an error once `ms` pass without an answer (neither read has a timeout). */
 export function withCheckDeadline(check: Promise<SetCheck>, ms = SET_CHECK_DEADLINE_MS): Promise<SetCheck> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<SetCheck>((resolve) => {
-    timer = setTimeout(() => resolve({ ok: false, error: "Bungie didn't answer in time", reauth: false }), ms);
+    timer = setTimeout(() => resolve({ kind: "error", error: "Bungie didn't answer in time", reauth: false }), ms);
   });
   return Promise.race([check, late]).finally(() => clearTimeout(timer));
 }
