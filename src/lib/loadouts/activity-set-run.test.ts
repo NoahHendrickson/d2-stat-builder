@@ -111,6 +111,7 @@ function planFor(kinds: SlotMatchKind[], targetSet: ActivitySet = set): SetSlotP
     saved: loadouts.find((l) => l.id === s.loadoutId)!,
     identifiers: { nameHash: 1, iconHash: 2, colorHash: 3 },
     resolved: { actionable: true, armor: [], weapons: [] } as never,
+    gear: [],
     differences: [],
   }));
 }

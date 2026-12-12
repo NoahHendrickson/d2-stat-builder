@@ -463,7 +463,9 @@ async function run(
       update({ phase: "Verifying with Bungie…", stop: undefined });
       const expected = plans.filter((p): p is RunnableSlot => p.kind !== "blocked" &&
         slots.some(s => s.index === p.index && (s.status === "updated" || s.status === "relabeled")));
-      const final = !halted && !stopping && !lastEquipFailure && touchedGear ? lastRunnable : undefined;
+      const final = !halted && !stopping && !lastEquipFailure && touchedGear && lastRunnable
+        ? { plan: lastRunnable, inGame: check.inGame, receivedAt: check.receivedAt }
+        : undefined;
       const report = await verifySet(queryClient, set.characterId, expected, check.armory, manifest, started, refreshArmory, final);
       verified = !!final;
       for (const { index, reason } of report.differences) settle(index, { status: "failed", reason });

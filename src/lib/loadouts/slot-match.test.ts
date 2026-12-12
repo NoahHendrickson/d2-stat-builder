@@ -1,4 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { verifySet, wearing } from "./set-verification";
+import { planSetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
 import type { ArmorPiece } from "../armory/normalize";
 import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics";
@@ -500,5 +503,57 @@ describe("strict saved contents", () => {
         names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }],
       } }, armory: { pieces, weapons: [weapon], characters: [character] } as unknown as Armory, character, manifest, trustSlots,
     })[0]).toMatchObject({ kind: "blocked", reason: expect.stringContaining("unsupported") });
+  });
+});
+
+describe("activity set preflight and readback", () => {
+  const inGame = { slots: [matchingSlot()], identifiers: {
+    names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }],
+  } };
+  const planFor = (saved: SavedLoadout, armory: Armory) => {
+    const [plan] = planSetSlots({
+      set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
+      loadouts: [saved], inGame, armory, character, manifest, trustSlots: true,
+    });
+    if (plan.kind === "blocked") throw new Error(plan.reason);
+    return plan;
+  };
+
+  test("reserves and plans capacity for the legendary needed before a cross-slot exotic swap", () => {
+    const saved = makeLoadout({ withWeapon: true });
+    const armory = { pieces, characters: [character], weapons: [
+      { ...weapon, instanceId: "old", isExotic: true },
+      { ...weapon, slot: "energy", location: "inventory", isExotic: true },
+      { ...weapon, instanceId: "spare", name: "Replacement", location: "vault", characterId: undefined },
+    ] } as Armory;
+    const plan = planFor(saved, armory);
+    expect(plan.moves).toContain("Replacement");
+    const staging = planSetStaging([plan], CHAR, new QueryClient());
+    expect(staging.reserved).toContain("spare");
+    // Even with every named item on character, capacity must be checked.
+    expect(staging.left).toEqual([{ reason: "Refresh your inventory before moving gear" }]);
+  });
+
+  test.each([true, false])("a matching pre-restore profile is insufficient, newer response available = %s", async fresh => {
+    vi.useFakeTimers();
+    try {
+      const armory = { pieces, weapons: [weapon], characters: [character] } as Armory;
+      const saved = makeLoadout({ mods: [], pinned: false, withFashion: false, withSubclass: false, withArtifact: false });
+      const plan = planFor(saved, armory);
+      expect(wearing(plan, armory, CHAR, manifest)).toBe(true);
+      const receivedAt = Date.now();
+      const serverNow = receivedAt + 60_000;
+      const refresh = vi.fn(async () => ({
+        data: armory, isSuccess: true, error: null,
+        mintedAt: fresh && Date.now() > receivedAt ? serverNow + 1000 : serverNow - 1,
+      }));
+      const pending = verifySet(new QueryClient(), CHAR, [], armory, manifest, receivedAt - 5000, refresh,
+        { plan, inGame: { ...inGame, serverNow }, receivedAt });
+      await vi.runAllTimersAsync();
+      expect((await pending).worn).toBe(fresh);
+      expect(refresh).toHaveBeenCalledTimes(fresh ? 2 : 3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

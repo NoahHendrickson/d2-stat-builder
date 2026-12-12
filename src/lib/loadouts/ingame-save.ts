@@ -135,7 +135,7 @@ export function isSlotsFreshForSkip(
   });
 }
 
-function clockOffsetFor(
+export function clockOffsetFor(
   response: Pick<InGameLoadoutsResponse, "serverNow">,
   receivedAt: number,
 ): number {

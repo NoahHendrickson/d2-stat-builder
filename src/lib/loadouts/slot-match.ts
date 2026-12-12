@@ -265,7 +265,8 @@ export type SetSlotPlan =
       saved: SavedLoadout;
       identifiers: SlotIdentifiers;
       resolved: ResolvedLoadout;
-      /** Why it applies; empty when the slot wasn't compared (`trustSlots` off). */
+      /** Include automatic legendary replacements when reserving and moving gear. */
+      gear: (ArmorPiece | LoadoutWeapon)[];
       moves?: string[];
       notes?: string[];
       differences: SlotDifference[];
@@ -328,8 +329,8 @@ export function planSetSlots({
     }));
     const reason = snapshotProblem(saved, resolved, character, compiled) ?? unavailable[0];
     if (reason) return { kind: "blocked", index: assignment.index, name: saved.loadout.name, reason };
-    const moves = [...compiled.equipArmor, ...compiled.equipWeapons]
-      .filter(p => p.postmaster || p.characterId !== character.id).map(p => p.name);
+    const gear = [...compiled.equipArmor, ...compiled.equipWeapons];
+    const moves = gear.filter(p => p.postmaster || p.characterId !== character.id).map(p => p.name);
     const match: SlotMatch = trustSlots
       ? classifySlotMatch({
           slot,
@@ -355,6 +356,6 @@ export function planSetSlots({
       }
       if (slot.items.some(item => !item.itemHash)) notes.push("An optional item in this slot is no longer available");
     }
-    return { ...match, ...(moves.length ? { moves } : {}), ...(notes.length ? { notes } : {}), index: assignment.index, slot, saved, identifiers, resolved };
+    return { ...match, gear, ...(moves.length ? { moves } : {}), ...(notes.length ? { notes } : {}), index: assignment.index, slot, saved, identifiers, resolved };
   });
 }

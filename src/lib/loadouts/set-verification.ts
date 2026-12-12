@@ -4,7 +4,7 @@ import type { RefreshResult } from "../armory/use-armory";
 import type { InGameLoadoutSlot, InGameLoadoutsResponse } from "../bungie/ingame-loadouts";
 import type { Manifest } from "../manifest/load";
 import { equippedGearItems } from "./equipped-gear";
-import { rereadInGameSlots } from "./ingame-save";
+import { clockOffsetFor, rereadInGameSlots } from "./ingame-save";
 import { classifySlotMatch, type SetSlotPlan } from "./slot-match";
 
 type Runnable = Exclude<SetSlotPlan, { kind: "blocked" }>;
@@ -54,7 +54,7 @@ export function safeWholeSlot(plan: Runnable, armory: Armory, characterId: strin
 
 export async function verifySet(
   queryClient: QueryClient, characterId: string, expected: Runnable[], armory: Armory, manifest: Manifest,
-  since: number, refresh: () => Promise<RefreshResult>, final?: Runnable,
+  since: number, refresh: () => Promise<RefreshResult>, final?: { plan: Runnable; inGame: InGameLoadoutsResponse; receivedAt: number },
 ) {
   const differences = (data?: InGameLoadoutsResponse) => expected.flatMap(plan => {
     const reason = mismatch(plan, data?.slots.find(s => s.index === plan.index), armory, characterId, manifest);
@@ -63,10 +63,14 @@ export async function verifySet(
   const slots = !expected.length ? undefined : rereadInGameSlots(queryClient, characterId, since, data => !differences(data).length);
   const verifyWear = async () => {
     if (!final) return true;
+    // This point follows the last equip response. A cached copy of the initial
+    // outfit can otherwise appear to confirm an A → B → A restore.
+    const after = Date.now() + clockOffsetFor(final.inGame, final.receivedAt);
     for (let i = 0; i < 3; i++) {
       if (i) await new Promise(resolve => setTimeout(resolve, 1500));
       const result = await refresh().catch(() => undefined);
-      if (result?.isSuccess && result.data && wearing(final, result.data, characterId, manifest)) return true;
+      if (result?.isSuccess && result.data && !result.data.incomplete &&
+          (result.mintedAt ?? NaN) > after && wearing(final.plan, result.data, characterId, manifest)) return true;
     }
     return false;
   };

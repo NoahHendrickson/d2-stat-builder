@@ -18,8 +18,7 @@ export function planSetStaging(plans: readonly SetSlotPlan[], characterId: strin
   let away = false;
   for (const plan of plans) {
     if (plan.kind === "blocked") continue;
-    for (const item of [...plan.resolved.armor.map(a => a.piece), ...plan.resolved.weapons.map(w => w.weapon)]) {
-      if (!item) continue;
+    for (const item of plan.gear) {
       gear.set(item.instanceId, item);
       if (item.characterId !== characterId || item.postmaster) away = true;
     }
