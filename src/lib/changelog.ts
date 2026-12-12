@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-12",
+    changes: [
+      "See which version you’re running and copy it from the Changelog header.",
+    ],
+  },
+  {
     date: "2026-12-11",
     changes: [
       "Loadouts: an open activity set shows how many different armor pieces and weapons it uses in each slot.",

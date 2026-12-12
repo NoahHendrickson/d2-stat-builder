@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV === "development";
+// UTC, down to the minute: 2026-12-12T14:30:00.000Z → v2026.12.12.1430.
+const [day, time] = new Date().toISOString().split("T");
+const buildVersion = `v${day.replaceAll("-", ".")}.${time.slice(0, 5).replace(":", "")}`;
 
 /**
  * Static CSP (no nonces — those require the proxy.ts convention and force
@@ -52,6 +55,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // Freeze the loaded build in the bundle, even in a tab that outlives a deploy.
+  env: {
+    NEXT_PUBLIC_BUILD_VERSION: isDev ? "Local build" : buildVersion,
+    NEXT_PUBLIC_BUILD_SHA: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? "",
+  },
   // Cache Components makes the router keep recently visited routes mounted (React
   // <Activity> in "hidden" mode) instead of unmounting them, so switching between the
   // optimizer and the armor table is a show/hide, not a rebuild of the whole view.
