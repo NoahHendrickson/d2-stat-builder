@@ -417,7 +417,7 @@ describe("runActivitySet", () => {
   test.each(["slots", "inventory", "recovered"])("confirming Unsure updates every available slot (%s)", async reason => {
     const args = runArgs();
     if (reason === "inventory") args.refreshArmory = async () => ({
-      data: lagging, mintedAt: Date.now() - 60_000, isSuccess: true, error: null,
+      data: lagging, mintedAt: NaN, isSuccess: true, error: null,
     });
     if (reason === "slots") isSlotsFreshForSkip.mockReturnValue(false);
     const preview = await checkActivitySet(reason === "recovered" ? {

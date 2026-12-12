@@ -39,6 +39,7 @@ export function createStub({ profile, seed = {} }) {
     nextIngameSlotsAgeMs: undefined,
     // Opt in to minting the fixture on each read for freshness-sensitive checks.
     profileAgeMs: undefined,
+    incompleteProfile: false,
     entries: new Map((seed.farmList ?? []).map((e) => [e.id, e])),
     // Crafting pattern progress by weapon name (GET /api/bungie/patterns).
     patterns: { ...seed.patterns },
@@ -69,7 +70,11 @@ export function createStub({ profile, seed = {} }) {
     ["POST", /^\/api\/auth\/logout$/, () => json(200, { ok: true })],
     ["GET", /^\/api\/bungie\/profile$/, () => store.profileAgeMs === undefined
       ? { status: 200, body: profile }
-      : json(200, { ...profileData, responseMintedTimestamp: new Date(now() - store.profileAgeMs).toISOString() })],
+      : json(200, {
+          ...profileData,
+          ...(store.incompleteProfile ? { profileInventory: undefined } : {}),
+          responseMintedTimestamp: new Date(now() - store.profileAgeMs).toISOString(),
+        })],
     ["GET", /^\/api\/dim-share\/([^/]+)$/, (_b, [id]) =>
       id === "abc2345"
         ? json(200, { loadout: { id: "dim-1", name: "From DIM", classType: 1, equipped: [{ hash: 30472172, id: "123" }], unequipped: [{ hash: 1 }], parameters: { mods: [] }, createdAt: 1 } })

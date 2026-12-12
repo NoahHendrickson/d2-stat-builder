@@ -10,7 +10,6 @@ const CLOCK_SLACK_MS = 2000;
 
 export interface ProfileRead {
   data: Armory;
-  receivedAt: number;
   mintedAt?: number;
 }
 
@@ -18,7 +17,7 @@ export interface ProfileRead {
 export async function readProfileOnce(refresh: () => Promise<RefreshResult>): Promise<ProfileRead | undefined> {
   const result = await refresh().catch(() => undefined);
   if (result?.isSuccess && result.data) {
-    return { data: result.data, receivedAt: Date.now(), mintedAt: result.mintedAt };
+    return { data: result.data, mintedAt: result.mintedAt };
   }
 }
 
