@@ -321,6 +321,23 @@ describe("setCheckView: the Apply dialog's check", () => {
     expect(view({ checking: true })).toEqual({ kind: "checking", checkAgain: false });
   });
 
+  test("only a runnable slot with no gear left behind can clear the Apply warning", async () => {
+    const empty = await check();
+    expect(view({ result: empty }).applyBlocker).toBe("No slots can be applied.");
+    const blocked = { kind: "blocked", index: 0, reason: "Missing armor" };
+    planSetSlots.mockReturnValueOnce([blocked]);
+    expect(view({ result: await check() }).applyBlocker).toBe("No slots can be applied.");
+    planSetSlots.mockReturnValueOnce([blocked, { kind: "exact", index: 1, gear: [] }]);
+    const result = await check();
+    if (result.kind !== "checked") throw new Error("Expected a valid check");
+    expect(view({ result }).applyBlocker).toBeUndefined();
+    const left = [{ name: "Helmet", reason: "No room" }, { reason: "Refresh your inventory" }];
+    expect(view({ result: { ...result, staging: { ...result.staging, left } } })).toMatchObject({
+      applyBlocker: "Helmet — No room\nRefresh your inventory",
+      checkAgain: true,
+    });
+  });
+
   test("Check again keeps the offer until a fresh check succeeds", async () => {
     expect(view({ result: stale })).toEqual({ ...stale, checkAgain: true });
     expect(view({ checking: true, again: true })).toEqual({ kind: "checking", checkAgain: true });

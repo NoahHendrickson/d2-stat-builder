@@ -192,7 +192,9 @@ function checkNotice(view: SetCheckView): ReactNode {
         ? "Couldn’t verify your latest slots. Apply will update all available slots."
         : "Couldn’t verify your current inventory. Apply will retry and update all available slots.";
     case "checked":
-      return "Checked against the game just now.";
+      return view.applyBlocker
+        ? <span className="d2-scroll text-warning block max-h-20 overflow-y-auto whitespace-pre-line">{view.applyBlocker}</span>
+        : "Checked against the game just now.";
   }
 }
 
@@ -231,10 +233,9 @@ function RunConfirmDialog({
   const checked = view.kind === "checked" ? view : undefined;
   const unsure = view.kind === "unsure";
   const room = unsure ? view.room : checked?.staging.room ?? [];
-  const left = checked?.staging.left ?? [];
   const canApply = unsure
     ? set.slots.some(s => loadouts.some(l => l.id === s.loadoutId))
-    : left.length === 0 && checked?.plans.some(p => p.kind !== "blocked");
+    : checked && !checked.applyBlocker;
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -295,19 +296,18 @@ function RunConfirmDialog({
               </details>
             </li>
           )}
-          {left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name && `${item.name} — `}{item.reason}</li>)}
         </ol>
-        <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
-          {checkNotice(view)}
-        </p>
         {checked && (
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox checked={forceAll} onCheckedChange={(v) => setForceAll(v === true)} />
             <span>Re-save all slots</span>
           </label>
         )}
+        <p aria-live="polite" className="text-muted-foreground text-xs leading-4 break-words empty:hidden">
+          {checkNotice(view)}
+        </p>
         <DialogFooter>
-          {(view.checkAgain || left.length > 0) && (
+          {view.checkAgain && (
             <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={checking}>
               <HugeiconsIcon icon={RefreshIcon} className={cn(checking && "animate-spin")} aria-hidden />
               Check again

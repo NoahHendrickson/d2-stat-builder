@@ -17,6 +17,7 @@ import {
   isSlotsFreshForSkip, newerVerifiedSlots, type SlotsRead,
 } from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
+import { describeLeft } from "./gear-move-plan";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
 
@@ -217,7 +218,7 @@ export interface SetCheckState {
  * Check again: after an older copy of the slots or a failed read, reading again in a few
  * seconds can still work. It stays, disabled, while that re-check runs.
  */
-export type SetCheckView = { checkAgain: boolean } & (
+export type SetCheckView = { checkAgain: boolean; applyBlocker?: string } & (
   | { kind: "idle" }
   | { kind: "checking" }
   | SetCheck
@@ -229,6 +230,13 @@ export function setCheckView({ checking, again, result, failed }: SetCheckState)
     return failed
       ? { kind: "error", error: "Couldn't check with Bungie", reauth: false, checkAgain: true }
       : { kind: "idle", checkAgain: false };
+  }
+  if (result.kind === "checked") {
+    const { left } = result.staging;
+    if (left.length) return { ...result, checkAgain: true, applyBlocker: left.map(describeLeft).join("\n") };
+    if (!result.plans.some(p => p.kind !== "blocked")) {
+      return { ...result, checkAgain: false, applyBlocker: "No slots can be applied." };
+    }
   }
   const checkAgain = result.kind === "unsure" || (result.kind === "error" && !result.reauth);
   return { ...result, checkAgain };
