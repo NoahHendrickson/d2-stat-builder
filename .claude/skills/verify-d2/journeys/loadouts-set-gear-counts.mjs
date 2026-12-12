@@ -38,9 +38,12 @@ export default async function ({ page, app, step, shot, expect }) {
     await assign(1, "Raid build");
     const armorList = { role: "list", name: "Armor this set uses" };
     const weaponList = { role: "list", name: "Weapons this set uses" };
+    // Each count as words, one per slot, compared whole (the visible digit sits beside them).
+    const counts = (label) =>
+      page.evalJs(`[...document.querySelectorAll('ul[aria-label="${label}"] li .sr-only')].map((e) => e.textContent).join(", ")`);
     await page.waitFor(armorList);
-    let armor = await page.text(armorList);
-    expect(/1 helmet\b/.test(armor) && /1 class item\b/.test(armor), "one loadout: one of each armor piece");
+    let armor = await counts(armorList.name);
+    expect(armor === "1 helmet, 1 pair of arms, 1 chest piece, 1 pair of legs, 1 class item", `one loadout: one of each armor piece (${armor})`);
     expect(!(await page.exists(weaponList)), "no weapon counts while no loadout has a weapon");
 
     // A second loadout shares four pieces, brings its own helmet and two weapons.
@@ -48,13 +51,10 @@ export default async function ({ page, app, step, shot, expect }) {
     // A third slot reusing Raid build adds nothing.
     await assign(5, "Raid build");
     await page.waitFor(weaponList);
-    armor = await page.text(armorList);
-    expect(/2 helmets/.test(armor), `two different helmets (${armor})`);
-    for (const piece of ["1 pair of arms", "1 chest piece", "1 pair of legs", "1 class item"]) {
-      expect(armor.includes(piece), `shared pieces count once: ${piece}`);
-    }
-    const weapons = await page.text(weaponList);
-    expect(/1 kinetic weapon\b/.test(weapons) && /1 energy weapon\b/.test(weapons) && /0 power weapons/.test(weapons), `weapons per slot (${weapons})`);
+    armor = await counts(armorList.name);
+    expect(armor === "2 helmets, 1 pair of arms, 1 chest piece, 1 pair of legs, 1 class item", `two helmets, shared pieces once (${armor})`);
+    const weapons = await counts(weaponList.name);
+    expect(weapons === "1 kinetic weapon, 1 energy weapon, 0 power weapons", `weapons per slot (${weapons})`);
     await page.click({ role: "button", name: "Save set" });
     await app.toast(/Raid saved/);
     await page.waitFor({ role: "button", name: "Apply in-game" });

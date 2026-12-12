@@ -21,7 +21,6 @@ import {
 import type { Manifest } from "@/lib/manifest/load";
 import type { SetEditor } from "@/components/loadouts/use-set-editor";
 import { Input } from "@/components/ui/input";
-import { setGearCounts } from "@/lib/loadouts/set-gear-counts";
 import { SetGearCountsRow } from "@/components/loadouts/set-gear-counts";
 
 /** The character's activity sets, listed down the left column; the open one is expanded. */
@@ -45,7 +44,7 @@ export function ActivitySetCards({
   onMoveGear: (set: ActivitySet) => void;
   onCheck: (set: ActivitySet) => Promise<SetCheck>;
   onDelete: (set: ActivitySet) => void;
-  /** Names the plugs a check lists. */
+  /** Names the plugs a check lists, and places the open set's gear in its slots. */
   manifest: Manifest;
 }) {
   const [renamingId, setRenamingId] = useState<string>();
@@ -123,12 +122,13 @@ export function ActivitySetCards({
           >
             <div className="flex flex-col gap-3">
               {slotGrid}
-              {open && set.slots.length > 0 && (
-                <SetGearCountsRow
-                  counts={setGearCounts(set, sets.setLoadouts, manifest, sets.pieceMap)}
-                  classType={set.classType}
-                />
-              )}
+              <SetGearCountsRow
+                set={set}
+                loadouts={sets.setLoadouts}
+                pieceMap={sets.pieceMap}
+                weaponMap={sets.weaponMap}
+                manifest={manifest}
+              />
               <ActivitySetFooter
                 set={set}
                 loadouts={sets.setLoadouts}

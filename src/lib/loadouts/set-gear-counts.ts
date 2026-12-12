@@ -1,49 +1,53 @@
 // How many different items an activity set's loadouts use in each armor and weapon slot.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { ArmorPiece } from "../armory/normalize";
-import {
-  ARMOR_BUCKETS,
-  ARMOR_SLOTS,
-  WEAPON_BUCKETS,
-  WEAPON_SLOTS,
-  type ArmorSlot,
-  type WeaponSlot,
-} from "../armory/stats";
-import type { Manifest } from "../manifest/load";
+import { ARMOR_SLOTS, type ArmorSlot } from "../armory/stats";
+import { WEAPON_SLOTS, type LoadoutWeapon, type WeaponSlot } from "../armory/weapons";
 import type { ActivitySet } from "./activity-sets";
+import { resolveLoadout, type DefLookup } from "./resolve";
 import type { SavedLoadout } from "./types";
 
 export type SetGearCounts = Record<ArmorSlot | WeaponSlot, number>;
 
+export interface GearLookups {
+  pieceMap: ReadonlyMap<string, ArmorPiece>;
+  weaponMap: ReadonlyMap<string, LoadoutWeapon>;
+  manifest: DefLookup;
+}
+
 /**
  * The distinct items `set`'s loadouts equip, per slot: a helmet three slots share counts
- * once. An item is told apart by its instance id, or its hash when the loadout has no id.
- * Its slot comes from its definition, else from the armory (a piece the manifest doesn't
- * know yet). Deleted loadouts and anything that isn't armor or a weapon are left out.
+ * once. Slots come from resolveLoadout. An item is told apart by its instance id; one saved
+ * without an id is the same item as any other copy of its hash in that slot. Deleted
+ * loadouts, subclasses, the artifact and items of no known slot are left out.
  */
 export function setGearCounts(
   set: ActivitySet,
   loadouts: readonly SavedLoadout[],
-  manifest: Pick<Manifest, "def">,
-  pieceMap: ReadonlyMap<string, Pick<ArmorPiece, "slot">>,
+  { pieceMap, weaponMap, manifest }: GearLookups,
 ): SetGearCounts {
-  const seen = new Map<string, ArmorSlot | WeaponSlot>();
+  const byId = new Map<string, ArmorSlot | WeaponSlot>();
+  // "slot:hash" of the items with an id, and of those saved without one.
+  const withId = new Set<string>();
+  const withoutId = new Map<string, ArmorSlot | WeaponSlot>();
   for (const { loadoutId } of set.slots) {
     const saved = loadouts.find((l) => l.id === loadoutId);
-    for (const { id, hash } of saved?.loadout.equipped ?? []) {
-      const key = id ?? `hash:${hash}`;
-      if (seen.has(key)) continue;
-      const bucket = manifest.def("DestinyInventoryItemDefinition", hash)?.inventory?.bucketTypeHash ?? 0;
-      const slot =
-        ARMOR_BUCKETS[bucket as keyof typeof ARMOR_BUCKETS] ??
-        WEAPON_BUCKETS[bucket] ??
-        (id ? pieceMap.get(id)?.slot : undefined);
-      if (slot) seen.set(key, slot);
+    if (!saved) continue;
+    const { armor, weapons } = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
+    for (const { ref, slot } of [...armor, ...weapons]) {
+      if (!slot) continue;
+      if (ref.id === undefined) {
+        withoutId.set(`${slot}:${ref.hash}`, slot);
+      } else {
+        byId.set(ref.id, slot);
+        withId.add(`${slot}:${ref.hash}`);
+      }
     }
   }
   const counts = Object.fromEntries(
     [...ARMOR_SLOTS, ...WEAPON_SLOTS].map((s) => [s, 0]),
   ) as SetGearCounts;
-  for (const slot of seen.values()) counts[slot]++;
+  for (const slot of byId.values()) counts[slot]++;
+  for (const [key, slot] of withoutId) if (!withId.has(key)) counts[slot]++;
   return counts;
 }
