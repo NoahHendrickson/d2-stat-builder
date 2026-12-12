@@ -21,6 +21,8 @@ import {
 import type { Manifest } from "@/lib/manifest/load";
 import type { SetEditor } from "@/components/loadouts/use-set-editor";
 import { Input } from "@/components/ui/input";
+import { setGearCounts } from "@/lib/loadouts/set-gear-counts";
+import { SetGearCountsRow } from "@/components/loadouts/set-gear-counts";
 
 /** The character's activity sets, listed down the left column; the open one is expanded. */
 export function ActivitySetCards({
@@ -121,6 +123,12 @@ export function ActivitySetCards({
           >
             <div className="flex flex-col gap-3">
               {slotGrid}
+              {open && set.slots.length > 0 && (
+                <SetGearCountsRow
+                  counts={setGearCounts(set, sets.setLoadouts, manifest, sets.pieceMap)}
+                  classType={set.classType}
+                />
+              )}
               <ActivitySetFooter
                 set={set}
                 loadouts={sets.setLoadouts}
