@@ -191,8 +191,22 @@ function checkNotice(view: SetCheckView): ReactNode {
       return view.reason === "slots"
         ? "Couldn’t verify your latest slots. Apply will update all available slots."
         : "Couldn’t verify your current inventory. Apply will retry and update all available slots.";
-    case "checked":
+    case "checked": {
+      const { left } = view.staging;
+      const first = left[0];
+      if (first) {
+        return (
+          <span className="text-warning">
+            {first.name && `${first.name} — `}{first.reason}
+            {left.length > 1 && ` (+${left.length - 1} more)`}
+          </span>
+        );
+      }
+      if (view.plans.every(p => p.kind === "blocked")) {
+        return <span className="text-warning">No slots can be applied. Check the skipped slots above.</span>;
+      }
       return "Checked against the game just now.";
+    }
   }
 }
 
@@ -295,17 +309,17 @@ function RunConfirmDialog({
               </details>
             </li>
           )}
-          {left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name && `${item.name} — `}{item.reason}</li>)}
+          {left.length > 1 && left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name && `${item.name} — `}{item.reason}</li>)}
         </ol>
-        <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
-          {checkNotice(view)}
-        </p>
         {checked && (
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox checked={forceAll} onCheckedChange={(v) => setForceAll(v === true)} />
             <span>Re-save all slots</span>
           </label>
         )}
+        <p aria-live="polite" className="text-muted-foreground text-xs leading-4 break-words empty:hidden">
+          {checkNotice(view)}
+        </p>
         <DialogFooter>
           {(view.checkAgain || left.length > 0) && (
             <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={checking}>

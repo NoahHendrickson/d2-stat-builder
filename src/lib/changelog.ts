@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-12",
     changes: [
+      "Apply in-game can now make room for an activity set when a locked spare fills the last inventory slot.",
       "See which version you’re running and copy it from the Changelog header.",
     ],
   },

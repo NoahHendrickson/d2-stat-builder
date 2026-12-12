@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { TIER_EXOTIC } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
 import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
@@ -145,6 +146,47 @@ describe("planGearMoves", () => {
     expect(result.left).toEqual([]);
     expect(result.moves[0].steps.map(s => s.item.key)).toEqual(["h0", "old", "last"]);
     expect(result.moves[0].steps[0].to).toMatchObject({ equipped: true });
+  });
+
+  test("Apply uses a required helmet to make room without touching a locked spare", () => {
+    const carried = Array.from({ length: 8 }, (_, n) => helm(`h${n}`));
+    const last = helm("last");
+    const i = inv([character("H", 1, {
+      inventory: { [BUCKETS.helmet]: [{ ...helm("spare"), locked: true }, ...carried] },
+      equipped: { [BUCKETS.helmet]: helm("old") },
+    })], [last]);
+    const result = planGearMoves(i, [...carried, last], "H", { annotations: {} }, true);
+    expect(result.left).toEqual([]);
+    expect(result.moves.flatMap(m => m.steps)).toMatchObject([
+      { item: { key: "h0" }, to: { kind: "character", characterId: "H", equipped: true } },
+      { item: { key: "old" }, to: { kind: "vault" } },
+      { item: { key: "last" }, to: { kind: "character", characterId: "H" } },
+    ]);
+    expect(roomMoves(result.moves).map(s => s.item.key)).toEqual(["h0", "old"]);
+  });
+
+  test("Apply cannot use a locked spare as the only non-exotic replacement", () => {
+    const carried = guns("h", 8).map(item => ({ ...item, tierType: TIER_EXOTIC }));
+    const last = gun("last");
+    const i = inv([character("H", 1, {
+      inventory: kinetic([gun("spare", { locked: true }), ...carried]),
+      equipped: { [BUCKETS.kinetic]: gun("old") },
+    })], [last]);
+    const result = planGearMoves(i, [...carried, last], "H", { annotations: {} }, true);
+    expect(result.moves).toEqual([]);
+    expect(result.left).toMatchObject([{ name: "last" }]);
+  });
+
+  test("Apply leaves an eleventh item behind when every pocket and the worn slot belong to the set", () => {
+    const carried = guns("h", 9);
+    const worn = gun("worn");
+    const last = gun("last");
+    const i = inv([character("H", 1, {
+      inventory: kinetic(carried), equipped: { [BUCKETS.kinetic]: worn },
+    })], [last]);
+    const result = planGearMoves(i, [...carried, worn, last], "H", { annotations: {} }, true);
+    expect(result.moves).toEqual([]);
+    expect(result.left).toMatchObject([{ name: "last", reason: expect.stringContaining("No room") }]);
   });
 
   test("a full vault with nowhere to ease it says so", () => {

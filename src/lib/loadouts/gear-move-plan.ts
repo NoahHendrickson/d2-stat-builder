@@ -58,7 +58,7 @@ export function roomMoves(moves: readonly PlannedMove[]): MoveStep[] {
 /**
  * The moves that put as much of `gear` as fits in `characterId`'s inventory. Items already
  * there are skipped. A full slot sends its least wanted item to the vault, but never one of
- * `gear`. Nothing gets equipped, so a piece equipped on another character stays there.
+ * `gear`. Only Apply can equip a set item to make room on the target character.
  */
 export function planGearMoves(
   inventory: ManagerInventory,
@@ -105,9 +105,10 @@ export function planGearMoves(
   let owner = plan.after.characters.find(c => c.id === characterId)!;
   for (const { item, problem } of plan.left) {
     const slot = owner.inventory[item.bucketHash] ?? [];
-    const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => pinned.has(i.key));
+    const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => protectedIds.has(i.key));
     if (applying && crowdedOut) {
-      const retry = freePocket(plan.after, owner, slot, item, context);
+      // Locked spares take up space too, but only set gear may replace the worn item.
+      const retry = freePocket(plan.after, owner, slot.filter(i => pinned.has(i.key)), item, context);
       if (retry) {
         plan.moves.push(retry.move);
         plan.after = retry.after;
@@ -125,14 +126,13 @@ export function planGearMoves(
   return { moves: plan.moves, left };
 }
 
-/** Ten loadouts can need all nine pockets plus the worn slot. Try a previewed
- * non-exotic in place of an unrelated, unlocked item, then simulate the pull. */
+/** Try a previewed non-exotic in place of an unrelated, unlocked item, then simulate the pull. */
 function freePocket(
-  inventory: ManagerInventory, owner: ManagerCharacter, slot: InventoryItem[], item: InventoryItem, ctx: SmartContext,
+  inventory: ManagerInventory, owner: ManagerCharacter, setItems: InventoryItem[], item: InventoryItem, ctx: SmartContext,
 ) {
   const worn = owner.equipped[item.bucketHash];
   if (!worn || worn.locked || ctx.pinned?.has(worn.key)) return;
-  const swap = slot.find(i => i.tierType !== TIER_EXOTIC);
+  const swap = setItems.find(i => i.tierType !== TIER_EXOTIC && (i.classType === ANY_CLASS || i.classType === owner.classType));
   if (!swap) return;
   const target = { kind: "character" as const, characterId: owner.id };
   const step: MoveStep = { item: swap, place: { ...target, equipped: false }, to: { ...target, equipped: true } };
