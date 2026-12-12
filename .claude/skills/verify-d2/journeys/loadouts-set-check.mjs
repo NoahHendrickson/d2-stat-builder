@@ -21,6 +21,8 @@ export const meta = {
   },
 };
 export default async function checkActivitySet({ page, app, stub, step, shot, expect }) {
+  const originalSlots = stub.store.ingameSlots;
+  const conflictingSlots = originalSlots.map(s => s.index === 1 ? { ...s, iconHash: 201 } : s);
   stub.store.profileAgeMs = 25_000;
   stub.store.ingameSlotsAgeMs = 25_000;
   await step("lo-set-check: Apply checks the game first and says what differs per slot", async () => {
@@ -76,9 +78,17 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     const again = { role: "button", name: "Check again" };
     const slotReads = () => stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/ingame-loadouts")).length;
     const stale = /Couldn’t verify your latest slots/;
-    // Bungie answers with a copy minted a minute ago.
+    // Both requests lag behind the page, but all assigned slots still agree.
     stub.store.ingameSlotsAgeMs = 60_000;
     await page.waitFor(async () => (await page.count(apply)) === 1);
+    await page.click(apply);
+    await page.waitForText(/Checked against the game just now/, { within: dialog });
+    expect((await page.text(dialog)).includes("Matches"), "older identical replies keep the verified match");
+    await page.press("Escape");
+    await page.waitFor(dialog, { gone: true });
+
+    // An actual conflict with the newer page read stays Unsure.
+    stub.store.ingameSlots = conflictingSlots;
     await page.click(apply);
     await page.waitForText(stale, { within: dialog });
     await page.waitFor(again, { within: dialog });
@@ -100,6 +110,7 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect(text.match(/Unsure/g)?.length === 3, "still stale: every slot stays Unsure");
 
     // Fresh slots cannot compensate for a missing inventory.
+    stub.store.ingameSlots = originalSlots;
     stub.store.ingameSlotsAgeMs = 0;
     stub.store.profileAgeMs = 0;
     stub.store.incompleteProfile = true;
@@ -108,13 +119,12 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect((await page.text(dialog)).match(/Unsure/g)?.length === 3, "an incomplete profile hides all verdicts");
     expect((await page.attr(apply, "disabled", { within: dialog })) === null, "incomplete inventory allows Apply to retry");
     // A failed request is a single dialog error, with no per-slot verdicts.
-    const slots = stub.store.ingameSlots;
     stub.store.ingameSlots = null;
     await page.click(again);
     await page.waitForText(/Couldn't load your in-game loadouts/, { within: dialog });
     expect(!/Unsure|Matches|Update\b/.test(await page.text(dialog)), "a failed request has no slot badges");
     expect((await page.attr(apply, "disabled", { within: dialog })) !== null, "a failed request disables Apply");
-    stub.store.ingameSlots = slots;
+    stub.store.ingameSlots = originalSlots;
     // Bungie catches up; hold the next answer so the checking state can be seen.
     stub.store.incompleteProfile = false;
     stub.hold("/api/bungie/ingame-loadouts");
@@ -139,6 +149,7 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     await page.press("Escape");
     await page.waitFor(dialog, { gone: true });
     stub.store.ingameSlotsAgeMs = 60_000;
+    stub.store.ingameSlots = conflictingSlots;
     await page.waitFor(async () => (await page.count(apply)) === 1);
     await page.click(apply);
     await page.waitForText(/Apply will update all available slots/, { within: dialog });

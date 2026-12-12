@@ -14,7 +14,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import {
   clockOffsetFor, fetchInGameLoadouts, InGameLoadoutsError, isProfileFreshForSkip,
-  isSlotsFreshForSkip, type SlotsRead,
+  isSlotsFreshForSkip, newerVerifiedSlots, type SlotsRead,
 } from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
@@ -25,29 +25,49 @@ const PREVIEW_REUSE_MS = 15_000;
 // A newer secondary component can accompany older inventory in the shared profile.
 const acceptedInventoryMint = new Map<string, number>();
 
-function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame: SlotsRead) {
-  return JSON.stringify([set, set.slots.map(s => {
-    const slot = inGame.slots.find(item => item.index === s.index);
-    return [loadouts.find(l => l.id === s.loadoutId), slot && slotLabelsInSet(slot, s.labels, inGame.identifiers)];
-  })]);
+function assignedSlotView(set: ActivitySet, inGame: SlotsRead) {
+  return set.slots.map(({ index, labels }) => {
+    const slot = inGame.slots.find(item => item.index === index);
+    return { slot, labels: slot && slotLabelsInSet(slot, labels, inGame.identifiers) };
+  });
 }
 
-function judge(characterId: string, slots: SlotsRead, profile: ProfileRead | undefined) {
-  return {
+function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame: SlotsRead) {
+  const view = assignedSlotView(set, inGame);
+  return JSON.stringify([set, set.slots.map((s, i) => [loadouts.find(l => l.id === s.loadoutId), view[i].labels])]);
+}
+
+function assignedSlotsAgree(set: ActivitySet, page: SlotsRead, first: SlotsRead, retry: SlotsRead) {
+  const view = assignedSlotView(set, page);
+  if (view.some(({ slot, labels }) => !slot || !labels)) return false;
+  const expected = JSON.stringify(view);
+  return [first, retry].every(reply => JSON.stringify(assignedSlotView(set, reply)) === expected);
+}
+
+function inventoryFresh(characterId: string, profile: ProfileRead | undefined, offset: number) {
+  return !!profile && !profile.data.incomplete && profile.mintedAt !== undefined
+    && profile.mintedAt >= (acceptedInventoryMint.get(characterId) ?? -Infinity)
+    && isProfileFreshForSkip(characterId, profile, offset);
+}
+
+function judge({ set, queryClient }: CheckRequest, reply: SlotsRead, profile: ProfileRead | undefined, first?: SlotsRead) {
+  const { characterId } = set;
+  const page = first && newerVerifiedSlots(queryClient, characterId, first, reply);
+  const slots = page && first && assignedSlotsAgree(set, page, first, reply) ? page : reply;
+  const inventoryOffset = clockOffsetFor(reply);
+  const fresh = {
     slots: isSlotsFreshForSkip(characterId, slots),
-    inventory: !!profile && !profile.data.incomplete && profile.mintedAt !== undefined
-      && profile.mintedAt >= (acceptedInventoryMint.get(characterId) ?? -Infinity)
-      && isProfileFreshForSkip(characterId, profile, clockOffsetFor(slots)),
+    inventory: inventoryFresh(characterId, profile, inventoryOffset),
   };
+  return { slots, profile, inventoryOffset, fresh };
 }
 
 export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loadouts: readonly SavedLoadout[],
   manifest: Manifest, armory: Armory): check is Checked {
   if (check?.kind !== "checked" || check.forced || check.profile.data !== armory) return false;
-  const fresh = judge(set.characterId, check.inGame, check.profile);
   return check.revision === gearRevision() && check.manifest === manifest &&
     check.fingerprint === fingerprint(set, loadouts, check.inGame) && Date.now() - check.startedAt <= PREVIEW_REUSE_MS &&
-    fresh.inventory && fresh.slots;
+    inventoryFresh(set.characterId, check.profile, check.inventoryOffset) && isSlotsFreshForSkip(set.characterId, check.inGame);
 }
 
 interface Checked {
@@ -61,6 +81,8 @@ interface Checked {
   fingerprint: string;
   manifest: Manifest;
   profile: ProfileRead;
+  /** The inventory was verified against the dialog response, even when the page supplied the slots. */
+  inventoryOffset: number;
   character: ArmoryCharacter;
 }
 
@@ -93,29 +115,31 @@ interface CheckRequest {
 }
 
 /** Give Bungie's cache one chance to catch up, without refetching the current half. */
-async function readForComparison(characterId: string, refresh: CheckRequest["refreshArmory"], retry: boolean) {
-  const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
-  // A response can be only seconds old and still predate the last set or a newer read.
-  const fresh = judge(characterId, slots, profile);
-  if (!retry || !profile || profile.data.incomplete || (fresh.slots && fresh.inventory)) return { slots, profile, fresh };
+async function readForComparison(request: CheckRequest, retry: boolean) {
+  const { set: { characterId }, refreshArmory } = request;
+  const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refreshArmory, 0)]);
+  const initial = judge(request, slots, profile);
+  const { fresh } = initial;
+  if (!retry || !profile || profile.data.incomplete || (fresh.slots && fresh.inventory)) return initial;
 
   await sleep(1000);
   const [nextSlots, nextProfile] = await Promise.all([
     fresh.slots ? slots : fetchInGameLoadouts(characterId),
-    fresh.inventory ? profile : readProfileOnce(refresh),
+    fresh.inventory ? profile : readProfileOnce(refreshArmory),
   ]);
-  return { slots: nextSlots, profile: nextProfile, fresh: judge(characterId, nextSlots, nextProfile) };
+  return judge(request, nextSlots, nextProfile, fresh.slots ? undefined : slots);
 }
 
 export async function checkActivitySet(
-  { set, loadouts, refreshArmory, manifest, queryClient }: CheckRequest,
+  request: CheckRequest,
   mode: "compare" | "resave" | "update-unsure" = "compare",
 ): Promise<SetCheck> {
+  const { set, loadouts, manifest, queryClient } = request;
   const startedAt = Date.now();
   const revision = gearRevision();
   let reads;
   try {
-    reads = await readForComparison(set.characterId, refreshArmory, mode !== "update-unsure");
+    reads = await readForComparison(request, mode !== "update-unsure");
   } catch (err) {
     return {
       kind: "error",
@@ -146,7 +170,7 @@ export async function checkActivitySet(
     return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input, room: staging.room };
   }
   return { kind: "checked", ...input, startedAt, revision, manifest, staging, plans, forced: forceAll,
-    profile: read, character };
+    profile: read, inventoryOffset: reads.inventoryOffset, character };
 }
 
 function forceApply(check: Checked): Checked {

@@ -53,10 +53,11 @@ export interface SlotsRead extends InGameLoadoutsResponse {
 const accepted = new Map<string, { sequence: number; mint: number }>();
 let sequence = 0;
 
-function currentRead(id: string, { stamp, mintedAt }: SlotsRead) {
+function readOrder(id: string, { stamp, mintedAt }: SlotsRead): "fresh" | "behind-accepted" | "stale" {
   const last = accepted.get(id);
-  return stamp.epoch === (writeEpoch.get(id) ?? 0) && stamp.started >= (lastSlotWriteAt.get(id) ?? 0)
-    && (!last || (stamp.sequence >= last.sequence && (mintedAt ?? -Infinity) >= last.mint));
+  if (stamp.epoch !== (writeEpoch.get(id) ?? 0) || stamp.started < (lastSlotWriteAt.get(id) ?? 0)
+    || (last && stamp.sequence < last.sequence)) return "stale";
+  return last && (mintedAt ?? -Infinity) < last.mint ? "behind-accepted" : "fresh";
 }
 
 export function rememberRead(id: string, { stamp, mintedAt }: SlotsRead) {
@@ -95,9 +96,25 @@ export function isProfileFreshForSkip(characterId: string, profile: ProfileRead,
   return mintIsCurrent(characterId, profile.mintedAt, clockOffsetMs);
 }
 
+// Age alone never invalidates a read. Both the page and the dialog must clear the same write guards.
+function slotsFreshness(characterId: string, response: SlotsRead) {
+  if (settling.get().has(characterId) || !mintIsCurrent(characterId, response.mintedAt, clockOffsetFor(response))) {
+    return "stale";
+  }
+  return readOrder(characterId, response);
+}
+
 export function isSlotsFreshForSkip(characterId: string, response: SlotsRead): boolean {
-  return !settling.get().has(characterId) && currentRead(characterId, response)
-    && mintIsCurrent(characterId, response.mintedAt, clockOffsetFor(response));
+  return slotsFreshness(characterId, response) === "fresh";
+}
+
+/** Keep the page copy eligible only while the query still holds that exact accepted read (gcTime: 0). */
+export function newerVerifiedSlots(queryClient: QueryClient, characterId: string, first: SlotsRead, retry: SlotsRead) {
+  if (slotsFreshness(characterId, first) !== "behind-accepted" || slotsFreshness(characterId, retry) !== "behind-accepted") return;
+  const cached = queryClient.getQueryData<SlotsRead>(inGameLoadoutsKey(characterId));
+  const last = accepted.get(characterId);
+  if (cached?.stamp && last && cached.stamp.sequence === last.sequence && cached.mintedAt === last.mint
+    && isSlotsFreshForSkip(characterId, cached)) return cached;
 }
 
 export function clockOffsetFor({ serverNow, stamp }: SlotsRead): number {
@@ -106,7 +123,7 @@ export function clockOffsetFor({ serverNow, stamp }: SlotsRead): number {
 
 /** Whether the server built this read after our last write on the character. */
 export function isReadNewerThanWrite(characterId: string, response: SlotsRead): boolean {
-  return currentRead(characterId, response) && mintedAfterWrite(
+  return readOrder(characterId, response) === "fresh" && mintedAfterWrite(
     response.mintedAt, lastSlotWriteAt.get(characterId), clockOffsetFor(response),
   );
 }
@@ -123,7 +140,7 @@ export function storeSlotsRead(
   since?: number,
 ): boolean {
   const cached = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId));
-  if (!currentRead(characterId, response) || (cached?.mintedAt ?? -Infinity) > (response.mintedAt ?? -Infinity)) return false;
+  if (readOrder(characterId, response) !== "fresh" || (cached?.mintedAt ?? -Infinity) > (response.mintedAt ?? -Infinity)) return false;
   const lastWrite = lastSlotWriteAt.get(characterId);
   const writeAt = since === undefined ? lastWrite : Math.max(since, lastWrite ?? -Infinity);
   if (!mintedAfterWrite(response.mintedAt, writeAt, clockOffsetFor(response))) return false;
