@@ -392,7 +392,7 @@ describe("runActivitySet", () => {
       queryClient: new QueryClient(),
       forceAll: true,
     });
-    expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
+    expect(planSetSlots.mock.calls[0][0]).toMatchObject({ forceAll: true });
 
     planSetSlots.mockClear();
     applySavedLoadout.mockClear();

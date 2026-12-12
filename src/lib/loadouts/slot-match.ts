@@ -275,7 +275,7 @@ export function planSetSlots({
   armory,
   character,
   manifest,
-  trustSlots,
+  forceAll,
 }: {
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
@@ -283,7 +283,7 @@ export function planSetSlots({
   armory: Armory;
   character: ArmoryCharacter;
   manifest: Manifest;
-  trustSlots: boolean;
+  forceAll: boolean;
 }): SetSlotPlan[] {
   const pieceMap = new Map(armory.pieces.map((p) => [p.instanceId, p]));
   const weaponMap = new Map((armory.weapons ?? []).map((w) => [w.instanceId, w]));
@@ -316,8 +316,9 @@ export function planSetSlots({
     const reason = compiled.problem;
     if (reason) return { kind: "blocked", index: assignment.index, name: saved.loadout.name, reason };
     const gear = [...compiled.equipArmor, ...compiled.equipWeapons];
-    const match: SlotMatch = trustSlots
-      ? classifySlotMatch({
+    const match: SlotMatch = forceAll
+      ? { kind: "apply", differences: [] }
+      : classifySlotMatch({
           slot, compiled,
           identifiers,
           saved,
@@ -327,8 +328,7 @@ export function planSetSlots({
           pieceMap,
           weaponMap,
           manifest,
-        })
-      : { kind: "apply", differences: [] };
+        });
     return { ...match, compiled, gear, index: assignment.index, slot, saved, identifiers, resolved };
   });
 }

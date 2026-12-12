@@ -445,7 +445,7 @@ describe("planSetSlots after a reorder", () => {
       } as unknown as Armory,
       character,
       manifest,
-      trustSlots: true,
+      forceAll: false,
     });
 
   test("only the two swapped slots are re-applied, with the labels that moved along", () => {
@@ -494,14 +494,14 @@ describe("strict saved contents", () => {
     expect(classify(slot, saved)).toBe("exact");
   });
 
-  test.each([true, false])("blocks unsupported weapon plugs even with trustSlots=%s", trustSlots => {
+  test.each([true, false])("blocks unsupported weapon plugs even with forceAll=%s", forceAll => {
     const saved = makeLoadout({ withWeapon: true });
     saved.loadout.equipped.find(e => e.hash === 700)!.socketOverrides = { 2: 900 };
     expect(planSetSlots({
       set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
       loadouts: [saved], inGame: { slots: [matchingSlot()], identifiers: {
         names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }],
-      } }, armory: { pieces, weapons: [weapon], characters: [character] } as unknown as Armory, character, manifest, trustSlots,
+      } }, armory: { pieces, weapons: [weapon], characters: [character] } as unknown as Armory, character, manifest, forceAll,
     })[0]).toMatchObject({ kind: "blocked", reason: expect.stringContaining("unsupported") });
   });
 });
@@ -513,7 +513,7 @@ describe("activity set preflight and readback", () => {
   const planFor = (saved: SavedLoadout, armory: Armory) => {
     const [plan] = planSetSlots({
       set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
-      loadouts: [saved], inGame, armory, character, manifest, trustSlots: true,
+      loadouts: [saved], inGame, armory, character, manifest, forceAll: false,
     });
     if (plan.kind === "blocked") throw new Error(plan.reason);
     return plan;

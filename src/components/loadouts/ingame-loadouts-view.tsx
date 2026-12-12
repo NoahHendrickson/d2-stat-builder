@@ -115,8 +115,8 @@ export function InGameLoadoutsView({
 
   /** Re-read the game for a set; the slots it read become the page's when they're newer. */
   const checkSet = async (set: ActivitySet) => {
-    const result = await withCheckDeadline(checkActivitySet({ set, loadouts: sets.all, armory, refreshArmory, manifest, queryClient }));
-    if (!result.ok) {
+    const result = await withCheckDeadline(checkActivitySet({ set, loadouts: sets.all, refreshArmory, manifest, queryClient }));
+    if (result.kind === "error") {
       if (result.reauth) void handleSessionExpired(queryClient);
     } else {
       storeSlotsRead(queryClient, set.characterId, result.inGame);

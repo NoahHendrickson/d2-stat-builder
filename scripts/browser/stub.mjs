@@ -42,7 +42,8 @@ export function createStub({ profile, seed = {} }) {
     // Crafting pattern progress by weapon name (GET /api/bungie/patterns).
     patterns: { ...seed.patterns },
   };
-  const characterIds = new Set(Object.keys(JSON.parse(profile).characters?.data ?? {}));
+  const profileData = JSON.parse(profile);
+  const characterIds = new Set(Object.keys(profileData.characters?.data ?? {}));
   /** Every /api request: { t, method, path, body, status }. */
   const requests = [];
   /** Requests no handler recognised. */
@@ -67,7 +68,7 @@ export function createStub({ profile, seed = {} }) {
     ["POST", /^\/api\/auth\/logout$/, () => json(200, { ok: true })],
     ["GET", /^\/api\/bungie\/profile$/, () => store.profileAgeMs === undefined
       ? { status: 200, body: profile }
-      : json(200, { ...JSON.parse(profile), responseMintedTimestamp: new Date(now() - store.profileAgeMs).toISOString() })],
+      : json(200, { ...profileData, responseMintedTimestamp: new Date(now() - store.profileAgeMs).toISOString() })],
     ["GET", /^\/api\/dim-share\/([^/]+)$/, (_b, [id]) =>
       id === "abc2345"
         ? json(200, { loadout: { id: "dim-1", name: "From DIM", classType: 1, equipped: [{ hash: 30472172, id: "123" }], unequipped: [{ hash: 1 }], parameters: { mods: [] }, createdAt: 1 } })

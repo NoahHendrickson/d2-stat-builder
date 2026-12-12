@@ -14,9 +14,8 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-11",
     changes: [
-      "Apply in-game shows Unsure when Bungie’s data is out of date and gives one reason for each slot update.",
       "Loadouts: an open activity set shows how many different armor pieces and weapons it uses in each slot.",
-      "Apply in-game shows which activity set slots match, moves missing gear, checks mod energy and verifies saved slots with Bungie.",
+      "Apply in-game checks activity set slots, shows Unsure for stale data, moves missing gear, checks mod energy and verifies saves with Bungie.",
     ],
   },
   {

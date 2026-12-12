@@ -154,7 +154,7 @@ async function run(
   initialSlots: readonly SetSlotProgress[],
   update: (patch: Partial<SetRunJob>) => void,
 ): Promise<boolean> {
-  const { set, refreshArmory, manifest, queryClient, forceAll, preview } = request;
+  const { set, refreshArmory, manifest, queryClient, preview } = request;
   let slots: SetSlotProgress[] = [...initialSlots];
   const settle = (index: number, outcome: SlotOutcome) => {
     slots = slots.map((s) =>
@@ -163,7 +163,6 @@ async function run(
     update({ slots });
   };
 
-  let known: KnownSpots = new Map();
   let knownSockets: KnownSockets = new Map();
   const state: RunState = {};
   let attemptedWrite = false;
@@ -177,30 +176,28 @@ async function run(
 
   settleMoves(queryClient);
   const check = await checkForRun(request);
-  if (!check.ok) {
+  if (check.kind === "error") {
     toast.error(`Couldn't run ${set.name}`, check.error);
     if (check.reauth) void handleSessionExpired(queryClient);
     return false;
   }
-  const { plans, character: initialCharacter, staging } = check;
-  if (!check.profileRead || !check.fresh || !previewStillHolds(preview, check, forceAll) || staging?.left.length) {
+  if (check.kind === "unsure" || !previewStillHolds(preview, check) || check.staging.left.length) {
     toast.warning("Check the set again", "The gear, slots or planned changes need a fresh preview.");
     return false;
   }
   if (state.ended) return false;
-  const reserved = staging?.reserved ?? [];
-  const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" ? [id] : []);
-  if (staging) {
-    if (staging.moves.length) update({ phase: "Moving gear and making room…" });
-    const staged = await stageSet(staging, queryClient, () => !!state.ended);
-    if (staged.error) {
-      toast.warning("Stopped before saving slots", staged.error);
-      void refreshArmory();
-      return false;
-    }
-    known = staged.spots;
-    if (staging.moves.length) state.equippedAt = Date.now();
+  const { plans, character: initialCharacter, staging } = check;
+  const { reserved } = staging;
+  if (staging.moves.length) update({ phase: "Moving gear and making room…" });
+  const staged = await stageSet(staging, queryClient, () => !!state.ended);
+  if (staged.error) {
+    toast.warning("Stopped before saving slots", staged.error);
+    void refreshArmory();
+    return false;
   }
+  let known: KnownSpots = staged.spots;
+  const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" ? [id] : []);
+  if (staging.moves.length) state.equippedAt = Date.now();
   let baseArmory = check.armory;
   let current = withKnownSpots(baseArmory, known);
 
@@ -410,7 +407,7 @@ interface RunState {
 interface FinishRequest extends Pick<SetRunRequest, "queryClient" | "manifest" | "refreshArmory"> {
   state: RunState;
   last?: RunnableSlot;
-  check: Extract<SetCheck, { ok: true }>;
+  check: Extract<SetCheck, { kind: "checked" }>;
   current: Armory;
   slots: SetSlotProgress[];
   update: (patch: Partial<SetRunJob>) => void;

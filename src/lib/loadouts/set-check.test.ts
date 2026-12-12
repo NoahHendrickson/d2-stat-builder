@@ -4,7 +4,6 @@ import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import type { SetCheck, SetCheckState } from "./set-check";
-import type { SetSlotPlan } from "./slot-match";
 
 const fetchInGameLoadouts = vi.fn();
 const isSlotsFreshForSkip = vi.fn();
@@ -29,34 +28,33 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
-const { checkActivitySet, setCheckView, withCheckDeadline, previewStillHolds } = await import("./set-check");
+const { checkActivitySet, setCheckView, withCheckDeadline, previewStillHolds, reusableCheck } = await import("./set-check");
 
 const set: ActivitySet = { id: "s", name: "Raid", characterId: "c1", classType: 0, slots: [] };
-const pageArmory = { characters: [{ id: "c1" }], pieces: [] } as unknown as Armory;
 const liveArmory = { characters: [{ id: "c1" }], pieces: [{ instanceId: "new" }] } as unknown as Armory;
-const inGame = { stamp: { receivedAt: Date.now(), started: Date.now(), epoch: 0, sequence: 1 }, slots: [], identifiers: {}, mintedAt: 1, serverNow: 1 };
+const inGame = { stamp: { receivedAt: Date.now(), started: Date.now(), epoch: 0, sequence: 1 }, slots: [], identifiers: { names: [], icons: [], colors: [] }, mintedAt: 1, serverNow: 1 };
 const check = (overrides: Partial<Parameters<typeof checkActivitySet>[0]> = {}) =>
   checkActivitySet({
     queryClient: new QueryClient(),
     set,
     loadouts: [],
-    armory: pageArmory,
     refreshArmory: async () => ({ data: liveArmory, mintedAt: 1, isSuccess: true, error: null }),
     manifest: {} as Manifest,
     ...overrides,
   });
 
+beforeEach(() => {
+  fetchInGameLoadouts.mockReset().mockResolvedValue(inGame);
+  isSlotsFreshForSkip.mockReset().mockReturnValue(true);
+  planSetSlots.mockReset().mockReturnValue([]);
+});
+
 describe("checkActivitySet", () => {
-  beforeEach(() => {
-    fetchInGameLoadouts.mockReset().mockResolvedValue(inGame);
-    isSlotsFreshForSkip.mockReset().mockReturnValue(true);
-    planSetSlots.mockReset().mockReturnValue([]);
-  });
 
   test("plans from the profile and slots it just read", async () => {
     const result = await check();
-    expect(result).toMatchObject({ ok: true, trusted: true, armory: liveArmory, profileRead: true, inGame });
-    expect(planSetSlots.mock.calls[0][0]).toMatchObject({ armory: liveArmory, inGame, trustSlots: true });
+    expect(result).toMatchObject({ kind: "checked", forced: false, armory: liveArmory, inGame });
+    expect(planSetSlots.mock.calls[0][0]).toMatchObject({ armory: liveArmory, inGame, forceAll: false });
   });
 
   test("a slower slots read does not age a profile received first", async () => {
@@ -70,7 +68,7 @@ describe("checkActivitySet", () => {
       const pending = check({ refreshArmory: async () =>
         ({ data: liveArmory, mintedAt: now - 2000, isSuccess: true, error: null }) });
       await vi.runAllTimersAsync();
-      expect(await pending).toMatchObject({ ok: true, profileRead: true });
+      expect(await pending).toMatchObject({ kind: "checked" });
     } finally {
       vi.useRealTimers();
     }
@@ -80,20 +78,20 @@ describe("checkActivitySet", () => {
     const plans = [{ index: 0, kind: "exact", gear: [] }];
     planSetSlots.mockReturnValue(plans);
     isSlotsFreshForSkip.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
-    expect(await check()).toMatchObject({ trusted: true, plans });
-    expect(await check()).toMatchObject({ trusted: false, staging: undefined, plans: [] });
-    expect(await check()).toMatchObject({ trusted: true, plans });
-    expect(planSetSlots.mock.calls.map(([arg]) => arg.trustSlots)).toEqual([true, true]);
+    expect(await check()).toMatchObject({ kind: "checked", plans });
+    expect(await check()).toEqual({ kind: "unsure", reason: "slots", inGame });
+    expect(await check()).toMatchObject({ kind: "checked", plans });
+    expect(planSetSlots.mock.calls.map(([arg]) => arg.forceAll)).toEqual([false, false]);
   });
 
   test.each(["old", "incomplete"])("an %s profile cannot produce slot verdicts", async (kind) => {
     const result = await check({
       refreshArmory: async () => ({
-        data: kind === "old" ? liveArmory : { ...liveArmory, incomplete: true },
+        data: kind === "old" ? liveArmory : { ...liveArmory, incomplete: true, characters: [] },
         mintedAt: kind === "old" ? -6000 : 1, isSuccess: true, error: null,
       }),
     });
-    expect(result).toMatchObject({ trusted: false, profileRead: false, plans: [], staging: undefined });
+    expect(result).toEqual({ kind: "unsure", reason: "inventory", inGame });
     expect(planSetSlots).not.toHaveBeenCalled();
   });
 
@@ -101,7 +99,7 @@ describe("checkActivitySet", () => {
     const result = await check({
       refreshArmory: async () => ({ error: new Error("down"), isSuccess: false }),
     });
-    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false, plans: [] });
+    expect(result).toEqual({ kind: "unsure", reason: "inventory", inGame });
     expect(planSetSlots).not.toHaveBeenCalled();
   });
 
@@ -109,13 +107,13 @@ describe("checkActivitySet", () => {
     const result = await check({
       refreshArmory: async () => ({ data: liveArmory, mintedAt: 1, error: new Error("down"), isSuccess: false }),
     });
-    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false, plans: [] });
+    expect(result).toEqual({ kind: "unsure", reason: "inventory", inGame });
     expect(planSetSlots).not.toHaveBeenCalled();
   });
 
   test("a failed slots read says why, and whether to sign in again", async () => {
     fetchInGameLoadouts.mockRejectedValue(new InGameLoadoutsError("Bungie needs you to sign in again", true));
-    expect(await check()).toEqual({ ok: false, error: "Bungie needs you to sign in again", reauth: true });
+    expect(await check()).toEqual({ kind: "error", error: "Bungie needs you to sign in again", reauth: true });
     expect(planSetSlots).not.toHaveBeenCalled();
   });
 
@@ -123,15 +121,12 @@ describe("checkActivitySet", () => {
     const result = await check({
       refreshArmory: async () => ({ data: { ...liveArmory, characters: [] }, mintedAt: 1, isSuccess: true, error: null }),
     });
-    expect(result).toEqual({ ok: false, error: "Its character is no longer on your account", reauth: false });
+    expect(result).toEqual({ kind: "error", error: "Its character is no longer on your account", reauth: false });
   });
 });
 
 describe("setCheckView: the Apply dialog's check", () => {
-  const applyPlans = [{ index: 0, kind: "apply" }] as unknown as SetSlotPlan[];
-  const exactPlans = [{ index: 0, kind: "exact" }] as unknown as SetSlotPlan[];
-  const read = (trusted: boolean, plans: SetSlotPlan[], profileRead = true): SetCheck =>
-    ({ ok: true, trusted, plans, profileRead }) as unknown as SetCheck;
+  const stale = { kind: "unsure", reason: "slots", inGame } as const;
   const view = (state: Partial<SetCheckState>) =>
     setCheckView({ checking: false, again: false, failed: false, ...state });
 
@@ -139,40 +134,41 @@ describe("setCheckView: the Apply dialog's check", () => {
     expect(view({ checking: true })).toEqual({ kind: "checking", checkAgain: false });
   });
 
-  test("stale, then Check again, then fresh: the slots are compared and the offer goes", () => {
-    expect(view({ result: read(false, applyPlans) })).toEqual({ kind: "unsure", reason: "slots", checkAgain: true });
-    // While Check again runs, its button stays (disabled by "checking").
+  test("Check again keeps the offer until a fresh check succeeds", async () => {
+    expect(view({ result: stale })).toEqual({ ...stale, checkAgain: true });
     expect(view({ checking: true, again: true })).toEqual({ kind: "checking", checkAgain: true });
-    expect(view({ again: true, result: read(true, exactPlans) })).toEqual({
-      kind: "checked",
-      plans: exactPlans,
-      checkAgain: false,
-    });
+    expect(view({ again: true, result: stale })).toEqual({ ...stale, checkAgain: true });
+    const fresh = await check();
+    expect(view({ again: true, result: fresh })).toMatchObject({ kind: "checked", checkAgain: false });
+    if (fresh.kind !== "checked") throw new Error("Expected a valid check");
+    expect(previewStillHolds(stale, fresh)).toBe(false);
   });
 
-  test("stale, then Check again, still stale: the notice and the offer stay", () => {
-    expect(view({ again: true, result: read(false, applyPlans) })).toEqual({
-      kind: "unsure",
-      reason: "slots",
-      checkAgain: true,
-    });
+  test("a forced check is current but cannot authorize a normal run", async () => {
+    const manifest = {} as Manifest;
+    const forced = await check({ forceAll: true, manifest });
+    expect(view({ result: forced })).toMatchObject({ kind: "checked", forced: true, checkAgain: false });
+    expect(reusableCheck(forced, set, [], manifest, liveArmory)).toBe(false);
+    const fresh = await check({ manifest });
+    if (fresh.kind !== "checked") throw new Error("Expected a valid check");
+    expect(previewStillHolds(forced, fresh)).toBe(false);
   });
 
   test("a failed read offers Check again, unless the session is gone", () => {
-    expect(view({ result: { ok: false, error: "Bungie is down", reauth: false } })).toEqual({
+    expect(view({ result: { kind: "error", error: "Bungie is down", reauth: false } })).toMatchObject({
       kind: "error",
       error: "Bungie is down",
       checkAgain: true,
     });
-    expect(view({ failed: true })).toEqual({ kind: "error", error: "Couldn't check with Bungie", checkAgain: true });
-    expect(view({ result: { ok: false, error: "Sign in again", reauth: true } })).toMatchObject({
+    expect(view({ failed: true })).toMatchObject({ kind: "error", error: "Couldn't check with Bungie", checkAgain: true });
+    expect(view({ result: { kind: "error", error: "Sign in again", reauth: true } })).toMatchObject({
       kind: "error",
       checkAgain: false,
     });
   });
 
   test("slots read without the profile", () => {
-    expect(view({ result: read(true, exactPlans, false) })).toEqual({
+    expect(view({ result: { kind: "unsure", reason: "inventory", inGame } })).toMatchObject({
       kind: "unsure",
       reason: "inventory",
       checkAgain: true,
@@ -186,22 +182,22 @@ describe("withCheckDeadline", () => {
     try {
       const pending = withCheckDeadline(new Promise<SetCheck>(() => {}), 1000);
       await vi.advanceTimersByTimeAsync(1000);
-      expect(await pending).toEqual({ ok: false, error: "Bungie didn't answer in time", reauth: false });
+      expect(await pending).toEqual({ kind: "error", error: "Bungie didn't answer in time", reauth: false });
     } finally {
       vi.useRealTimers();
     }
   });
 
   test("an answer in time passes through", async () => {
-    const answer = { ok: false, error: "x", reauth: true } as const;
+    const answer = { kind: "error", error: "x", reauth: true } as const;
     expect(await withCheckDeadline(Promise.resolve(answer), 1000)).toBe(answer);
   });
 });
 
 test("two identical item names cannot conceal a different room-making move", () => {
   const withSpare = (key: string) => ({
-    ok: true, plans: [], staging: { room: [{ item: { key, name: "Helmet" }, to: { kind: "vault" } }] },
-  }) as unknown as Extract<SetCheck, { ok: true }>;
-  expect(previewStillHolds(withSpare("a"), withSpare("a"), false)).toBe(true);
-  expect(previewStillHolds(withSpare("a"), withSpare("b"), true)).toBe(false);
+    kind: "checked", forced: false, plans: [], staging: { room: [{ item: { key, name: "Helmet" }, to: { kind: "vault" } }] },
+  }) as unknown as Extract<SetCheck, { kind: "checked" }>;
+  expect(previewStillHolds(withSpare("a"), withSpare("a"))).toBe(true);
+  expect(previewStillHolds(withSpare("a"), { ...withSpare("b"), forced: true })).toBe(false);
 });

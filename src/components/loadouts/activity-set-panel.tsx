@@ -19,7 +19,7 @@ import {
   type SetCheckView,
 } from "@/lib/loadouts/set-check";
 import type { SetFooterStatus } from "@/lib/loadouts/set-draft";
-import type { SlotDifference, SlotMatchKind } from "@/lib/loadouts/slot-match";
+import type { SetSlotPlan, SlotDifference, SlotMatchKind } from "@/lib/loadouts/slot-match";
 import { loadoutSubclass } from "@/lib/loadouts/subclass";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { ArmorThumb } from "@/components/armor-thumb";
@@ -119,8 +119,24 @@ const PREVIEW_BADGE: Record<SlotMatchKind, { text: string; className: string }> 
   apply: { text: "Update", className: "text-muted-foreground" },
 };
 
+function slotBadge(view: SetCheckView, plan: SetSlotPlan | undefined, forceAll: boolean, deleted: boolean) {
+  if (deleted || plan?.kind === "blocked") return { text: "Skipped", className: "text-warning" };
+  switch (view.kind) {
+    case "unsure":
+      return { text: "Unsure", className: "text-warning" };
+    case "checked":
+      if (!plan) return;
+      if (forceAll || view.forced) return { text: "Re-save", className: "text-muted-foreground" };
+      return PREVIEW_BADGE[plan.kind];
+    case "error":
+    case "idle":
+    case "checking":
+      return;
+  }
+}
+
 /** One line of what differs in a slot, for the Apply dialog. */
-function describeDifference(d: SlotDifference, manifest: Manifest): string {
+function describeDifference(d: SlotDifference, manifest: Manifest): ReactNode {
   const plugName = (hash: number) =>
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? `#${hash}`;
   const itemName = (item: string) => (item === "subclass" ? "Subclass" : item === "artifact" ? "Artifact" : item);
@@ -152,7 +168,7 @@ function describeDifference(d: SlotDifference, manifest: Manifest): string {
       };
       const current = d.current === undefined ? "Empty" : describe(d.current);
       const wanted = d.wanted === undefined ? "Empty" : describe(d.wanted);
-      return `${itemName(d.item)} · ${current} → ${wanted}`;
+      return <><span className="mr-2">{itemName(d.item)}</span>{" "}{current} → {wanted}</>;
     }
   }
 }
@@ -212,9 +228,8 @@ function RunConfirmDialog({
   };
   const view = setCheckView(check);
   const checking = view.kind === "checking";
-  const unsure = view.kind === "unsure" || view.kind === "error";
-  const staging = view.kind === "checked" ? view.staging : undefined;
-  const planByIndex = view.kind === "checked" ? new Map(view.plans.map((p) => [p.index, p])) : undefined;
+  const checked = view.kind === "checked" ? view : undefined;
+  const { room = [], left = [] } = checked?.staging ?? {};
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -222,7 +237,7 @@ function RunConfirmDialog({
         <DialogHeader className="pr-8">
           <DialogTitle>Apply {set.name} to the game?</DialogTitle>
           <DialogDescription>
-            {forceAll ? "Re-save all available slots." : "Matching slots are skipped."} Updates
+            {forceAll ? "Re-save all available slots." : "Slots matching the specified gear and settings are skipped."} Updates
             overwrite in-game slots and save current weapons where unspecified. Gear may
             move through the vault. Your {className} equips the last available loadout.
           </DialogDescription>
@@ -232,23 +247,11 @@ function RunConfirmDialog({
         <ol className="d2-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
           {set.slots.map((s) => {
             const saved = loadouts.find((l) => l.id === s.loadoutId);
-            const plan = planByIndex?.get(s.index);
+            const plan = checked?.plans.find((p) => p.index === s.index);
             const blocked = plan?.kind === "blocked";
-            const badge = unsure
-              ? { text: "Unsure", className: "text-warning" }
-              : blocked
-                ? { text: "Skipped", className: "text-warning" }
-                : !plan
-                  ? undefined
-                  : forceAll
-                    ? { text: "Re-save", className: "text-muted-foreground" }
-                    : PREVIEW_BADGE[plan.kind];
-            const title = blocked
-              ? plan.name ?? "Unavailable"
-              : saved
-                ? saved.loadout.name
-                : "Deleted loadout";
-            const difference = !forceAll && plan?.kind === "apply" && plan.differences[0];
+            const badge = slotBadge(view, plan, forceAll, !saved);
+            const title = saved?.loadout.name ?? "Deleted loadout";
+            const differences = !forceAll && saved && plan?.kind === "apply" ? plan.differences : [];
             return (
               <li key={s.index} className="flex min-w-0 flex-col gap-0.5">
                 <div className="flex min-w-0 items-baseline gap-3">
@@ -265,20 +268,21 @@ function RunConfirmDialog({
                     <span className={cn("shrink-0 text-xs", badge.className)}>{badge.text}</span>
                   )}
                 </div>
-                {blocked && <span className="ml-15 text-xs text-warning">{plan.reason}</span>}
-                {difference && (
+                {blocked && saved && <span className="ml-15 text-xs text-warning">{plan.reason}</span>}
+                {differences.length > 0 && (
                   <span className="text-muted-foreground ml-15 text-xs leading-4 break-words">
-                    {describeDifference(difference, manifest)}
+                    {describeDifference(differences[0], manifest)}
+                    {differences.length > 1 && <span className="ml-1 whitespace-nowrap">+{differences.length - 1} more</span>}
                   </span>
                 )}
               </li>
             );
           })}
-          {staging && staging.room.length > 0 && (
+          {room.length > 0 && (
             <li className="text-xs">
               <details>
-                <summary className="cursor-pointer">Moves to make room ({staging.room.length})</summary>
-                {staging.room.map((move, i) => (
+                <summary className="cursor-pointer">Moves to make room ({room.length})</summary>
+                {room.map((move, i) => (
                   <div key={i} className="text-muted-foreground">
                     {move.item.name} → {move.to.kind === "vault" ? "Vault" : move.to.equipped ? "Equipped" : "Another character"}
                   </div>
@@ -286,7 +290,7 @@ function RunConfirmDialog({
               </details>
             </li>
           )}
-          {staging && staging.left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name && `${item.name} — `}{item.reason}</li>)}
+          {left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name && `${item.name} — `}{item.reason}</li>)}
         </ol>
         <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
           {checkNotice(view)}
@@ -296,7 +300,7 @@ function RunConfirmDialog({
           <span>Re-save all slots</span>
         </label>
         <DialogFooter>
-          {(view.checkAgain || !!(staging && staging.left.length)) && (
+          {(view.checkAgain || left.length > 0) && (
             <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={checking}>
               <HugeiconsIcon icon={RefreshIcon} className={cn(checking && "animate-spin")} aria-hidden />
               Check again
@@ -306,7 +310,7 @@ function RunConfirmDialog({
             Cancel
           </Button>
           <Button
-            disabled={view.kind !== "checked" || !!(staging && staging.left.length) || !view.plans.some(p => p.kind !== "blocked")}
+            disabled={left.length > 0 || !checked?.plans.some(p => p.kind !== "blocked")}
             onClick={() => {
               const force = forceAll;
               setForceAll(false);

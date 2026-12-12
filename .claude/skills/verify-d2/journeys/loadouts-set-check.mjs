@@ -20,7 +20,7 @@ export const meta = {
     return seed;
   },
 };
-export default async function ({ page, app, stub, step, shot, expect, log }) {
+export default async function checkActivitySet({ page, app, stub, step, shot, expect }) {
   stub.store.profileAgeMs = 0;
   await step("lo-set-check: Apply checks the game first and says what differs per slot", async () => {
     await app.open("/loadouts");
@@ -98,6 +98,14 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.click(again);
     await page.waitForText(/Couldn’t verify your current inventory/, { within: dialog });
     expect((await page.text(dialog)).match(/Unsure/g)?.length === 3, "an old profile also hides all verdicts");
+    // A failed request is a single dialog error, with no per-slot verdicts.
+    const slots = stub.store.ingameSlots;
+    stub.store.ingameSlots = null;
+    await page.click(again);
+    await page.waitForText(/Couldn't load your in-game loadouts/, { within: dialog });
+    expect(!/Unsure|Matches|Update\b/.test(await page.text(dialog)), "a failed request has no slot badges");
+    expect((await page.attr(apply, "disabled", { within: dialog })) !== null, "a failed request disables Apply");
+    stub.store.ingameSlots = slots;
     // Bungie catches up; hold the next answer so the checking state can be seen.
     stub.store.profileAgeMs = 0;
     stub.hold("/api/bungie/ingame-loadouts");
