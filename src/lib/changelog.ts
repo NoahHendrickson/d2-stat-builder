@@ -12,12 +12,6 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
-    date: "2026-12-12",
-    changes: [
-      "Apply in-game keeps matching activity set slots verified when Bungie returns an older copy with the same contents.",
-    ],
-  },
-  {
     date: "2026-12-11",
     changes: [
       "Loadouts: an open activity set shows how many different armor pieces and weapons it uses in each slot.",
