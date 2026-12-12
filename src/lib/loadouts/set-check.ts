@@ -7,15 +7,23 @@ import type { QueryClient } from "@tanstack/react-query";
 import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { sleep } from "@/lib/sleep";
-import { readProfileOnce, rereadProfileResult } from "@/lib/armory/fresh-armory";
+import { readProfileOnce, rereadProfileResult, type ProfileRead } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
-import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip, type SlotsRead, freshAt, clockOffsetFor, SKIP_FRESHNESS_SLACK_MS } from "./ingame-save";
+import {
+  clockOffsetFor, fetchInGameLoadouts, InGameLoadoutsError, isProfileFreshForSkip,
+  isSlotsFreshForSkip, type SlotsRead,
+} from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
+
+// Expire the dialog decision independently of when Bungie last rebuilt the profile.
+const PREVIEW_REUSE_MS = 15_000;
+// A newer secondary component can accompany older inventory in the shared profile.
+const acceptedInventoryMint = new Map<string, number>();
 
 function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame: SlotsRead) {
   return JSON.stringify([set, set.slots.map(s => {
@@ -24,14 +32,22 @@ function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame
   })]);
 }
 
+function judge(characterId: string, slots: SlotsRead, profile: ProfileRead | undefined) {
+  return {
+    slots: isSlotsFreshForSkip(characterId, slots),
+    inventory: !!profile && !profile.data.incomplete && profile.mintedAt !== undefined
+      && profile.mintedAt >= (acceptedInventoryMint.get(characterId) ?? -Infinity)
+      && isProfileFreshForSkip(characterId, profile, clockOffsetFor(slots)),
+  };
+}
+
 export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loadouts: readonly SavedLoadout[],
   manifest: Manifest, armory: Armory): check is Checked {
-  if (check?.kind !== "checked" || check.forced || check.armory !== armory) return false;
-  const now = Date.now();
+  if (check?.kind !== "checked" || check.forced || check.profile.data !== armory) return false;
+  const fresh = judge(set.characterId, check.inGame, check.profile);
   return check.revision === gearRevision() && check.manifest === manifest &&
-    check.fingerprint === fingerprint(set, loadouts, check.inGame) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
-    freshAt(check.profileMint, now + clockOffsetFor(check.inGame)) &&
-    isSlotsFreshForSkip(set.characterId, check.inGame, now);
+    check.fingerprint === fingerprint(set, loadouts, check.inGame) && Date.now() - check.startedAt <= PREVIEW_REUSE_MS &&
+    fresh.inventory && fresh.slots;
 }
 
 interface Checked {
@@ -44,8 +60,7 @@ interface Checked {
   revision: number;
   fingerprint: string;
   manifest: Manifest;
-  profileMint?: number;
-  armory: Armory;
+  profile: ProfileRead;
   character: ArmoryCharacter;
 }
 
@@ -80,19 +95,16 @@ interface CheckRequest {
 /** Give Bungie's cache one chance to catch up, without refetching the current half. */
 async function readForComparison(characterId: string, refresh: CheckRequest["refreshArmory"], retry: boolean) {
   const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
-  if (!retry || !profile || profile.data.incomplete) return { slots, profile };
-
-  const offset = clockOffsetFor(slots);
-  const oldSlots = !freshAt(slots.mintedAt, slots.stamp.receivedAt + offset);
-  const oldInventory = !freshAt(profile.mintedAt, profile.receivedAt + offset);
-  if (!oldSlots && !oldInventory) return { slots, profile };
+  // A response can be only seconds old and still predate the last set or a newer read.
+  const fresh = judge(characterId, slots, profile);
+  if (!retry || !profile || profile.data.incomplete || (fresh.slots && fresh.inventory)) return { slots, profile, fresh };
 
   await sleep(1000);
   const [nextSlots, nextProfile] = await Promise.all([
-    oldSlots ? fetchInGameLoadouts(characterId) : slots,
-    oldInventory ? readProfileOnce(refresh) : profile,
+    fresh.slots ? slots : fetchInGameLoadouts(characterId),
+    fresh.inventory ? profile : readProfileOnce(refresh),
   ]);
-  return { slots: nextSlots, profile: nextProfile };
+  return { slots: nextSlots, profile: nextProfile, fresh: judge(characterId, nextSlots, nextProfile) };
 }
 
 export async function checkActivitySet(
@@ -111,7 +123,7 @@ export async function checkActivitySet(
       reauth: err instanceof InGameLoadoutsError && err.reauth,
     };
   }
-  const { slots: inGame, profile: read } = reads;
+  const { slots: inGame, profile: read, fresh } = reads;
   const input = { inGame, fingerprint: fingerprint(set, loadouts, inGame) };
   if (!read || read.data.incomplete) {
     // Apply can retry a missing profile, but cannot resolve gear without one.
@@ -123,19 +135,18 @@ export async function checkActivitySet(
   if (!character) {
     return { kind: "error", error: "Its character is no longer on your account", reauth: false };
   }
-  // Freshness is required to skip a save. Even an older complete read can
-  // supply the gear for an explicit update. Judge each read at its own receipt.
-  const currentInventory = freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame));
-  const current = currentInventory && revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
+  // Keep the latest confirmed inventory even when the slots are still catching up.
+  if (fresh.inventory && read.mintedAt !== undefined) acceptedInventoryMint.set(set.characterId, read.mintedAt);
+  const current = fresh.inventory && fresh.slots && revision === gearRevision();
   const forceAll = mode !== "compare" || !current;
   const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
   const staging = planSetStaging(plans, set.characterId, queryClient);
   if (!current && mode !== "update-unsure") {
     // Preview displacements without reporting matches or missing items from old data.
-    return { kind: "unsure", reason: currentInventory ? "slots" : "inventory", ...input, room: staging.room };
+    return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input, room: staging.room };
   }
   return { kind: "checked", ...input, startedAt, revision, manifest, staging, plans, forced: forceAll,
-    profileMint: read.mintedAt, armory, character };
+    profile: read, character };
 }
 
 function forceApply(check: Checked): Checked {

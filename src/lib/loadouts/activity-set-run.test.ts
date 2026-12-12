@@ -22,6 +22,7 @@ const orderSlots = vi.fn();
 const canSafelyReorder = vi.fn();
 const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
 
+vi.mock("../sleep", () => ({ sleep: async () => {} }));
 vi.mock("./apply-client", () => ({
   applySavedLoadout: (...args: unknown[]) => applySavedLoadout(...args),
 }));
@@ -416,7 +417,7 @@ describe("runActivitySet", () => {
   test.each(["slots", "inventory", "recovered"])("confirming Unsure updates every available slot (%s)", async reason => {
     const args = runArgs();
     if (reason === "inventory") args.refreshArmory = async () => ({
-      data: lagging, mintedAt: Date.now() - 60_000, isSuccess: true, error: null,
+      data: lagging, mintedAt: NaN, isSuccess: true, error: null,
     });
     if (reason === "slots") isSlotsFreshForSkip.mockReturnValue(false);
     const preview = await checkActivitySet(reason === "recovered" ? {
@@ -425,7 +426,7 @@ describe("runActivitySet", () => {
     expect(preview.kind).toBe("unsure");
     expect(applySavedLoadout).not.toHaveBeenCalled();
     expect(await runActivitySet({ ...args, preview })).toBe(true);
-    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(reason === "slots" ? 3 : 2);
     expect(planSetSlots.mock.lastCall?.[0]).toMatchObject({ forceAll: true });
     expect(applySavedLoadout.mock.calls.map(([req]) => req.snapshot.loadoutIndex)).toEqual([0, 1]);
     expect(relabelInGameSlot).not.toHaveBeenCalled();

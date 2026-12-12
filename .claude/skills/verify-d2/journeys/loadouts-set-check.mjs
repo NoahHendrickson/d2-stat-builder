@@ -21,7 +21,8 @@ export const meta = {
   },
 };
 export default async function checkActivitySet({ page, app, stub, step, shot, expect }) {
-  stub.store.profileAgeMs = 0;
+  stub.store.profileAgeMs = 25_000;
+  stub.store.ingameSlotsAgeMs = 25_000;
   await step("lo-set-check: Apply checks the game first and says what differs per slot", async () => {
     await app.open("/loadouts");
     await page.click({ role: "tab", name: "In-game" });
@@ -45,8 +46,8 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     const dialog = { role: "dialog", name: "Apply Raid to the game?" };
     await page.waitFor(dialog);
     await page.waitForText(/Checked against the game just now/, { within: dialog });
-    expect(reads("/api/bungie/ingame-loadouts") > slotsBefore, "opening Apply re-read the in-game slots");
-    expect(reads("/api/bungie/profile") > profileBefore, "opening Apply re-read the profile");
+    expect(reads("/api/bungie/ingame-loadouts") === slotsBefore + 1, "25-second-old slots need no retry");
+    expect(reads("/api/bungie/profile") === profileBefore + 1, "25-second-old inventory needs no retry");
     const text = await page.text(dialog);
     expect(/Matches/.test(text) && /The slot is empty/.test(text), "each slot shows its match and what differs");
     await shot("apply-dialog", { within: dialog });
@@ -54,17 +55,15 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect(!(await page.exists({ role: "button", name: /check/i }, { within: dialog })), "no Check again while the read was fresh");
     await page.press("Escape");
     await page.waitFor(dialog, { gone: true });
-    // Reopening checks again.
+    // An older response than the accepted slots gets one retry.
     await page.waitFor(async () => (await page.count(apply)) === 1);
-    // An older first response recovers while the same dialog is still checking.
-    stub.store.ingameSlotsAgeMs = 6000;
+    stub.store.ingameSlotsAgeMs = 0;
+    stub.store.nextIngameSlotsAgeMs = 60_000;
     const slotsMid = reads("/api/bungie/ingame-loadouts");
     const profileMid = reads("/api/bungie/profile");
     await page.click(apply);
-    await page.waitFor(() => reads("/api/bungie/ingame-loadouts") > slotsMid);
-    stub.store.ingameSlotsAgeMs = 0;
     await page.waitForText(/Checked against the game just now/, { within: dialog });
-    expect(reads("/api/bungie/ingame-loadouts") === slotsMid + 2, "a six-second-old response automatically retries once");
+    expect(reads("/api/bungie/ingame-loadouts") === slotsMid + 2, "a stale slots response retries once");
     expect(reads("/api/bungie/profile") === profileMid + 1, "the current inventory is not requested twice");
     expect((await page.text(dialog)).includes("Matches"), "the retry finds the matching slot without a click");
     await page.press("Escape");
@@ -100,13 +99,14 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     text = await page.text(dialog);
     expect(text.match(/Unsure/g)?.length === 3, "still stale: every slot stays Unsure");
 
-    // Reuse the same gear, but return an old profile alongside fresh slots.
+    // Fresh slots cannot compensate for a missing inventory.
     stub.store.ingameSlotsAgeMs = 0;
-    stub.store.profileAgeMs = 60_000;
+    stub.store.profileAgeMs = 0;
+    stub.store.incompleteProfile = true;
     await page.click(again);
     await page.waitForText(/Couldn’t verify your current inventory/, { within: dialog });
-    expect((await page.text(dialog)).match(/Unsure/g)?.length === 3, "an old profile also hides all verdicts");
-    expect((await page.attr(apply, "disabled", { within: dialog })) === null, "old inventory allows Apply");
+    expect((await page.text(dialog)).match(/Unsure/g)?.length === 3, "an incomplete profile hides all verdicts");
+    expect((await page.attr(apply, "disabled", { within: dialog })) === null, "incomplete inventory allows Apply to retry");
     // A failed request is a single dialog error, with no per-slot verdicts.
     const slots = stub.store.ingameSlots;
     stub.store.ingameSlots = null;
@@ -116,7 +116,7 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect((await page.attr(apply, "disabled", { within: dialog })) !== null, "a failed request disables Apply");
     stub.store.ingameSlots = slots;
     // Bungie catches up; hold the next answer so the checking state can be seen.
-    stub.store.profileAgeMs = 0;
+    stub.store.incompleteProfile = false;
     stub.hold("/api/bungie/ingame-loadouts");
     await page.click(again);
     await page.waitForText(/Checking with Bungie/, { within: dialog });

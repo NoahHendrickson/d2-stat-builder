@@ -10,12 +10,11 @@ import {
   createLoadoutActionGap, fetchInGameLoadouts, isSlotsFreshForSkip,
   equipInGameSlot,
   inGameLoadoutsKey,
-  isMintedFresh,
+  holdSlotsSettling,
   isReadNewerThanWrite,
   recordSlotWrite,
   relabelInGameSlot,
   rereadInGameSlots,
-  SKIP_FRESHNESS_SLACK_MS,
   slotSnapshotLanded,
   storeSlotsRead,
 } from "./ingame-save";
@@ -179,7 +178,7 @@ describe("rereadInGameSlots", () => {
   });
 });
 
-describe("equipInGameSlot and isMintedFresh", () => {
+describe("equipInGameSlot and isSlotsFreshForSkip", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   test("equipInGameSlot sends PUT with characterId and loadoutIndex", async () => {
@@ -190,42 +189,23 @@ describe("equipInGameSlot and isMintedFresh", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ characterId: "c1", loadoutIndex: 4 });
   });
 
-  test("isMintedFresh refuses stale, settling, timestamp-less, or browser-clock-skewed reads", () => {
+  test("cached slots remain usable unless there is evidence against them", () => {
+    const id = "freshness";
     const t = 100_000;
-    expect(
-      isMintedFresh({ mintedAt: undefined, serverNow: t, receivedAt: t, lastWriteAt: undefined, isSettling: false }),
-    ).toBe(false);
-    expect(
-      isMintedFresh({ mintedAt: t, serverNow: t, receivedAt: t, lastWriteAt: undefined, isSettling: true }),
-    ).toBe(false);
-    // Cached profile older than SKIP_FRESHNESS_SLACK_MS before serverNow.
-    expect(
-      isMintedFresh({
-        mintedAt: t - SKIP_FRESHNESS_SLACK_MS - 1,
-        serverNow: t,
-        receivedAt: t,
-        lastWriteAt: undefined,
-        isSettling: false,
-      }),
-    ).toBe(false);
-    // Browser clock 60 s behind server clock: profile minted 40 s before serverNow must still be rejected!
-    expect(
-      isMintedFresh({
-        mintedAt: t - 40_000,
-        serverNow: t,
-        receivedAt: t - 60_000,
-        lastWriteAt: undefined,
-        isSettling: false,
-      }),
-    ).toBe(false);
-    // Not strictly minted after our last write (+ clock slack).
-    expect(
-      isMintedFresh({ mintedAt: t + 1000, serverNow: t + 2000, receivedAt: t + 2000, lastWriteAt: t, isSettling: false }),
-    ).toBe(false);
-    // Freshly minted after our last write + slack.
-    expect(
-      isMintedFresh({ mintedAt: t + 2500, serverNow: t + 2500, receivedAt: t + 2500, lastWriteAt: t, isSettling: false }),
-    ).toBe(true);
+    const cached = { ...slots, stamp: stamp(t), serverNow: t, mintedAt: t - 60_000 };
+    expect(isSlotsFreshForSkip(id, cached)).toBe(true);
+    expect(isSlotsFreshForSkip(id, { ...cached, mintedAt: undefined })).toBe(false);
+    expect(isSlotsFreshForSkip(id, { ...cached, mintedAt: NaN })).toBe(false);
+    const release = holdSlotsSettling(id);
+    expect(isSlotsFreshForSkip(id, cached)).toBe(false);
+    release();
+    expect(isSlotsFreshForSkip(id, cached)).toBe(true);
+
+    // Browser clock 60 s behind Bungie. The post-write margin uses server time.
+    recordSlotWrite(id, t);
+    const latest = { ...slots, stamp: stamp(t + 3000, 1), serverNow: t + 63_000 };
+    expect(isSlotsFreshForSkip(id, { ...latest, mintedAt: t + 61_000 })).toBe(false);
+    expect(isSlotsFreshForSkip(id, { ...latest, mintedAt: t + 62_500 })).toBe(true);
   });
 
   test("slotSnapshotLanded updates slot items and labels without bumping mintedAt, and preview freshness matches reread", () => {
@@ -320,10 +300,9 @@ describe("storeSlotsRead", () => {
 });
 
 test("a delayed pre-write response is stale even if receipt time suggests clock skew", () => {
-  expect(isMintedFresh({ mintedAt: 10_000, serverNow: 10_000, startedAt: 9_500,
-    receivedAt: 15_000, lastWriteAt: 12_000, isSettling: false })).toBe(false);
-  expect(isMintedFresh({ mintedAt: 10_000, serverNow: 10_000, receivedAt: 10_000,
-    now: 15_001, lastWriteAt: undefined, isSettling: false })).toBe(false);
+  recordSlotWrite("delayed", 12_000);
+  expect(isSlotsFreshForSkip("delayed", { ...slots, mintedAt: 10_000, serverNow: 10_000,
+    stamp: { ...stamp(15_000, 1), started: 9_500 } })).toBe(false);
 });
 
 test("a late check cannot replace a newer slot mint", () => {
@@ -353,11 +332,10 @@ test("read provenance survives copying and a slow parallel profile", async () =>
   vi.useFakeTimers();
   try {
     const now = Date.now();
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...slots, mintedAt: now - 2000, serverNow: now })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...slots, mintedAt: now - 12_000, serverNow: now })));
     const read = structuredClone(await fetchInGameLoadouts("parallel"));
     await vi.advanceTimersByTimeAsync(4000);
     expect(isSlotsFreshForSkip("parallel", read)).toBe(true);
-    expect(isSlotsFreshForSkip("parallel", read, Date.now())).toBe(false);
     recordSlotWrite("parallel");
     expect(isSlotsFreshForSkip("parallel", { ...read })).toBe(false);
   } finally {
