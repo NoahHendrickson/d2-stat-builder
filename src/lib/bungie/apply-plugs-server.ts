@@ -24,6 +24,7 @@ import {
 import {
   NO_PROTECTED_PLUGS,
   planFromLive,
+  verificationProblem,
   type ApplyTargets,
   type ItemTarget,
   type LiveItem,
@@ -349,6 +350,7 @@ function patched(sockets: readonly LiveSocket[], plug: PlugRequest): LiveSocket[
  */
 export async function applyPlugTargets({
   targets,
+  strict = false,
   membershipId,
   equip,
   liveData,
@@ -357,6 +359,7 @@ export async function applyPlugTargets({
   onProgress,
   ...inserter
 }: PlugInserterOptions & {
+  strict?: boolean;
   targets: ApplyTargets;
   membershipId: string;
   /** One result per item this request staged and equipped. */
@@ -366,7 +369,7 @@ export async function applyPlugTargets({
   onPlanned?: (plan: LivePlan) => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
-}): Promise<{ plan: LivePlan; outcomes: PlugOutcome[]; items: Record<string, LiveItem> }> {
+}): Promise<{ verificationError?: string; plan: LivePlan; outcomes: PlugOutcome[]; items: Record<string, LiveItem> }> {
   const { http, membershipType, characterId } = inserter;
   const read = (ids: string[]) =>
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
@@ -379,10 +382,20 @@ export async function applyPlugTargets({
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
   const liveItem = (id: string) => {
-    const item = live.get(id);
+    const item = finalLive.get(id)?.item;
     return item && equipped.has(id) ? { ...item, worn: true } : item;
   };
-  const plan = planFromLive(targets, liveItem, data.protectedPlugs);
+  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs);
+  const plan = diff();
+  // Aspect changes may expose a different set of fragments. Defer them until
+  // the last aspect response, while keeping the original target unchanged.
+  const subclass = targets.items.find(t => t.kind === "subclass");
+  const inGroup = (p: PlannedPlug, kind: "aspect" | "fragment") =>
+    p.kind === "subclass" && subclass?.groups.some(g => g.kind === kind &&
+      p.socketIndex >= g.start && p.socketIndex < g.start + g.count);
+  if (strict && plan.plugs.some(p => inGroup(p, "aspect"))) {
+    plan.plugs = plan.plugs.filter(p => !inGroup(p, "fragment"));
+  }
   onPlanned?.(plan);
 
   /** Why a planned insert isn't attempted, if it isn't. */
@@ -464,20 +477,34 @@ export async function applyPlugTargets({
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
+    if (planned.kind === "cosmetic") {
+      const target = targets.items.find(t => t.kind === "cosmetic" && t.itemInstanceId === itemInstanceId);
+      const socket = target?.kind === "cosmetic" && target.sockets.find(s => s.index === socketIndex);
+      const current = liveItem(itemInstanceId)?.sockets[socketIndex]?.plugHash;
+      if (current === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
+      if (current === undefined || !socket || current !== (socket.current ?? 0) || data.protectedPlugs.has(current)) {
+        return { result: failed(plug, "Cosmetic changed or unavailable. Refresh to protect it."), retried: false };
+      }
+    }
     const first = await insert(plug, start);
-    if (!first.ok) return { result: failed(plug, first.message), code: first.code, retried: false };
+    if (!first.ok && first.code === undefined) doubt(itemInstanceId);
+    if (!first.ok) return { result: { ...failed(plug, first.message), ...(first.unknown ? { unknown: true } : {}) }, code: first.code, retried: false };
     const before = await check(plug, first);
     if (before.inPlace) {
       await recordLive(planned, before);
       return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
     }
 
+    if (planned.kind === "cosmetic" || (strict && before.inPlace === undefined)) {
+      doubt(itemInstanceId);
+      return { result: failed(plug, UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
+    }
     const second = await insert(plug, start);
     if (!second.ok) {
       doubt(itemInstanceId);
       // A retry that couldn't go out (out of time, throttled) says nothing about the first try.
       const message = before.inPlace === undefined ? UNCHECKED_MESSAGE : second.message;
-      return { result: failed(plug, message), code: second.code, retried: true, checkedBy: before.by };
+      return { result: { ...failed(plug, message), ...(second.unknown ? { unknown: true } : {}) }, code: second.code, retried: true, checkedBy: before.by };
     }
     const after = await check(plug, second);
     if (after.inPlace) {
@@ -512,6 +539,10 @@ export async function applyPlugTargets({
       continue;
     }
     const outcome = await attemptPlug(planned);
+    if (strict && outcome.result.unknown) {
+      settle(index, outcome);
+      break;
+    }
     if (
       !outcome.result.ok &&
       outcome.code === PLUG_RULES_FAILED &&
@@ -525,13 +556,35 @@ export async function applyPlugTargets({
   }
   for (const d of deferred) {
     // No other armor insert went in on the piece, so its energy is as it was: the answer would be too.
-    if ((landed.get(d.planned.itemInstanceId) ?? 0) === d.landed) {
+    if (outcomes.some(o => o.result.unknown) || (landed.get(d.planned.itemInstanceId) ?? 0) === d.landed) {
       settle(d.index, d.outcome);
       continue;
     }
     settle(d.index, { ...(await attemptPlug(d.planned)), deferred: true });
   }
+  let verificationError: string | undefined;
+  if (strict) {
+    // Reconcile the latest *whole* responses. A later insert can reveal a leftover
+    // or displace a plug that was in place at the first read. One bounded repair
+    // pass, with the same pacer, also handles newly visible fragments.
+    const residual = diff();
+    const canRepair = outcomes.every(o => o.result.ok || o.code === PLUG_RULES_FAILED);
+    if (canRepair && !residual.fromSnapshot.length && !residual.overEnergy.length) {
+      const changed = new Set<string>();
+      for (const p of residual.plugs) {
+        const prior = outcomes.findIndex(o => !o.result.ok && o.result.itemInstanceId === p.itemInstanceId &&
+          o.result.socketIndex === p.socketIndex && o.result.plugItemHash === p.plugItemHash);
+        if (prior >= 0 && !changed.has(p.itemInstanceId)) continue;
+        const result = await attemptPlug(p);
+        if (prior < 0) plan.plugs.push(p);
+        settle(prior < 0 ? outcomes.length : prior, result);
+        if (!result.result.ok) break;
+        changed.add(p.itemInstanceId);
+      }
+    }
+    verificationError = verificationProblem(targets, liveItem, diff());
+  }
   const items: Record<string, LiveItem> = {};
   for (const [id, { item, confirmed }] of finalLive) items[id] = compactLiveItem(item, confirmed);
-  return { plan, outcomes, items };
+  return { plan, outcomes, items, ...(verificationError ? { verificationError } : {}) };
 }

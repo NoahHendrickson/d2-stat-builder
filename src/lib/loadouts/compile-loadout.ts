@@ -2,6 +2,8 @@
 // resolves equips, armor mods, subclass groups, artifact perks, fashion targets, and
 // energy costs in one place so all three callers never drift.
 // Pure — runtime imports stay relative so the module runs under vitest.
+import { FRAGMENT_SOCKET_COUNT } from "../dim/subclasses";
+import { ARMOR_SLOTS } from "../armory/stats";
 import type { SubclassItem } from "../armory/equipped-subclass";
 import type { ArmoryCharacter } from "../armory/fetch";
 import type { ArmorPiece } from "../armory/normalize";
@@ -74,6 +76,7 @@ export function compileLoadout({
   weapons: ownedWeapons = [],
   fashionUnlocks,
   manifest,
+  strict = false,
 }: {
   saved: SavedLoadout;
   resolved: ResolvedLoadout;
@@ -82,6 +85,7 @@ export function compileLoadout({
   weapons?: readonly LoadoutWeapon[];
   fashionUnlocks?: ReadonlySet<number>;
   manifest: Manifest;
+  strict?: boolean;
 }): CompiledLoadout {
   const pieces = resolved.armor.flatMap((a) => (a.piece ? [a.piece] : []));
   const { mods, modsByBucket } = parametersWithoutMissing(saved, resolved.armor);
@@ -99,7 +103,9 @@ export function compileLoadout({
   // exotic would otherwise collide with the one already equipped.
   const liveWeapons = resolved.weapons.flatMap((w) => (w.weapon ? [w.weapon] : []));
   for (const w of liveWeapons) gearIds.add(w.instanceId);
-  const weaponSwap = planExoticSwap(liveWeapons, ownedWeapons, character.id);
+  const weaponSwap = planExoticSwap(liveWeapons, ownedWeapons.filter(w =>
+    (w.classType === undefined || w.classType === character.classType) &&
+    (w.characterId === character.id || w.transferable !== false)), character.id);
   const items: EquipItemState[] = [...armorSwap.equip, ...weaponSwap.equip].map(equipItemRef);
 
   // Subclass: equip the loadout's subclass item if it isn't already, and plan fragments.
@@ -108,11 +114,11 @@ export function compileLoadout({
     : undefined;
   if (subclassItem) {
     gearIds.add(subclassItem.instanceId);
-    if (!subclassItem.equipped) {
+    if (strict || !subclassItem.equipped) {
       items.push({
         itemInstanceId: subclassItem.instanceId,
         itemHash: subclassItem.itemHash,
-        location: "inventory",
+        location: subclassItem.equipped ? "equipped" : "inventory",
         characterId: character.id,
       });
     }
@@ -126,6 +132,10 @@ export function compileLoadout({
     : undefined;
   if (artifactPlan?.item) gearIds.add(artifactPlan.item.instanceId);
   if (artifactPlan?.equip) items.push(artifactPlan.equip);
+  else if (strict && artifactPlan?.item) {
+    items.push({ itemInstanceId: artifactPlan.item.instanceId, itemHash: artifactPlan.item.itemHash,
+      location: "equipped", characterId: character.id });
+  }
 
   const groups =
     subclassItem && resolved.subclass?.subclass
@@ -189,4 +199,54 @@ export function compileLoadout({
     targets,
     gearIds,
   };
+}
+
+/** Partial Equip can be useful. A set must never save a partial compilation. */
+export function snapshotProblem(
+  saved: SavedLoadout, resolved: ResolvedLoadout, character: ArmoryCharacter,
+  { plan, targets, equipArmor, equipWeapons }: CompiledLoadout,
+): string | undefined {
+  if (saved.loadout.classType !== character.classType) return "Wrong character class";
+  const pieces = resolved.armor.flatMap(a => a.piece ?? []);
+  if (pieces.length !== ARMOR_SLOTS.length || !ARMOR_SLOTS.every(slot => pieces.some(p => p.slot === slot))) {
+    return "Choose all five armor pieces first";
+  }
+  if (pieces.some(p => p.classType !== character.classType)) return "Armor belongs to another class";
+  if (resolved.missing) return "A required item is missing";
+  if (new Set(resolved.weapons.map(w => w.slot)).size !== resolved.weapons.length ||
+      [equipArmor, equipWeapons].some(group => group.filter(p => p.isExotic).length > 1)) {
+    return "Conflicting weapons or exotics";
+  }
+  for (const item of [...equipArmor, ...equipWeapons]) {
+    if (item.classType !== undefined && item.classType !== character.classType) return `${item.name} belongs to another class`;
+    if ("transferable" in item && item.transferable === false && item.characterId !== character.id && !item.postmaster) return `${item.name} cannot transfer`;
+    if (item.location === "equipped" && item.characterId !== character.id) return `${item.name} is equipped on another character`;
+  }
+  for (const { ref, name } of [...resolved.armor, ...resolved.weapons]) {
+    if (Object.keys(ref.socketOverrides ?? {}).length) return `${name} has unsupported socket overrides`;
+  }
+  for (const piece of pieces) {
+    if (!piece.armorSockets?.length || !piece.energy) return `Missing socket or energy data for ${piece.name}`;
+  }
+  for (const [id, pins] of Object.entries(saved.modPlacement ?? {})) {
+    for (const [index, hash] of Object.entries(pins)) {
+      if (saved.loadout.parameters.mods.includes(hash) && plan.assigned[id]?.[Number(index)] !== hash) {
+        return `${pieces.find(p => p.instanceId === id)?.name ?? "Missing piece"} cannot fit pinned mod #${hash} in socket ${index}`;
+      }
+    }
+  }
+  if (resolved.subclass) {
+    const groups = targets.items.find(t => t.kind === "subclass")?.groups ?? [];
+    for (const [index, hash] of Object.entries(resolved.subclass.socketOverrides)) {
+      if (!groups.some(g => Number(index) >= g.start && Number(index) < g.start + (g.kind === "fragment" ? FRAGMENT_SOCKET_COUNT : g.count)
+        && (g.emptyHash === hash || g.desired.includes(hash)))) return "Unsupported subclass selection";
+    }
+    if (groups.some(g => new Set(g.desired).size !== g.desired.length)) return "Duplicate subclass selection";
+  }
+  for (const target of targets.items) {
+    if (target.kind === "cosmetic" && target.sockets.some(s => s.protect !== undefined)) {
+      return "Changing the shader would lose one you cannot put back";
+    }
+  }
+  return plan.skipped[0];
 }

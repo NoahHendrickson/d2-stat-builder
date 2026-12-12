@@ -315,3 +315,33 @@ describe("storeSlotsRead", () => {
     expect(storeSlotsRead(queryClient, "c-since", read(400_000), 400_000, 300_000)).toBe(true);
   });
 });
+
+test("a delayed pre-write response is stale even if receipt time suggests clock skew", () => {
+  expect(isMintedFresh({ mintedAt: 10_000, serverNow: 10_000, startedAt: 9_500,
+    receivedAt: 15_000, lastWriteAt: 12_000, isSettling: false })).toBe(false);
+  expect(isMintedFresh({ mintedAt: 10_000, serverNow: 10_000, receivedAt: 10_000,
+    now: 15_001, lastWriteAt: undefined, isSettling: false })).toBe(false);
+});
+
+test("a late check cannot replace a newer slot mint", () => {
+  const queryClient = new QueryClient();
+  expect(storeSlotsRead(queryClient, "late", { ...slots, mintedAt: 20_000 })).toBe(true);
+  expect(storeSlotsRead(queryClient, "late", { ...slots, mintedAt: 10_000 })).toBe(false);
+});
+
+test("one shared poll waits for actual contents even after a new mint", async () => {
+  vi.useFakeTimers();
+  try {
+    const since = Date.now();
+    const fetch = vi.fn(async () => Response.json({ ...slots, mintedAt: Date.now(),
+      slots: [{ ...filled(0), nameHash: Date.now() - since < 5000 ? 1 : 2 }] }));
+    vi.stubGlobal("fetch", fetch);
+    const pending = rereadInGameSlots(new QueryClient(), "content", since, data => data.slots[0].nameHash === 2);
+    await vi.runAllTimersAsync();
+    expect((await pending)?.slots[0].nameHash).toBe(2);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

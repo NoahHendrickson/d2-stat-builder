@@ -5,7 +5,7 @@
 // Runtime imports are relative so the module runs under vitest.
 import type { DestinyItemComponent, DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import { POSTMASTER_BUCKET } from "../bungie/constants";
-import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK } from "../bungie/item-state";
+import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK, NOT_TRANSFERRABLE } from "../bungie/item-state";
 import type { Manifest } from "../manifest/load";
 import { weaponPerkColumns } from "../inventory/weapon-details";
 import { itemWatermark, type ArmorLocation } from "./normalize";
@@ -48,6 +48,8 @@ export interface LoadoutWeapon {
   location: ArmorLocation;
   characterId?: string;
   locked?: boolean;
+  classType?: number;
+  transferable?: boolean;
   /** Sitting in the postmaster: listed under `inventory`, but not transferable. */
   postmaster?: boolean;
   /** Absent when Bungie sent no sockets for it (or on an armory cached before perks). */
@@ -98,6 +100,8 @@ export function normalizeWeapons(
         typeName: def.itemTypeDisplayName ?? "",
         slot,
         isExotic: def.inventory?.tierType === TIER_EXOTIC,
+        ...(def.classType !== undefined && def.classType !== 3 ? { classType: def.classType } : {}),
+        ...(item.transferStatus & NOT_TRANSFERRABLE ? { transferable: false } : {}),
         ...(typeof power === "number" ? { power } : {}),
         ...(typeof gearTier === "number" && gearTier >= 1 && gearTier <= 5 ? { gearTier } : {}),
         ...((item.state ?? 0) & ITEM_STATE_MASTERWORK ? { masterworked: true } : {}),

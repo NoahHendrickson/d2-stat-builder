@@ -25,7 +25,7 @@ import type {
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
-import { compileLoadout } from "./compile-loadout";
+import { compileLoadout, snapshotProblem } from "./compile-loadout";
 import { knownFor } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
@@ -59,6 +59,7 @@ export interface ApplyOutcome {
   items?: Record<string, LiveItem>;
   /** Server-side SnapshotLoadout result when `snapshot` was requested. */
   snapshot?: SlotActionResult;
+  verificationError?: string;
   /**
    * The user stopped it from the progress card. Some steps may have run (the card shows
    * which), so gear has moved, but `equip` / `plugs` are empty: treat it as not applied.
@@ -92,6 +93,8 @@ export async function applySavedLoadout({
   manifest,
   queryClient,
   quiet,
+  reserved,
+  worn,
   snapshot,
   known,
 }: {
@@ -108,6 +111,8 @@ export async function applySavedLoadout({
   queryClient: QueryClient;
   /** Suppresses the per-loadout outcome toast when this apply is part of an activity-set run. */
   quiet?: boolean;
+  reserved?: string[];
+  worn?: string[];
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
   /**
@@ -124,7 +129,8 @@ export async function applySavedLoadout({
   // Callers may hand over a one-shot iterator (e.g. `map.values()`); it's walked more
   // than once below.
   const owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
-  const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compileLoadout({
+  const compiled = compileLoadout({
+    strict: !!reserved,
     saved,
     resolved,
     character,
@@ -134,7 +140,10 @@ export async function applySavedLoadout({
     manifest,
   });
 
-  const spares = planSpares([...owned, ...ownedWeapons], items, character.id);
+  const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
+  const problem = reserved && snapshotProblem(saved, resolved, character, compiled);
+  if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
+  const spares = planSpares([...owned, ...ownedWeapons], items, character.id, reserved);
   const pieceName = (id: string) =>
     owned.find((p) => p.instanceId === id)?.name ??
     ownedWeapons.find((w) => w.instanceId === id)?.name ??
@@ -208,6 +217,8 @@ export async function applySavedLoadout({
     items,
     targets,
     known: knownFor(known, targets),
+    reserved,
+    worn,
     spares,
     snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,
@@ -222,6 +233,8 @@ export async function applySavedLoadout({
   const outcome: ApplyOutcome = {
     plan,
     equip: run.equip,
+    verificationError: run.verificationError,
+    ...(run.equip.some(r => r.unknown) || run.plugs.some(r => r.unknown) ? { unknown: true } : {}),
     plugs: run.plugs,
     inPlace: run.inPlace,
     ...(run.items ? { items: run.items } : {}),
@@ -299,6 +312,7 @@ export async function applyOutfit({
 
 /** What came back from one apply request, before the caller adds its own plan. */
 interface StreamedApply {
+  verificationError?: string;
   equip: ItemResult[];
   plugs: PlugResult[];
   inPlace: PlugRequest[];
@@ -326,6 +340,8 @@ async function streamApply({
   items,
   targets,
   known,
+  reserved,
+  worn,
   spares,
   snapshot,
   labelOf,
@@ -342,6 +358,8 @@ async function streamApply({
   targets: ApplyTargets;
   /** Confirmed states of target items, from an activity-set run's earlier slots. */
   known?: Record<string, LiveItem>;
+  reserved?: string[];
+  worn?: string[];
   spares: SpareItems;
   snapshot?: SnapshotRequest;
   labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
@@ -377,6 +395,7 @@ async function streamApply({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ applyId }),
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error("Cancel failed");
   };
@@ -410,6 +429,7 @@ async function streamApply({
         items,
         targets,
         ...(known ? { known } : {}),
+        reserved, worn,
         spares,
         applyId,
         ...(snapshot ? { snapshot } : {}),
@@ -418,7 +438,8 @@ async function streamApply({
   } catch {
     failCard("Apply failed");
     if (!showCard) toast.error("Apply failed — check your connection and try again");
-    return null;
+    await requestCancel().catch(() => {});
+    return { equip: [], plugs: [], inPlace: [], unknown: true, showCard, labelFor: labelOf };
   }
   const contentType = res.headers.get("content-type") ?? "";
 
@@ -429,7 +450,11 @@ async function streamApply({
     const message = data?.error ?? "Apply failed";
     failCard(message);
     if (!showCard) toast.error(message);
-    if (data?.reauth) void signOutForReauth(queryClient);
+    if (data?.reauth || res.status === 401) void signOutForReauth(queryClient);
+    if (reserved && (res.ok || res.status >= 500)) {
+      await requestCancel().catch(() => {});
+      return { equip: [], plugs: [], inPlace: [], unknown: true, showCard, labelFor: labelOf };
+    }
     return null;
   }
 
@@ -437,6 +462,7 @@ async function streamApply({
   let plugsOut: PlugResult[] = [];
   let inPlace: PlugRequest[] = [];
   let itemsOut: Record<string, LiveItem> | undefined;
+  let verificationError: string | undefined;
   let snapshotOut: SlotActionResult | undefined;
   /** The inserts the server planned (with what each replaces), by step, to name them. */
   let planned: Map<string, PlannedPlug> | undefined;
@@ -470,6 +496,7 @@ async function streamApply({
         equip = event.equip;
         plugsOut = event.plugs;
         itemsOut = event.items;
+        verificationError = event.verificationError;
         snapshotOut = event.snapshot;
         if (event.snapshot && !event.snapshot.ok && event.snapshot.reauth) {
           void signOutForReauth(queryClient);
@@ -504,7 +531,7 @@ async function streamApply({
 
   const streamDropped = dropped || (!gotDone && !streamError);
   if (streamDropped) {
-    void requestCancel().catch(() => {});
+    await requestCancel().catch(() => {});
   }
 
   if (streamError || !gotDone) {
@@ -521,11 +548,12 @@ async function streamApply({
     return null;
   }
 
-  if (showCard) finishApplyProgress(session, finishFromResults(equip, plugsOut));
+  if (showCard) finishApplyProgress(session, verificationError ? "fail" : finishFromResults(equip, plugsOut));
   const labelFor = (p: PlugRequest) => labelOf(planned?.get(plugStepId(p)) ?? p);
   return {
     equip,
     plugs: plugsOut,
+    verificationError,
     inPlace,
     ...(itemsOut ? { items: itemsOut } : {}),
     ...(snapshotOut ? { snapshot: snapshotOut } : {}),

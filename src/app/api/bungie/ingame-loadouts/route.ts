@@ -147,8 +147,12 @@ async function slotAction<T extends SlotRequest>(
   try {
     const http = createBungieHttp(token);
     const membershipType = user.destinyMembershipType;
-    await withThrottleRetry(() => act(http, { ...body, membershipType }));
-    return NextResponse.json({ ok: true });
+    let started = Date.now();
+    await withThrottleRetry(() => {
+      started = Date.now();
+      return act(http, { ...body, membershipType });
+    });
+    return NextResponse.json({ ok: true, elapsedMs: Date.now() - started });
   } catch (err) {
     return bungieErrorResponse(err, REAUTH_MESSAGE);
   }

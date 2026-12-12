@@ -136,6 +136,17 @@ describe("planGearMoves", () => {
     expect(plan(i, ["new", "helm"])).toEqual({ steps: ["helm->H", "h0->vault", "new->H"], left: [] });
   });
 
+  test("ten set items can use the equipped slot without vaulting a match", () => {
+    const i = inv([character("H", 1, {
+      inventory: kinetic(guns("h", 9)), equipped: { [BUCKETS.kinetic]: gun("old") },
+    })], [gun("last")]);
+    const gear = [...guns("h", 9), gun("last")];
+    const result = planGearMoves(i, gear, "H", { annotations: {} }, true);
+    expect(result.left).toEqual([]);
+    expect(result.moves[0].steps.map(s => s.item.key)).toEqual(["h0", "old", "last"]);
+    expect(result.moves[0].steps[0].to).toMatchObject({ equipped: true });
+  });
+
   test("a full vault with nowhere to ease it says so", () => {
     const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new")], 1);
     expect(plan(i, ["new"])).toEqual({

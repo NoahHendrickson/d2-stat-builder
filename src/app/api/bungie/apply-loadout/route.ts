@@ -69,6 +69,9 @@ interface ApplyRequestBody {
   targets: ApplyTargets;
   /** Same-slot pieces the server may vault when a character's slot is full. */
   spares: SpareItems;
+  /** Present only for activity sets. Includes matches and later slots. */
+  reserved?: string[];
+  worn?: string[];
   /**
    * Target items' states an activity-set run confirmed in its earlier slots. Planned from
    * instead of their GetItem reads, which can lag those slots' inserts.
@@ -107,7 +110,10 @@ function parseBody(body: unknown): ApplyRequestBody | null {
     if (!parsed || parsed.characterId !== b.characterId) return null;
     snapshot = parsed;
   }
-  return { characterId: b.characterId, items, targets, spares, applyId: b.applyId, snapshot, ...(known ? { known } : {}) };
+  for (const ids of [b.reserved, b.worn]) {
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length > 128 || !ids.every(isBungieId))) return null;
+  }
+  return { characterId: b.characterId, items, targets, spares, reserved: b.reserved, worn: b.worn, applyId: b.applyId, snapshot, ...(known ? { known } : {}) };
 }
 
 type ApplyOutcomeKind = "done" | "cancelled" | "error";
@@ -175,6 +181,12 @@ export async function POST(request: Request) {
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
   const { characterId, items, targets, spares, applyId, snapshot, known } = body;
+  const strict = body.reserved !== undefined;
+  const confirmedWorn = new Set(body.worn);
+  const reads = { ...targets, items: targets.items.filter(t => {
+    const item = known?.[t.itemInstanceId];
+    return !item || !confirmedWorn.has(t.itemInstanceId) || (t.kind === "armor" && !item.energy);
+  }) };
   const encoder = new TextEncoder();
 
   // The cancel flag lives in the database (another instance takes the cancel request),
@@ -217,7 +229,7 @@ export async function POST(request: Request) {
           membershipType,
           membershipId,
           characterId,
-          targets,
+          targets: reads,
         });
 
         const equip =
@@ -229,13 +241,19 @@ export async function POST(request: Request) {
                 characterId,
                 items,
                 spares,
+                strict,
+                reserved: body.reserved,
                 alreadyWorn: async () => {
+                  const worn = new Set(confirmedWorn);
+                  // After a transition the run's equip receipts supersede lagging reads.
+                  if (strict && worn.size) return worn;
                   const live = await livePromise;
-                  const worn = new Set<string>();
-                  for (const [id, item] of live) if (item.worn) worn.add(id);
+                  for (const [id, item] of live) {
+                    if (item.worn && (!strict || items.some(i => i.itemInstanceId === id && i.slot))) worn.add(id);
+                  }
                   return worn;
                 },
-                shouldStop: cancel.shouldStop,
+                shouldStop: async () => (strict && closed) || cancel.shouldStop(),
                 confirmStop: cancel.confirm,
                 onProgress: (event) => {
                   if (event.phase === "start") {
@@ -249,13 +267,19 @@ export async function POST(request: Request) {
 
         const equipOk = equip.filter((r) => r.ok).length;
         equipCounts = { ok: equipOk, failed: equip.length - equipOk };
+        if (strict && equipCounts.failed) {
+          send({ type: "plugs-planned", plugs: [], inPlace: [] });
+          send({ type: "done", equip, plugs: [], items: {} });
+          outcome = "done";
+          return;
+        }
         const [initialLive, protectedPlugs] = await Promise.all([livePromise, protectedPromise]);
         const live = await rereadMissingLiveItems({
           http,
           membershipType,
           membershipId,
           characterId,
-          targets,
+          targets: reads,
           live: initialLive,
         });
         const out = await applyPlugTargets({
@@ -265,8 +289,9 @@ export async function POST(request: Request) {
           characterId,
           targets,
           equip,
+          strict,
           liveData: { live, protectedPlugs, known },
-          shouldStop: cancel.shouldStop,
+          shouldStop: async () => (strict && closed) || cancel.shouldStop(),
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
             plan = p;
@@ -280,7 +305,7 @@ export async function POST(request: Request) {
         });
 
         const plugsOut = out.outcomes.map((o) => o.result);
-        const snapshotOutcome = await snapshotAfterApply({
+        const snapshotOutcome = out.verificationError ? undefined : await snapshotAfterApply({
           http,
           membershipType,
           snapshot,
@@ -299,6 +324,7 @@ export async function POST(request: Request) {
           equip,
           plugs: plugsOut,
           items: out.items,
+          verificationError: out.verificationError,
           ...(snapshotOutcome ? { snapshot: snapshotOutcome } : {}),
         });
         outcome = "done";

@@ -1,11 +1,13 @@
 // "Move gear": bring a loadout's or an activity set's weapons and armor onto a character,
 // equipping nothing. Works out which moves to make and what has to stay behind, with the
 // Items page's smart moves. Pure — the run is in gear-move.ts.
+import { TIER_EXOTIC } from "../armory/stats";
+import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { listAnd } from "../format-list";
 import { planMoves, type PlannedMove } from "../inventory/batch-moves";
 import { ANY_CLASS, ARMOR_ROWS, WEAPON_ROWS } from "../inventory/buckets";
 import type { InventoryItem, ManagerInventory } from "../inventory/build";
-import { CHARACTER_SLOTS, characterName, locate } from "../inventory/moves";
+import { CHARACTER_SLOTS, applySteps, characterName, locate } from "../inventory/moves";
 import type { MoveStep, SmartContext } from "../inventory/smart-moves";
 import type { Manifest } from "../manifest/load";
 
@@ -58,10 +60,17 @@ export function planGearMoves(
   gear: readonly WantedGear[],
   characterId: string,
   ctx: Pick<SmartContext, "annotations" | "recent">,
+  applying = false,
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map((g) => ({ name: g.name, reason: "Their character is gone" })) };
   const pinned = new Set(gear.flatMap((g) => g.instanceId ?? []));
+  const protectedIds = new Set(pinned);
+  if (applying) {
+    for (const c of inventory.characters) {
+      for (const items of Object.values(c.inventory)) for (const i of items) if (i.locked) protectedIds.add(i.key);
+    }
+  }
   const left: GearLeft[] = [];
   const queue: InventoryItem[] = [];
   for (const { instanceId, name } of gear) {
@@ -79,7 +88,9 @@ export function planGearMoves(
       const wearer = inventory.characters.find((c) => c.id === place.characterId)!;
       left.push({ name: item.name, reason: `Equipped on your ${characterName(wearer)}` });
     } else {
-      queue.push(item);
+      if (place.kind !== "postmaster" && item.transferStatus & NOT_TRANSFERRABLE) {
+        left.push({ name: item.name, reason: "Cannot transfer" });
+      } else queue.push(item);
     }
   }
 
@@ -88,13 +99,31 @@ export function planGearMoves(
     queue,
     { kind: "character", characterId },
     // A full vault is eased onto the other characters, so the room here goes to the gear.
-    { ...ctx, pinned, spare: characterId },
+    { ...ctx, pinned: protectedIds, spare: characterId },
     { easyFirst: true },
   );
-  const carried = plan.after.characters.find((c) => c.id === characterId)!.inventory;
   for (const { item, problem } of plan.left) {
+    const owner = plan.after.characters.find(c => c.id === characterId)!;
+    const carried = owner.inventory;
     const slot = carried[item.bucketHash] ?? [];
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every((i) => pinned.has(i.key));
+    // Ten different loadouts can need all nine pockets plus the worn slot.
+    // A previewed, non-exotic set item can release the unrelated worn piece.
+    const worn = owner.equipped[item.bucketHash];
+    if (applying && crowdedOut && worn && !protectedIds.has(worn.key) && !worn.locked) {
+      const swap = slot.find(i => i.tierType !== TIER_EXOTIC);
+      if (swap) {
+        const step: MoveStep = { item: swap, place: { kind: "character", characterId, equipped: false },
+          to: { kind: "character", characterId, equipped: true } };
+        const retry = planMoves(applySteps(plan.after, [step]), [item], { kind: "character", characterId },
+          { ...ctx, pinned: protectedIds, spare: characterId });
+        if (retry.moves.length) {
+          plan.moves.push({ item, steps: [step, ...retry.moves[0].steps] });
+          plan.after = retry.after;
+          continue;
+        }
+      }
+    }
     left.push({
       name: item.name,
       reason: crowdedOut

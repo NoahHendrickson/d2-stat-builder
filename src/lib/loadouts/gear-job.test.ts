@@ -22,10 +22,10 @@ async function overlaps(first: Job, second: Job) {
 beforeEach(() => info.mockReset());
 
 test("gear jobs keep each other out, whichever starts first", async () => {
-  const jobs: Job[] = [{ kind: "equip" }, { kind: "piece" }, move, setRun];
+  const jobs: Job[] = [{ kind: "items" }, { kind: "equip" }, { kind: "piece" }, move, setRun];
   for (const first of jobs) {
     for (const second of jobs) {
-      const bothPieces = first.kind === "piece" && second.kind === "piece";
+      const bothPieces = (first.kind === "piece" || first.kind === "items") && second.kind === first.kind;
       expect([first.kind, second.kind, await overlaps(first, second)]).toEqual([first.kind, second.kind, bothPieces]);
     }
   }

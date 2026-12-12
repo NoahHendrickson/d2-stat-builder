@@ -59,6 +59,7 @@ export interface ArmorSocket {
   category: string;
   /** Currently socketed plug. */
   plugHash?: number;
+  disabled?: boolean;
   /** DestinyPlugSetDefinition listing the mods that fit here, from the item definition. */
   plugSetHash?: number;
   /** The socket's "Empty … Socket" plug (its definition's initial item) — not a pickable mod. */
@@ -381,14 +382,16 @@ function findArmorSockets(
   const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets;
   if (!sockets) return undefined;
   const out: ArmorSocket[] = [];
-  sockets.forEach((socket, i) => {
-    if (!socket.plugHash) return;
-    const cat = manifest.def("DestinyInventoryItemDefinition", socket.plugHash)?.plug
+  const entries = def.sockets?.socketEntries;
+  for (let i = 0; i < Math.max(sockets.length, entries?.length ?? 0); i++) {
+    const socket = sockets[i];
+    const entry = entries?.[i];
+    const cat = manifest.def("DestinyInventoryItemDefinition", socket?.plugHash || entry?.singleInitialItemHash)?.plug
       ?.plugCategoryIdentifier;
-    if (!cat) return;
+    if (!cat) continue;
     const kind = plugKindForCategory(cat);
-    if (!kind) return;
-    const entry = def.sockets?.socketEntries?.[i];
+    if (!kind) continue;
+    if (!socket?.plugHash) return undefined;
     const plugSetHash = entry?.reusablePlugSetHash || entry?.randomizedPlugSetHash || undefined;
     const emptyPlugHash = entry?.singleInitialItemHash || undefined;
     out.push({
@@ -396,10 +399,11 @@ function findArmorSockets(
       kind,
       category: cat,
       plugHash: socket.plugHash,
+      ...(socket.isEnabled === false || socket.isVisible === false ? { disabled: true } : {}),
       ...(plugSetHash ? { plugSetHash } : {}),
       ...(emptyPlugHash ? { emptyPlugHash } : {}),
     });
-  });
+  }
   return out;
 }
 

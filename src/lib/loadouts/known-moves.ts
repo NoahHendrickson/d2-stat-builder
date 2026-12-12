@@ -29,7 +29,7 @@ export type KnownSockets = ReadonlyMap<string, LiveItem>;
 export function spotsAfterApply(
   known: KnownSpots,
   armory: Armory,
-  results: readonly Pick<ItemResult, "itemInstanceId" | "ok" | "vaulted" | "staged">[],
+  results: readonly Pick<ItemResult, "itemInstanceId" | "ok" | "vaulted" | "staged" | "landed">[],
   characterId: string,
 ): KnownSpots {
   const next = new Map(known);
@@ -45,6 +45,7 @@ export function spotsAfterApply(
     for (const id of result.vaulted ?? []) next.set(id, { location: "vault" });
     const id = result.itemInstanceId;
     if (!result.ok) {
+      if (result.landed) next.set(id, result.landed);
       // It made it onto the character before the equip failed.
       const item = result.staged && gear.find((g) => g.instanceId === id);
       if (item && spotOf(item).characterId !== characterId) {

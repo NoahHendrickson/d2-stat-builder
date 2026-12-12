@@ -79,6 +79,6 @@ describe("snapshotAfterApply", () => {
     snapshotLoadout.mockRejectedValueOnce(new Error("In an activity"));
     const p2 = run();
     await vi.advanceTimersByTimeAsync(LOADOUT_ACTION_GAP_MS);
-    expect(await p2).toEqual({ ok: false, error: "In an activity", reauth: false });
+    expect(await p2).toEqual({ ok: false, error: "In an activity", reauth: false, unknown: true });
   });
 });

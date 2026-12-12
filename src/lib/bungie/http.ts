@@ -76,7 +76,8 @@ export function createBungieHttp(accessToken?: string): HttpClient {
       // Bungie reports platform errors in the body (ErrorCode ≠ 1 = Success), sometimes
       // under an HTTP 200 — so a 2xx alone doesn't mean the action happened.
       const bodyFailed = json?.ErrorCode !== undefined && json.ErrorCode !== BUNGIE_SUCCESS;
-      if (res.ok && !bodyFailed) return json;
+      const mutation = config.method.toUpperCase() !== "GET";
+      if (res.ok && !bodyFailed && (!mutation || (json?.ErrorCode === BUNGIE_SUCCESS && json.Response != null))) return json;
 
       const detail = json?.ErrorStatus
         ? `${json.ErrorStatus}${json.Message ? ` — ${json.Message}` : ""}`
@@ -89,7 +90,7 @@ export function createBungieHttp(accessToken?: string): HttpClient {
         json?.Message,
         json?.ThrottleSeconds,
       );
-      if (res.status < 500) break; // 4xx (and in-body errors on a 200) won't fix themselves
+      if (mutation || attempt > 0 || res.status < 500) break; // 4xx (and in-body errors on a 200) won't fix themselves
       await new Promise((r) => setTimeout(r, 600));
     }
     throw lastError ?? new Error("Bungie request failed");

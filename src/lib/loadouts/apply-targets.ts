@@ -48,7 +48,7 @@ export interface ArmorTarget {
 }
 
 /** A subclass socket group: which plugs it should hold, wherever they sit in the group. */
-export interface SubclassGroupTarget extends Omit<SubclassPlugGroup, "current"> {
+export interface SubclassGroupTarget extends Omit<SubclassPlugGroup, "current" | "unavailable"> {
   /** The client's copy of the group's plugs. Used only when the live read fails. */
   current?: Record<number, number>;
 }
@@ -266,7 +266,9 @@ function planSubclass(target: SubclassTarget, item: LiveItem): ItemPlan {
       const plug = visiblePlug(item.sockets[i]);
       if (plug) current[i] = plug;
     }
-    return { ...g, current };
+    const unavailable = Array.from({ length: g.count }, (_, i) => g.start + i)
+      .filter(i => item.sockets[i]?.isVisible === false || item.sockets[i]?.isEnabled === false);
+    return { ...g, current, unavailable };
   });
   const empties = new Set(groups.flatMap((g) => (g.emptyHash !== undefined ? [g.emptyHash] : [])));
   const currentAt = (i: number) => visiblePlug(item.sockets[i]);
@@ -412,4 +414,35 @@ export function artifactTarget(plan: ArtifactApplyPlan | undefined): ArtifactTar
       ...(item.perks[s.index] !== undefined ? { current: item.perks[s.index] } : {}),
     })),
   };
+}
+
+/** A zero-action diff alone doesn't prove that every target was observed and active. */
+export function verificationProblem(targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan) {
+  if (plan.fromSnapshot.length) return "Couldn't read all items from Bungie";
+  if (plan.overEnergy.length) return "Armor exceeds its energy capacity";
+  if (plan.kept.length) return "A protected shader would be lost";
+  if (plan.plugs.length) return "Bungie still shows a different plug";
+  for (const target of targets.items) {
+    const item = live(target.itemInstanceId);
+    if (!item) return "Missing item response";
+    if (target.kind === "subclass") {
+      for (const group of target.groups) {
+        const active = Array.from({ length: group.count }, (_, i) => visiblePlug(item.sockets[group.start + i]));
+        if (group.desired.some(hash => !active.includes(hash)) ||
+            (group.clearUnused && active.some(h => !h || (h !== group.emptyHash && !group.desired.includes(h))))) {
+          return `Couldn't confirm the subclass ${group.kind} sockets`;
+        }
+      }
+      continue;
+    }
+    if (target.kind === "armor" && !item.energy) return "Couldn't confirm armor energy";
+    for (const s of target.sockets) {
+      if (target.kind === "artifact" && s.plug === undefined) continue;
+      const socket = item.sockets[s.index];
+      if (!socket?.plugHash || (s.plug && (socket.isEnabled === false || socket.isVisible === false))) {
+        return "An equipment socket is unreadable or disabled";
+      }
+      if (target.kind === "armor" && !s.plug && targets.costs[socket.plugHash]) return "A leftover mod still uses energy";
+    }
+  }
 }

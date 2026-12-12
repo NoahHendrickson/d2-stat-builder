@@ -42,6 +42,14 @@ vi.mock("./ingame-save", () => ({
   holdSlotsSettling: (...args: unknown[]) => holdSlotsSettling(...args),
   InGameLoadoutsError: class extends Error {},
 }));
+vi.mock("./set-verification", () => ({
+  wearing: vi.fn(() => false),
+  safeWholeSlot: () => true,
+  verifySet: async (...args: unknown[]) => {
+    if (args[7]) await (args[6] as () => Promise<unknown>)();
+    return { differences: [], worn: true };
+  },
+}));
 vi.mock("./slot-match", () => ({
   planSetSlots: (...args: unknown[]) => planSetSlots(...args),
   offCharacterItem: (...args: unknown[]) => offCharacterItem(...args),
@@ -58,6 +66,8 @@ vi.mock("@/lib/auth/sign-out", () => ({
 }));
 
 const { runActivitySet } = await import("./activity-set-run");
+const { checkActivitySet } = await import("./set-check");
+const { wearing } = await import("./set-verification");
 
 const CHAR = "c1";
 const lagging = {
@@ -148,6 +158,50 @@ describe("runActivitySet", () => {
     });
   });
 
+  test("reuses a fresh preview and does no work when already wearing the matching last slot", async () => {
+    planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+    vi.mocked(wearing).mockReturnValueOnce(true);
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const args = { set, loadouts, armory: lagging, refreshArmory, manifest: {} as Manifest, queryClient: {} as QueryClient };
+    const preview = await checkActivitySet(args);
+    await runActivitySet({ ...args, preview, forceAll: false });
+    expect(refreshArmory).toHaveBeenCalledOnce();
+    expect(fetchInGameLoadouts).toHaveBeenCalledOnce();
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(toastMock.success).toHaveBeenCalledOnce();
+  });
+
+  test("does not expand a previewed match into an overwrite", async () => {
+    planSetSlots.mockReturnValueOnce(planFor(["exact", "exact"]));
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const args = { set, loadouts, armory: lagging, refreshArmory, manifest: {} as Manifest, queryClient: {} as QueryClient };
+    const preview = await checkActivitySet(args);
+    await runActivitySet({ ...args, armory: { ...lagging }, preview, forceAll: false });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(toastMock.warning).toHaveBeenCalledOnce();
+  });
+
+  test("losing a stream prevents even a matching final equip", async () => {
+    planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
+    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], unknown: true });
+    await runActivitySet({ set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: {} as QueryClient,
+      forceAll: false, refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(toastMock.success).not.toHaveBeenCalled();
+  });
+
+  test("late cancellation without a snapshot receipt never starts a fallback save", async () => {
+    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], cancelRequested: true });
+    await runActivitySet({ set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: {} as QueryClient,
+      forceAll: false, refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
+    expect(applySavedLoadout).toHaveBeenCalledOnce();
+    expect(settleSnapshot).not.toHaveBeenCalled();
+    expect(slotSnapshotLanded).not.toHaveBeenCalled();
+  });
+
   test("plans each loadout from where the last one left gear and sockets and updates the slot cache per slot", async () => {
     const release = vi.fn();
     holdSlotsSettling.mockReturnValue(release);
@@ -213,7 +267,7 @@ describe("runActivitySet", () => {
     expect(arg(1).armory[0]).toMatchObject({ energy: { capacity: 10, used: 3 } });
   });
 
-  test("a slot that ends without reporting its items drops the confirmed states", async () => {
+  test("a slot that ends without reporting its items stops all remaining writes", async () => {
     const three: ActivitySet = {
       ...set,
       slots: [
@@ -243,11 +297,11 @@ describe("runActivitySet", () => {
       queryClient: {} as QueryClient,
       forceAll: false,
     });
-    expect(applySavedLoadout).toHaveBeenCalledTimes(3);
+    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
     const knownAt = (call: number) =>
       [...(applySavedLoadout.mock.calls[call][0] as { known: ReadonlyMap<string, unknown> }).known.keys()];
     expect(knownAt(1)).toEqual(["boots"]);
-    expect(knownAt(2)).toEqual([]);
+    expect(equipInGameSlot).not.toHaveBeenCalled();
   });
 
   test("skips exact slots, relabels label-only slots, and equips the skipped last slot at the end", async () => {

@@ -3,6 +3,8 @@
 // Checking an activity set against the game: re-read the profile and the character's
 // in-game slots from Bungie, then plan every slot from those reads. Running a set starts
 // with this, and the Apply dialog shows its result, so both judge a slot the same way.
+import type { QueryClient } from "@tanstack/react-query";
+import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { rereadProfile } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
@@ -11,17 +13,34 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip } from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
+import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
+
+const inputs = new WeakMap<object, { revision: number; set: string; manifest: Manifest; started: number }>();
+function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[]) {
+  return JSON.stringify([set, set.slots.map(s => loadouts.find(l => l.id === s.loadoutId))]);
+}
+
+export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loadouts: readonly SavedLoadout[],
+  manifest: Manifest, armory: Armory): check is Extract<SetCheck, { ok: true }> {
+  if (!check?.ok || !check.trusted || !check.profileRead || check.armory !== armory) return false;
+  const input = inputs.get(check);
+  return !!input && input.revision === gearRevision() && input.manifest === manifest &&
+    input.set === fingerprint(set, loadouts) && Date.now() - input.started <= 5000 &&
+    isSlotsFreshForSkip(set.characterId, check.inGame, check.receivedAt);
+}
 
 export type SetCheck =
   | {
       ok: true;
       plans: SetSlotPlan[];
+      staging?: SetStaging;
       /**
        * The slots read was fresh enough to compare against. When false (or `forceAll`),
        * every runnable slot is planned "apply", with no differences.
        */
       trusted: boolean;
+      fresh: boolean;
       inGame: InGameLoadoutsResponse;
       /** Browser clock when the slots arrived. */
       receivedAt: number;
@@ -42,6 +61,7 @@ export async function checkActivitySet({
   refreshArmory,
   manifest,
   forceAll = false,
+  queryClient,
 }: {
   set: ActivitySet;
   loadouts: readonly SavedLoadout[];
@@ -52,10 +72,17 @@ export async function checkActivitySet({
   manifest: Manifest;
   /** Plan every slot as "apply" without comparing. */
   forceAll?: boolean;
+  queryClient?: QueryClient;
 }): Promise<SetCheck> {
   // Both reads at once; the slots first, so a dead session or a slots error reports
   // without waiting out the profile's retries.
-  const profilePromise = rereadProfile(refreshArmory, 0);
+  const input = { started: Date.now(), revision: gearRevision(), set: fingerprint(set, loadouts), manifest };
+  let profileMint: number | undefined;
+  const profilePromise = rereadProfile(async () => {
+    const result = await refreshArmory();
+    if (result.isSuccess) profileMint = result.mintedAt;
+    return result;
+  }, 0);
   let inGame: InGameLoadoutsResponse;
   try {
     inGame = await fetchInGameLoadouts(set.characterId);
@@ -73,7 +100,10 @@ export async function checkActivitySet({
   if (!character) {
     return { ok: false, error: "Its character is no longer on your account", reauth: false };
   }
-  const trusted = !forceAll && isSlotsFreshForSkip(set.characterId, inGame, receivedAt);
+  const profileRead = !!read && !read.incomplete && Number.isFinite(profileMint)
+    && profileMint! >= (inGame.serverNow ?? receivedAt) + Date.now() - receivedAt - 5000;
+  const fresh = input.revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame, receivedAt);
+  const trusted = fresh && !forceAll;
   const plans = planSetSlots({
     set,
     loadouts,
@@ -83,7 +113,10 @@ export async function checkActivitySet({
     manifest,
     trustSlots: trusted,
   });
-  return { ok: true, plans, trusted, inGame, receivedAt, armory: current, profileRead: !!read, character };
+  const staging = queryClient && profileRead ? planSetStaging(plans, set.characterId, queryClient) : undefined;
+  const result = { ok: true as const, staging, plans, trusted, fresh, inGame, receivedAt, armory: current, profileRead, character };
+  inputs.set(result, input);
+  return result;
 }
 
 /** Where the Apply dialog's check stands. */
@@ -120,7 +153,7 @@ export function setCheckView({ checking, again, result, failed }: SetCheckState)
   // A dead session signs in again instead.
   if (!result.ok) return { kind: "error", error: result.error, checkAgain: !result.reauth };
   const kind = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
-  return { kind, plans: result.plans, checkAgain: kind === "stale" };
+  return { kind, plans: result.plans, checkAgain: kind !== "checked" };
 }
 
 /** How long the Apply dialog waits for a check before it gives up and Apply comes back. */

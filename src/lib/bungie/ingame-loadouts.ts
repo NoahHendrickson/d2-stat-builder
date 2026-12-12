@@ -60,7 +60,9 @@ export interface InGameSlotChoice extends SlotIdentifiers {
 }
 
 /** Result of one in-game loadout slot mutation (snapshot, relabel, clear, equip). */
-export type SlotActionResult = { ok: true } | { ok: false; error: string; reauth: boolean };
+export type SlotActionResult =
+  | { ok: true; elapsedMs?: number }
+  | { ok: false; error: string; reauth: boolean; unknown?: boolean };
 
 export const LOADOUT_REAUTH_MESSAGE = "Bungie needs you to sign in again";
 
@@ -69,12 +71,16 @@ export function isFullyApplied({
   equip,
   plugs,
   cancelled,
+  unknown,
+  verificationError,
 }: {
   equip: readonly { ok: boolean }[];
   plugs: readonly { ok: boolean }[];
   cancelled?: boolean;
+  unknown?: boolean;
+  verificationError?: string;
 }): boolean {
-  return !cancelled && equip.every((r) => r.ok) && plugs.every((r) => r.ok);
+  return !cancelled && !unknown && !verificationError && equip.every((r) => r.ok) && plugs.every((r) => r.ok);
 }
 
 /** Which slot on which character an action targets. */

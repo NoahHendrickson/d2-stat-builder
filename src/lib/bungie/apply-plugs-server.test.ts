@@ -933,3 +933,87 @@ describe("a slot planned right after another slot changed the same piece", () =>
     ]);
   });
 });
+
+describe("activity set snapshot verification", () => {
+  const request = {
+    http, membershipType: 3, membershipId: "123", characterId: CHARACTER, equip: [], strict: true,
+  } as const;
+  const targets = {
+    items: [{ kind: "armor" as const, itemInstanceId: HELMET, sockets: [
+      { index: 0, plug: MAJOR_SUPER, empty: E_GEN }, { index: 1, plug: SUPER_FONT, empty: E_HEAD },
+      { index: 2, empty: E_HEAD },
+    ] }],
+    costs: { [MAJOR_SUPER]: 3, [MINOR_SUPER]: 1, [SUPER_FONT]: 3 },
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    getItem.mockReset();
+    insertSocketPlugFree.mockReset();
+  });
+
+  test("revisits an earlier in-place mod contradicted by the last response, without another read", async () => {
+    const real = { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, E_HEAD, E_HEAD] } };
+    fakeBungie(real, { lagged: { [HELMET]: { capacity: 10, sockets: [MAJOR_SUPER, E_HEAD, E_HEAD] } } });
+    const pending = applyPlugTargets({ ...request, targets });
+    await vi.runAllTimersAsync();
+    const out = await pending;
+    expect(out.verificationError).toBeUndefined();
+    expect(real[HELMET].sockets).toEqual([MAJOR_SUPER, SUPER_FONT, E_HEAD]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(2);
+    expect(getItem).toHaveBeenCalledTimes(1);
+  });
+
+  test("a missing read followed by already-there replies cannot confirm an unobserved leftover", async () => {
+    getItem.mockRejectedValue(new Error("offline"));
+    insertSocketPlugFree.mockRejectedValue(new BungieHttpError(200, "Already there", 1679));
+    const pending = applyPlugTargets({ ...request, targets });
+    await vi.runAllTimersAsync();
+    expect((await pending).verificationError).toBeTruthy();
+  });
+
+  test("an ambiguous first insert invalidates earlier confirmation", async () => {
+    const item = { sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD].map(plugHash => ({ plugHash })), energy: { used: 4, capacity: 10 } };
+    insertSocketPlugFree.mockRejectedValue(new Error("lost response"));
+    const pending = applyPlugTargets({ ...request, targets, liveData: {
+      live: new Map(), known: { [HELMET]: item }, protectedPlugs: new Set(),
+    } });
+    await vi.runAllTimersAsync();
+    const out = await pending;
+    expect(out.items[HELMET].confirmed).toBeUndefined();
+    expect(out.verificationError).toBeTruthy();
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
+  });
+
+  test("matching but disabled mods cannot pass verification", async () => {
+    const item = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, E_HEAD] });
+    item.sockets.data.sockets[0].isEnabled = false;
+    getItem.mockResolvedValue({ Response: item });
+    expect((await applyPlugTargets({ ...request, targets })).verificationError).toContain("disabled");
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+  });
+
+  test("an unexpected live shader is preserved even when the stale client protected a different one", async () => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [700] } });
+    const out = await applyPlugTargets({ ...request, targets: { costs: {}, items: [{
+      kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 0, plug: 900, current: 800, protect: 800 }],
+    }] } });
+    expect(out.verificationError).toBeTruthy();
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+  });
+
+  test("replans fragments after an aspect exposes the desired one", async () => {
+    const before = itemResponse({ capacity: 0, sockets: [101, 91, 91] });
+    before.sockets.data.sockets[1].isVisible = false;
+    getItem.mockResolvedValue({ Response: before });
+    insertSocketPlugFree.mockResolvedValue({ Response: { item: itemResponse({ capacity: 0, sockets: [102, 201, 91] }) } });
+    const pending = applyPlugTargets({ ...request, targets: { costs: {}, items: [{
+      kind: "subclass", itemInstanceId: HELMET, groups: [
+        { kind: "aspect", start: 0, count: 1, desired: [102] },
+        { kind: "fragment", start: 1, count: 2, desired: [201], clearUnused: true, emptyHash: 91 },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).verificationError).toBeUndefined();
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
+  });
+});

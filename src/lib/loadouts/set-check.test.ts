@@ -140,7 +140,7 @@ describe("setCheckView: the Apply dialog's check", () => {
     expect(view({ result: read(true, exactPlans, false) })).toEqual({
       kind: "no-profile",
       plans: exactPlans,
-      checkAgain: false,
+      checkAgain: true,
     });
   });
 });

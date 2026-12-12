@@ -56,9 +56,18 @@ export async function snapshotAfterApply({
   if (remainingMs() < SNAPSHOT_BUDGET_MS - LOADOUT_ACTION_GAP_MS) return undefined;
 
   try {
-    await withThrottleRetry(() => snapshotLoadout(http, { ...snapshot, membershipType }));
-    return { ok: true };
+    let attempt = 0;
+    let started = Date.now();
+    await withThrottleRetry(async () => {
+      if (attempt++ && (isClosed() || await confirmStop())) throw new ApplyCancelledError();
+      if (remainingMs() < 1000) throw new Error("Out of time to save this slot");
+      started = Date.now();
+      return snapshotLoadout(http, { ...snapshot, membershipType });
+    });
+    const elapsedMs = Date.now() - started;
+    return { ok: true, ...(elapsedMs ? { elapsedMs } : {}) };
   } catch (err) {
+    if (err instanceof ApplyCancelledError) throw err;
     if (err instanceof BungieHttpError && err.status === 401) {
       return { ok: false, error: LOADOUT_REAUTH_MESSAGE, reauth: true };
     }
@@ -66,6 +75,7 @@ export async function snapshotAfterApply({
       ok: false,
       error: err instanceof Error ? err.message : "Bungie request failed",
       reauth: false,
+      ...(!(err instanceof BungieHttpError) || err.status >= 500 ? { unknown: true } : {}),
     };
   }
 }

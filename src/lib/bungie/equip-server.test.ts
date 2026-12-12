@@ -606,3 +606,31 @@ describe("stageAndEquip equip errors", () => {
     await assertion;
   });
 });
+
+describe("required set gear", () => {
+  const base = { http, membershipType: 3, membershipId: "m", characterId: TARGET, strict: true };
+  test.each([0, 2])("requires exactly one receipt per item, got %i", async count => {
+    equipItems.mockResolvedValue({ Response: { equipResults: Array(count).fill({ itemInstanceId: "helm", equipStatus: 1 }) } });
+    const results = await run({ ...base, items: [helm] });
+    expect(results).toMatchObject([{ itemInstanceId: "helm", ok: false, unknown: true }]);
+  });
+
+  test("stops before sending the incoming exotic if the old one could not be removed", async () => {
+    equipItems.mockResolvedValue({ Response: { equipResults: [{ itemInstanceId: "helm", equipStatus: 1640 }] } });
+    const results = await run({ ...base, items: [helm, { ...helm, itemInstanceId: "arms", isExotic: true }] });
+    expect(results.map(r => r.ok)).toEqual([false, false]);
+    expect(equipItems).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed final hop records the vault landing and never sends an equip", async () => {
+    transferItem.mockResolvedValueOnce({}).mockRejectedValueOnce(noRoom());
+    const results = await run({ ...base, items: [{ ...helm, location: "inventory", characterId: "other", postmaster: true }] });
+    expect(results).toMatchObject([{ ok: false, landed: { location: "vault" } }]);
+    expect(equipItems).not.toHaveBeenCalled();
+  });
+
+  test("withdraws from the vault first, then crosses characters", async () => {
+    await run({ ...base, items: [{ ...helm, location: "inventory", characterId: "other" }, { ...helm, itemInstanceId: "legs" }] });
+    expect(transferItem.mock.calls.map(([, body]) => body.itemId)).toEqual(["legs", "helm", "helm"]);
+  });
+});

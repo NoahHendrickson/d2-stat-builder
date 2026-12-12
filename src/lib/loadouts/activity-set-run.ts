@@ -19,7 +19,6 @@ import {
   holdSlotsSettling,
   recordSlotWrite,
   relabelInGameSlot,
-  settleSnapshot,
   slotSnapshotLanded,
 } from "./ingame-save";
 import {
@@ -32,7 +31,9 @@ import {
   type KnownSpots,
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
-import { checkActivitySet } from "./set-check";
+import { checkActivitySet, reusableCheck, withCheckDeadline, type SetCheck } from "./set-check";
+import { stageSet } from "./set-staging";
+import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
 import { canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
 import type { SavedLoadout } from "./types";
@@ -54,6 +55,7 @@ interface SetRunRequest {
   queryClient: QueryClient;
   /** When true, re-apply and re-snapshot every slot even if it already matches in-game. */
   forceAll: boolean;
+  preview?: SetCheck;
 }
 
 type RunnableSlot = Exclude<SetSlotPlan, { kind: "blocked" }>;
@@ -138,11 +140,16 @@ export async function runActivitySet(request: SetRunRequest): Promise<boolean> {
     slots,
     stopping: false,
   };
-  return (await runGearJob(job, (update) => run(request, slots, update))) === true;
+  try {
+    return (await runGearJob(job, (update) => run(request, slots, update))) === true;
+  } catch (error) {
+    toast.error("Stopped applying the set", error instanceof Error ? error.message : "Check your gear before trying again.");
+    return false;
+  }
 }
 
 async function run(
-  { set, loadouts, armory, refreshArmory, manifest, queryClient, forceAll }: SetRunRequest,
+  { set, loadouts, armory, refreshArmory, manifest, queryClient, forceAll, preview }: SetRunRequest,
   initialSlots: readonly SetSlotProgress[],
   update: (patch: Partial<SetRunJob>) => void,
 ): Promise<boolean> {
@@ -169,15 +176,43 @@ async function run(
     },
   });
 
-  const check = await checkActivitySet({ set, loadouts, armory, refreshArmory, manifest, forceAll });
+  const check = reusableCheck(preview, set, loadouts, manifest, armory)
+    ? forceAll ? { ...preview, plans: preview.plans.map(p => p.kind === "blocked" ? p : { ...p, kind: "apply" as const }) } : preview
+    : await withCheckDeadline(checkActivitySet({ set, loadouts, armory, refreshArmory, manifest, forceAll, queryClient }));
   if (!check.ok) {
     toast.error(`Couldn't run ${set.name}`, check.error);
     if (check.reauth) void handleSessionExpired(queryClient);
     return false;
   }
-  const { plans, character: initialCharacter } = check;
+  const { plans, character: initialCharacter, staging } = check;
+  const rank = { blocked: 0, exact: 1, "relabel-only": 2, apply: 3 };
+  const expanded = preview?.ok && (plans.some(p => {
+    if (p.kind === "blocked") return false;
+    const old = preview.plans.find(o => o.index === p.index);
+    return !old || old.kind === "blocked" || JSON.stringify(old.saved) !== JSON.stringify(p.saved) ||
+      (!forceAll && rank[p.kind] > rank[old.kind]) ||
+      JSON.stringify(p.identifiers) !== JSON.stringify(old.identifiers);
+  }) || JSON.stringify(staging?.room) !== JSON.stringify(preview.staging?.room));
+  if (!check.profileRead || !check.fresh || expanded || staging?.left.length) {
+    toast.warning("Check the set again", "The gear, slots or planned changes need a fresh preview.");
+    return false;
+  }
+  if (stopping) return false;
+  const reserved = staging?.reserved ?? [];
+  const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" ? [id] : []);
+  if (staging) {
+    if (staging.moves.length) update({ phase: "Moving gear and making room…" });
+    const staged = await stageSet(staging, queryClient, () => stopping);
+    if (staged.error) {
+      toast.warning("Stopped before saving slots", staged.error);
+      void refreshArmory();
+      return false;
+    }
+    known = staged.spots;
+    touchedGear = !!staging.moves.length;
+  }
   let baseArmory = check.armory;
-  let current = baseArmory;
+  let current = withKnownSpots(baseArmory, known);
 
   const toRelabel: RunnableSlot[] = [];
   const toApply: RunnableSlot[] = [];
@@ -225,6 +260,9 @@ async function run(
   const actionGap = createLoadoutActionGap();
   let stepPos = 0;
   let lastEquipFailure: string | undefined;
+  let interrupted = false;
+  let verified = false;
+  const started = Date.now();
 
   // Hold the character as settling while this run mutates slots so "Save as set" and
   // slot copying stay locked until the end-of-run re-read confirms with Bungie.
@@ -248,11 +286,15 @@ async function run(
         choice: { loadoutIndex: index, ...identifiers },
         queryClient,
       });
-      actionGap.mark();
+      actionGap.mark(relabel.ok ? relabel.elapsedMs : 0);
       if (relabel.ok) {
         settle(index, { status: "relabeled" });
       } else {
         settle(index, { status: "failed", reason: relabel.error });
+        if (relabel.unknown) {
+          interrupted = true;
+          break;
+        }
         if (relabel.reauth) {
           signedOut = true;
           break;
@@ -262,11 +304,16 @@ async function run(
 
     // Phase 2: full equip + plug + snapshot for slots that need gear/mod changes.
     for (const [i, { index, saved, identifiers }] of orderedApply.entries()) {
-      if (stopping || signedOut) break;
+      if (stopping || signedOut || interrupted) break;
       stepPos++;
       settle(index, { status: "active" });
       update({ position: stepPos, phase: undefined });
-      const character = current.characters.find((c) => c.id === set.characterId)!;
+      const character = current.characters.find((c) => c.id === set.characterId);
+      if (!character) {
+        interrupted = true;
+        settle(index, { status: "failed", reason: "Could not find the character" });
+        break;
+      }
       const pieceMap = new Map(current.pieces.map((p) => [p.instanceId, p]));
       const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
       const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
@@ -285,6 +332,7 @@ async function run(
         manifest,
         queryClient,
         quiet: true,
+        reserved, worn: worn(),
         snapshot: choice,
         known: knownSockets,
       });
@@ -298,7 +346,8 @@ async function run(
         cancelled = true;
         break;
       }
-      if (outcome?.unknown) {
+      if (outcome?.unknown || !outcome) {
+        interrupted = true;
         settle(index, { status: "failed", reason: `${saved.loadout.name} lost connection while applying` });
         break;
       }
@@ -309,13 +358,14 @@ async function run(
         update({ stopping: true });
       }
       let cleanSlot = false;
-      if (!outcome) {
-        settle(index, { status: "failed", reason: `${saved.loadout.name} couldn't be equipped` });
-      } else if (!fullyApplied(outcome)) {
-        settle(index, { status: "failed", reason: `${saved.loadout.name} didn't fully apply` });
+      if (!fullyApplied(outcome)) {
+        const error = outcome.verificationError ?? outcome.equip.find(r => !r.ok)?.message ?? outcome.plugs.find(r => !r.ok)?.message;
+        settle(index, { status: "failed", reason: error ?? `${saved.loadout.name} didn't fully apply` });
       } else {
-        const snapshot = await settleSnapshot(outcome, set.characterId, choice, queryClient);
-        actionGap.mark();
+        // A set never starts a separate snapshot after the stream. A missing
+        // receipt may mean cancellation, failed verification or a spent budget.
+        const snapshot = outcome.snapshot ?? { ok: false as const, error: "Snapshot was not confirmed", reauth: false };
+        actionGap.mark(snapshot.ok ? snapshot.elapsedMs : 0);
         if (snapshot.ok) {
           current = withKnownSockets(withKnownSpots(baseArmory, known), knownSockets, manifest);
           const updatedChar = current.characters.find((c) => c.id === set.characterId)!;
@@ -330,6 +380,10 @@ async function run(
           cleanSlot = true;
         } else {
           settle(index, { status: "failed", reason: snapshot.error });
+          if (snapshot.unknown) {
+            interrupted = true;
+            break;
+          }
           if (snapshot.reauth) {
             signedOut = true;
             break;
@@ -338,14 +392,16 @@ async function run(
       }
 
       const last = i === orderedApply.length - 1;
-      if (!cleanSlot && !last) {
-        baseArmory = await freshArmory(refreshArmory, 0, current);
-        known = new Map();
+      if (!cleanSlot) {
+        if (!last && !stopping) {
+          const fresh = await freshArmory(refreshArmory, 0, current);
+          if (!fresh.incomplete && fresh.characters.some(c => c.id === set.characterId)) baseArmory = fresh;
+        }
         // Bungie's own answers still hold when the slot reported where it left its items;
         // the profile just read can lag them. A slot that ended without saying (an error
         // mid-stream) may have changed any of them, so none are trusted.
         knownSockets = outcome?.items ? confirmedSockets(knownSockets) : new Map();
-        current = withKnownSockets(baseArmory, knownSockets, manifest);
+        current = withKnownSockets(withKnownSpots(baseArmory, known), knownSockets, manifest);
       }
     }
 
@@ -354,11 +410,15 @@ async function run(
     // equip it in one call when all its gear is still on the character, or fall back to
     // applying it without a snapshot if an earlier slot vaulted a piece.
     const lastWasSkipped = lastRunnable && lastRunnable.kind !== "apply";
-    if (!stopping && !cancelled && !signedOut && lastRunnable && lastWasSkipped) {
+    const halted = stopping || cancelled || interrupted;
+    if (halted && lastRunnable && !slots.some(s => s.index === lastRunnable.index && s.status === "updated")) {
+      lastEquipFailure = "Stopped before confirming the final loadout";
+    }
+    if (!halted && !signedOut && lastRunnable && lastWasSkipped && (touchedGear || !wearing(lastRunnable, current, set.characterId, manifest))) {
       const pieceMap = new Map(current.pieces.map((p) => [p.instanceId, p]));
       const weaponMap = new Map((current.weapons ?? []).map((w) => [w.instanceId, w]));
       const onCharacter = !offCharacterItem(lastRunnable.slot, set.characterId, pieceMap, weaponMap);
-      if (onCharacter) {
+      if (onCharacter && safeWholeSlot(lastRunnable, current, set.characterId)) {
         update({ phase: `Equipping slot ${lastRunnable.index + 1}…` });
         await actionGap.wait();
         if (!stopping) {
@@ -390,16 +450,28 @@ async function run(
           manifest,
           queryClient,
           quiet: true,
+          reserved, worn: worn(),
           known: knownSockets,
         });
-        if (!outcome || !fullyApplied(outcome)) {
+        if (!outcome || outcome.unknown || outcome.cancelled || !fullyApplied(outcome)) {
           lastEquipFailure = `Couldn't equip slot ${lastRunnable.index + 1}`;
         }
       }
     }
+    if (stopping && lastWasSkipped) lastEquipFailure = "Stopped before confirming the final loadout";
+    if (!signedOut && (attemptedWrite || touchedGear)) {
+      update({ phase: "Verifying with Bungie…", stop: undefined });
+      const expected = plans.filter((p): p is RunnableSlot => p.kind !== "blocked" &&
+        slots.some(s => s.index === p.index && (s.status === "updated" || s.status === "relabeled")));
+      const final = !halted && !stopping && !lastEquipFailure && touchedGear ? lastRunnable : undefined;
+      const report = await verifySet(queryClient, set.characterId, expected, check.armory, manifest, started, refreshArmory, final);
+      verified = !!final;
+      for (const { index, reason } of report.differences) settle(index, { status: "failed", reason });
+      if (!report.worn) lastEquipFailure = "Couldn't confirm the final loadout on your character";
+    }
   } finally {
     releaseSettling?.();
-    if (!signedOut && touchedGear) void refreshArmory();
+    if (!signedOut && touchedGear && !verified) void refreshArmory();
   }
 
   if (signedOut) return attemptedWrite;

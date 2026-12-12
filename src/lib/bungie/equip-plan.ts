@@ -64,7 +64,8 @@ export function planTransfers(
   targetCharacterId: string,
 ): TransferAction[] {
   const actions: TransferAction[] = [];
-  for (const item of items) {
+  // A withdrawal makes space for a cross-character transfer through a full vault.
+  for (const item of [...items].sort((a, b) => Number(b.location === "vault") - Number(a.location === "vault"))) {
     const base = { itemId: item.itemInstanceId, itemReferenceHash: item.itemHash };
     if (item.postmaster && item.characterId) {
       actions.push({ ...base, transferToVault: false, characterId: item.characterId, pull: true });
@@ -160,10 +161,11 @@ export function planSpares(
   pieces: Iterable<SparePiece>,
   items: EquipItemState[],
   targetCharacterId: string,
+  reserved: readonly string[] = [],
 ): SpareItems {
   const byId = new Map<string, SparePiece>();
   for (const p of pieces) byId.set(p.instanceId, p);
-  const staged = new Set(items.map((i) => i.itemInstanceId));
+  const staged = new Set([...reserved, ...items.map((i) => i.itemInstanceId)]);
   const spares: SpareItems = {};
   for (const item of items) {
     // A postmaster piece on the target still needs room: the pull lands in its slot.

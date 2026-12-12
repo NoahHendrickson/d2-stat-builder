@@ -14,7 +14,6 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "@/lib/loadouts/activity-sets";
 import {
   setCheckView,
-  withCheckDeadline,
   type SetCheck,
   type SetCheckState,
   type SetCheckView,
@@ -129,6 +128,8 @@ export function describeDifference(d: SlotDifference, manifest: Manifest): strin
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? `#${hash}`;
   const itemName = (item: string) => (item === "subclass" ? "Subclass" : item === "artifact" ? "Artifact" : item);
   switch (d.kind) {
+    case "problem":
+      return d.reason;
     case "empty":
       return "The slot is empty";
     case "dismantled":
@@ -150,8 +151,12 @@ export function describeDifference(d: SlotDifference, manifest: Manifest): strin
     case "protected-shader":
       return `${d.item} wears a shader that couldn't be put back`;
     case "plug": {
-      const has = d.current === undefined ? "nothing" : plugName(d.current);
-      const wants = d.wanted === undefined ? "leaves it empty" : `has ${plugName(d.wanted)}`;
+      const describe = (hash: number) => {
+        const cost = manifest.def("DestinyInventoryItemDefinition", hash)?.plug?.energyCost?.energyCost;
+        return cost ? `${plugName(hash)} (${cost} energy)` : plugName(hash);
+      };
+      const has = d.current === undefined ? "nothing" : describe(d.current);
+      const wants = d.wanted === undefined ? "leaves it empty" : `has ${describe(d.wanted)}`;
       return `${itemName(d.item)}: the slot has ${has}, the loadout ${wants}`;
     }
   }
@@ -172,9 +177,9 @@ function checkNotice(view: SetCheckView): ReactNode {
         </span>
       );
     case "stale":
-      return "Bungie sent an older copy of your slots, so they couldn't be compared and every slot would be saved. Check again in a few seconds.";
+      return "Bungie sent an older copy of your slots. Check again in a few seconds.";
     case "no-profile":
-      return "Checked your slots with the game just now, but Bungie didn't send your profile, so where your gear is comes from this page's copy.";
+      return "Bungie did not send your inventory. Check again before applying.";
     case "checked":
       return "Checked against the game just now.";
   }
@@ -212,6 +217,7 @@ function RunConfirmDialog({
   };
   const view = setCheckView(check);
   const checking = view.kind === "checking";
+  const staging = check.result?.ok && check.result.staging;
   const planByIndex = "plans" in view ? new Map(view.plans.map((p) => [p.index, p])) : undefined;
   const className = CLASS_NAMES[set.classType] ?? "character";
   return (
@@ -221,9 +227,9 @@ function RunConfirmDialog({
           <DialogTitle>Apply {set.name} to the game?</DialogTitle>
           <DialogDescription>
             Each loadout is equipped on your {className} and saved over its in-game slot. Slots
-            that already match are skipped and keep their saved weapons and fashion (checked
-            again when you start); for updated slots, unset weapons are saved as whatever you
-            have on. You&apos;ll end up wearing the last one.
+            that already match are skipped and keep their saved weapons and fashion. Updates save
+            your current weapons where unspecified. Gear may move through the vault. The last
+            available loadout goes on at the end.
           </DialogDescription>
         </DialogHeader>
         {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
@@ -243,9 +249,7 @@ function RunConfirmDialog({
                     ? PREVIEW_BADGE[plan.kind]
                     : undefined;
             const title = blocked
-              ? plan.name
-                ? `${plan.name} (${plan.reason})`
-                : plan.reason
+              ? plan.name ?? "Unavailable"
               : saved
                 ? saved.loadout.name
                 : "Deleted loadout (skipped)";
@@ -267,6 +271,10 @@ function RunConfirmDialog({
                     <span className={cn("shrink-0 text-xs", badge.className)}>{badge.text}</span>
                   )}
                 </div>
+                {plan && !blocked && plan.moves && <span className="ml-15 text-xs">Move {plan.moves.join(", ")}</span>}
+                {!forceAll && plan && !blocked && plan.notes?.map(note =>
+                  <span key={note} className="ml-15 text-xs text-muted-foreground">{note}</span>)}
+                {blocked && <span className="ml-15 text-xs text-warning">{plan.reason}</span>}
                 {differences.length > 0 && (
                   <ul className="text-muted-foreground ml-15 flex flex-col gap-0.5 text-xs leading-4">
                     {differences.slice(0, SHOWN_DIFFERENCES).map((d, i) => (
@@ -280,6 +288,8 @@ function RunConfirmDialog({
               </li>
             );
           })}
+          {staging && staging.room.map((move, i) => <li key={`move-${i}`} className="text-xs">Make room by moving {move}</li>)}
+          {staging && staging.left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name} — {item.reason}</li>)}
         </ol>
         <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
           {checkNotice(view)}
@@ -289,7 +299,7 @@ function RunConfirmDialog({
           <span>Re-save all slots (don&apos;t skip matching ones)</span>
         </label>
         <DialogFooter>
-          {view.checkAgain && (
+          {(view.checkAgain || !!(staging && staging.left.length)) && (
             <Button variant="outline" className="gap-1.5 sm:mr-auto" onClick={onCheckAgain} disabled={checking}>
               <HugeiconsIcon icon={RefreshIcon} className={cn(checking && "animate-spin")} aria-hidden />
               Check again
@@ -299,7 +309,7 @@ function RunConfirmDialog({
             Cancel
           </Button>
           <Button
-            disabled={checking}
+            disabled={view.kind !== "checked" || !!(staging && staging.left.length) || !view.plans.some(p => p.kind !== "blocked")}
             onClick={() => {
               const force = forceAll;
               setForceAll(false);
@@ -342,7 +352,7 @@ export function ActivitySetFooter({
   onSaveAttentionEnd: () => void;
   onSave: () => void;
   onDiscard: () => void;
-  onRun: (set: ActivitySet, forceAll: boolean) => void;
+  onRun: (set: ActivitySet, forceAll: boolean, preview?: SetCheck) => void;
   onStop: () => void;
   onMoveGear: (set: ActivitySet) => void;
   /** Re-reads the game and plans every slot of `set` (see checkActivitySet). */
@@ -356,7 +366,7 @@ export function ActivitySetFooter({
   // check: it rides in the variables so the dialog reads which button started the running
   // check from the same mutation (v5 swaps variables and clears data on each mutate()).
   const check = useMutation({
-    mutationFn: ({ set: s }: { set: ActivitySet; again: boolean }) => withCheckDeadline(onCheck(s)),
+    mutationFn: ({ set: s }: { set: ActivitySet; again: boolean }) => onCheck(s),
   });
 
   return (
@@ -428,7 +438,7 @@ export function ActivitySetFooter({
             onOpenChange={(next) => !next && setConfirming(false)}
             onConfirm={(forceAll) => {
               setConfirming(false);
-              onRun(set, forceAll);
+              onRun(set, forceAll, check.data);
             }}
           />
         </>

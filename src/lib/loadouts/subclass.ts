@@ -250,19 +250,32 @@ export function buildSubclassPlugGroups(
     { kind: "fragment", group: options.fragments, current: current.fragmentSockets },
   ];
   const groups: SubclassPlugGroup[] = [];
+  const capacityOf = (hashes: number[]) => hashes.reduce((sum, hash) =>
+    sum + (options.aspects.options.find(option => option.hash === hash)?.fragmentSlots ?? 0), 0);
+  let capacity = capacityOf(Object.values(current.aspectSockets)) || options.fragments.count;
   for (const { kind, group, current: cur } of specs) {
     const entries = Object.entries(socketOverrides).filter(
       ([i]) => Number(i) >= group.start && Number(i) < group.start + group.count,
     );
     if (!entries.length) continue;
+    const desired = selectedSubclassPlugs(carrier, group);
+    const clearUnused = entries.some(([, hash]) => hash === group.emptyHash);
+    if (kind === "aspect") {
+      // Open groups retain the later non-requested aspects (we replace lowest first).
+      const existing = Array.from({ length: group.count }, (_, i) => cur[group.start + i]);
+      const missing = desired.filter(hash => !existing.includes(hash));
+      const free = existing.filter(hash => !desired.includes(hash));
+      const retained = clearUnused ? [] : free.slice(missing.length);
+      capacity = capacityOf([...desired, ...retained]);
+    }
     groups.push({
       kind,
       start: group.start,
-      count: kind === "fragment" ? Math.min(group.count, subclassFragmentCapacity(carrier, options.aspects)) : group.count,
+      count: kind === "fragment" ? Math.min(group.count, capacity) : group.count,
       current: cur,
-      desired: selectedSubclassPlugs(carrier, group),
+      desired,
       emptyHash: group.emptyHash,
-      clearUnused: entries.some(([, hash]) => hash === group.emptyHash),
+      clearUnused,
     });
   }
   return groups;

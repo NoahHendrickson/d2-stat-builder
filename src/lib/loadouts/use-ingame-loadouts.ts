@@ -9,6 +9,7 @@ import {
   inGameLoadoutsKey,
   InGameLoadoutsError,
   isReadNewerThanWrite,
+  rememberRead,
 } from "./ingame-save";
 
 /**
@@ -25,7 +26,11 @@ export function useInGameLoadouts(characterId: string | undefined, enabled: bool
     queryFn: async () => {
       const fresh = await fetchInGameLoadouts(characterId!);
       const cached = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId));
-      if (cached && !isReadNewerThanWrite(characterId!, fresh)) return cached;
+      if (!isReadNewerThanWrite(characterId!, fresh) || (cached?.mintedAt ?? -Infinity) > (fresh.mintedAt ?? -Infinity)) {
+        if (cached) return cached;
+        throw new Error("Waiting for Bungie to update your slots");
+      }
+      rememberRead(characterId!, fresh);
       return fresh;
     },
     enabled: enabled && !!characterId,

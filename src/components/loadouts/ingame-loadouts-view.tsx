@@ -14,10 +14,9 @@ import { moveGear } from "@/lib/loadouts/gear-move";
 import { wantedGear } from "@/lib/loadouts/gear-move-plan";
 import {
   storeSlotsRead,
-  rereadInGameSlots,
   useSlotsSettling,
 } from "@/lib/loadouts/ingame-save";
-import { checkActivitySet } from "@/lib/loadouts/set-check";
+import { checkActivitySet, withCheckDeadline, type SetCheck } from "@/lib/loadouts/set-check";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import { CLASS_NAMES } from "@/lib/armory/stats";
@@ -102,7 +101,7 @@ export function InGameLoadoutsView({
   const assignment = selectedSlot && activeSet?.slots.find((s) => s.index === selectedSlot.index);
   const setLocked = !!activeSet && (setRun?.setId === activeSet.id || sets.saving);
 
-  const runSet = (set: ActivitySet, forceAll: boolean) =>
+  const runSet = (set: ActivitySet, forceAll: boolean, preview?: SetCheck) =>
     void runActivitySet({
       set,
       loadouts: sets.all,
@@ -111,13 +110,12 @@ export function InGameLoadoutsView({
       manifest,
       queryClient,
       forceAll,
-    }).then((wrote) => {
-      if (wrote) void rereadInGameSlots(queryClient, set.characterId);
+      preview,
     });
 
   /** Re-read the game for a set; the slots it read become the page's when they're newer. */
   const checkSet = async (set: ActivitySet) => {
-    const result = await checkActivitySet({ set, loadouts: sets.all, armory, refreshArmory, manifest });
+    const result = await withCheckDeadline(checkActivitySet({ set, loadouts: sets.all, armory, refreshArmory, manifest, queryClient }));
     if (!result.ok) {
       if (result.reauth) void handleSessionExpired(queryClient);
     } else {
