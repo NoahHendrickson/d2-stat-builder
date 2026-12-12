@@ -4,6 +4,7 @@
 // profile), run against Bungie one at a time, and the profile is refetched once the
 // queue drains. The ops stay laid over the profile until a fetch reflects them, because
 // Bungie's profile cache can hand back the old layout for a while after a move.
+import { runGearJob } from "../loadouts/gear-job";
 import { useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { toast, type PendingToast } from "@/lib/toast";
@@ -205,4 +206,10 @@ export function useMovePending(key: string): boolean {
     () => hasPending(key),
     () => false,
   );
+}
+
+/** A manual move owns a gear job. Set staging already owns the enclosing job. */
+export async function requestManagerMoves(...args: Parameters<typeof requestMoves>): Promise<MoveOutcome> {
+  return await runGearJob({ kind: "items" }, () => requestMoves(...args)) ??
+    { ok: false, title: "Move blocked", message: "Another gear action is running", done: 0 };
 }

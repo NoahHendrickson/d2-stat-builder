@@ -14,7 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-11",
     changes: [
-      "Loadouts: Apply in-game on an activity set checks your slots with Bungie first and shows which ones match and what differs in the rest.",
+      "Apply in-game shows which activity set slots match, moves missing gear, checks mod energy and verifies saved slots with Bungie.",
     ],
   },
   {

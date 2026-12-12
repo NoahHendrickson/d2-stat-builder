@@ -99,6 +99,7 @@ export interface SubclassPlugGroup {
   desired: number[];
   emptyHash?: number;
   clearUnused?: boolean;
+  unavailable?: number[];
 }
 
 export interface PlanInput {
@@ -157,6 +158,50 @@ export function planWithPriority(input: PlanInput, first: number[]): ApplyPlan {
   return planLoadoutPlugs({ ...input, placements });
 }
 
+function seatMod({ st, socket }: Seat, { hash, info }: Entry) {
+  st.taken.set(socket.index, `${info.name} → ${st.piece.name}`);
+  st.plugs.set(socket.index, hash);
+}
+
+type PieceStates = Map<string, PieceState>;
+
+function copySeats(states: PieceStates): PieceStates {
+  return new Map([...states].map(([id, st]) => [id, { ...st, plugs: new Map(st.plugs), taken: new Map(st.taken) }]));
+}
+
+/** Search on private copies. An infeasible or exhausted search leaves the greedy result intact. */
+function reseatMods(
+  pinned: PieceStates, movable: Entry[],
+  candidatesFor: (states: PieceStates, entry: Entry) => Seat[],
+  freeEnergy: (st: PieceState) => number,
+  unfilled: (socket: PlanSocket) => number | undefined,
+) {
+  const states = copySeats(pinned);
+  let budget = 4096;
+  const solve = (pending: Entry[]): boolean => {
+    if (!pending.length) return true;
+    if (--budget < 0) return false;
+    const choices = pending.map(entry => ({ entry, seats: candidatesFor(states, entry) }));
+    const { entry, seats } = choices.sort((a, b) =>
+      a.seats.length - b.seats.length || b.entry.info.cost - a.entry.info.cost)[0];
+    const rest = pending.filter(m => m !== entry);
+    const rank = ({ socket }: Seat) => socket.current === entry.hash ? 0 : unfilled(socket) !== socket.current ? 1 : 2;
+    const seen = new Set<string>();
+    for (const seat of seats.sort((a, b) => rank(a) - rank(b) || freeEnergy(b.st) - freeEnergy(a.st))) {
+      const { st, socket } = seat;
+      const key = [st.piece.instanceId, socket.current, ...rest.map(m => socket.accepts?.has(m.hash) ?? true)].join("/");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      seatMod(seat, entry);
+      if (solve(rest)) return true;
+      st.taken.delete(socket.index);
+      st.plugs.set(socket.index, unfilled(socket));
+    }
+    return false;
+  };
+  return solve(movable) ? states : undefined;
+}
+
 export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
   const { plugInfo } = input;
   const plugs: PlugAction[] = [];
@@ -167,7 +212,7 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
 
   // Every socket starts at the plug it ends with if the loadout doesn't fill it.
   const unfilled = (s: PlanSocket) => (clearsLeftover(s.current, s.empty, cost) ? s.empty : s.current);
-  const states = new Map<string, PieceState>();
+  let states = new Map<string, PieceState>();
   for (const piece of input.pieces) {
     states.set(piece.instanceId, {
       piece,
@@ -211,10 +256,9 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
     if (i >= 0) remaining.splice(i, 1);
   };
   /** Seat a mod still to place: it leaves the list and the socket is spoken for. */
-  const claim = ({ st, socket }: Seat, { hash, info }: Entry) => {
-    takeRemaining(hash);
-    st.taken.set(socket.index, `${info.name} → ${st.piece.name}`);
-    st.plugs.set(socket.index, hash);
+  const claim = (seat: Seat, entry: Entry) => {
+    takeRemaining(entry.hash);
+    seatMod(seat, entry);
   };
 
   // --- Pass 1: explicit placements — the user's picks in the mod picker, and a build's
@@ -316,6 +360,9 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
   }
   for (const m of tunings.keys()) if (modFree[m]) skip(tunings[m]);
 
+  const movable = [...remaining];
+  const pinned = copySeats(states);
+  const before = { skipped: skipped.length, unplaced: unplaced.length };
   // --- Pass 3: lock in mods already sitting in a matching socket, while they still fit
   // (explicit placements may have spent the energy); the rest fall through to pass 4.
   for (const entry of [...remaining]) {
@@ -332,7 +379,7 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
 
   // --- Pass 4: auto-place the rest, most-constrained first (fewest candidate
   // sockets), then costliest; each onto the piece with the most free energy.
-  const candidatesFor = (hash: number, info: PlugInfo) => {
+  const candidatesFor = (states: PieceStates, { hash, info }: Entry) => {
     const out: Seat[] = [];
     for (const st of states.values()) {
       for (const socket of st.piece.sockets) {
@@ -343,7 +390,7 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
   };
   while (remaining.length > 0) {
     const ranked = remaining
-      .map((entry) => ({ entry, candidates: candidatesFor(entry.hash, entry.info) }))
+      .map((entry) => ({ entry, candidates: candidatesFor(states, entry) }))
       .sort((a, b) => a.candidates.length - b.candidates.length || b.entry.info.cost - a.entry.info.cost);
     const { entry, candidates } = ranked[0];
     if (candidates.length === 0) {
@@ -352,6 +399,18 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
     }
     candidates.sort((a, b) => freeEnergy(b.st) - freeEnergy(a.st));
     claim(candidates[0], entry);
+  }
+
+  // A cheap in-place assignment can strand a slot-specific mod. Only on a miss,
+  // reconsider every movable seat together, keeping pins and tuning fixed. Bound
+  // the work for infeasible imports (the editor also runs this on every change).
+  if (unplaced.length > before.unplaced) {
+    const solution = reseatMods(pinned, movable, candidatesFor, freeEnergy, unfilled);
+    if (solution) {
+      states = solution;
+      skipped.length = before.skipped;
+      unplaced.length = before.unplaced;
+    }
   }
 
   // --- Armor actions: diff each socket's current plug against the plan's.
@@ -449,11 +508,11 @@ export function planSubclassGroups(
   const skipped: string[] = [];
   for (const group of sc.groups) {
     const desired = [...new Set(group.desired)];
-    const indices = Array.from({ length: group.count }, (_, i) => group.start + i);
+    const indices = Array.from({ length: group.count }, (_, i) => group.start + i).filter(i => !group.unavailable?.includes(i));
     const present = new Set(indices.map((i) => group.current[i]).filter(Boolean));
     const free = indices.filter((i) => {
       const cur = group.current[i];
-      return !cur || !desired.includes(cur);
+      return !cur || !desired.includes(cur) || indices.find(j => group.current[j] === cur) !== i;
     });
     for (const hash of desired) {
       const name = plugInfo(hash)?.name ?? `${GROUP_LABEL[group.kind]} #${hash}`;

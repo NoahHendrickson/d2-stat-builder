@@ -2,113 +2,23 @@
 // builders (fed the page's possibly stale profile), then the server's live plan,
 // inserts, and checks, against a fake Bungie that holds the real sockets and enforces
 // armor energy the way Bungie does.
-import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { HttpClient } from "bungie-api-ts/http";
+import {
+  getItem, insertSocketPlugFree, E_GEN, E_HEAD, E_CLASS, MINOR_SUPER,
+  MAJOR_SUPER, SUPER_FONT, POWERFUL_ATTRACTION, CLASS_FONT, plugInfo,
+  HELMET, CLOAK, CHARACTER, type Gear, clone,
+  planPieces, fakeBungie, http,
+} from "./apply-plugs-fixtures";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
-import type { PlanPiece, PlanSocket, PlugInfo } from "../loadouts/apply-plan";
 import type { ItemResult } from "./equip-server";
 
-const getItem = vi.fn();
-const insertSocketPlugFree = vi.fn();
-vi.mock("bungie-api-ts/destiny2", () => ({
-  getItem: (...args: unknown[]) => getItem(...args),
-  insertSocketPlugFree: (...args: unknown[]) => insertSocketPlugFree(...args),
-  transferItem: vi.fn(),
-  equipItems: vi.fn(),
-  getCharacter: vi.fn(),
-  pullFromPostmaster: vi.fn(),
-}));
 const { applyPlugTargets, readApplyLiveData, summarize, withKnown, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
   await import("./apply-plugs-server");
 const { ApplyCancelledError } = await import("./equip-server");
 const { planLoadoutPlugs } = await import("../loadouts/apply-plan");
 const { armorTargets, plugCosts } = await import("../loadouts/apply-targets");
 const { knownFor, socketsAfterApply } = await import("../loadouts/known-moves");
-
-// Hashes are made up; names and costs are the real mods'.
-const E_GEN = 1, E_HEAD = 2, E_CLASS = 3;
-const MINOR_SUPER = 10, MAJOR_SUPER = 11, SUPER_FONT = 20, POWERFUL_ATTRACTION = 30, CLASS_FONT = 31;
-const INFO: Record<number, PlugInfo> = {
-  [MINOR_SUPER]: { kind: "general", name: "Minor Super Mod", cost: 1 },
-  [MAJOR_SUPER]: { kind: "general", name: "Super Mod", cost: 3 },
-  [SUPER_FONT]: { kind: "other", name: "Super Font", cost: 3 },
-  [POWERFUL_ATTRACTION]: { kind: "other", name: "Powerful Attraction", cost: 2 },
-  [CLASS_FONT]: { kind: "other", name: "Class Font", cost: 3 },
-};
-const plugInfo = (h: number) => INFO[h];
-const cost = (h: number | undefined) => (h === undefined ? 0 : (INFO[h]?.cost ?? 0));
-
-const HELMET = "101";
-const CLOAK = "105";
-const CHARACTER = "2305843009200000000";
-/** Per piece: [general socket, three slot sockets] — the Armor 3.0 layout. */
-type Gear = Record<string, { capacity: number; sockets: number[] }>;
-const SLOT: Record<string, { empty: number; accepts: number[] }> = {
-  [HELMET]: { empty: E_HEAD, accepts: [SUPER_FONT] },
-  [CLOAK]: { empty: E_CLASS, accepts: [POWERFUL_ATTRACTION, CLASS_FONT] },
-};
-const used = (sockets: number[]) => sockets.reduce((n, h) => n + cost(h), 0);
-const clone = (g: Gear): Gear => structuredClone(g);
-
-/** What the client planner sees: the page's copy of the profile. */
-function planPieces(snapshot: Gear): PlanPiece[] {
-  return Object.entries(snapshot).map(([id, p]) => {
-    const slot = SLOT[id];
-    const sockets: PlanSocket[] = p.sockets.map((current, index) =>
-      index === 0
-        ? { index, kind: "general", current, empty: E_GEN, accepts: new Set([E_GEN, MINOR_SUPER, MAJOR_SUPER]) }
-        : { index, kind: "other", current, empty: slot.empty, accepts: new Set([slot.empty, ...slot.accepts]) },
-    );
-    return { instanceId: id, name: id, sockets, energy: { capacity: p.capacity, used: used(p.sockets) } };
-  });
-}
-
-/** Worn by CHARACTER unless `worn` is false (taken off in-game, still on the character). */
-const itemResponse = (p: Gear[string], worn = true) => ({
-  characterId: CHARACTER,
-  sockets: { data: { sockets: p.sockets.map((plugHash) => ({ plugHash, isEnabled: true, isVisible: true })) } },
-  instance: { data: { isEquipped: worn, energy: { energyCapacity: p.capacity, energyUsed: used(p.sockets) } } },
-});
-
-/**
- * Bungie, holding the real sockets. `drop` makes an insert answer success without the
- * plug going in (as many times as its count says); `bareResponses` leaves the item out
- * of insert answers, so only a re-read can tell what stuck. Pieces in `takenOff` are
- * on the character but not equipped. With `lagged`, GetItem answers from that copy
- * instead, as Bungie's does for a few seconds after an insert; insert answers stay live.
- */
-function fakeBungie(
-  real: Gear,
-  {
-    drop = new Map<string, number>(),
-    bareResponses = false,
-    takenOff = new Set<string>(),
-    lagged,
-  }: { drop?: Map<string, number>; bareResponses?: boolean; takenOff?: Set<string>; lagged?: Gear } = {},
-) {
-  getItem.mockImplementation(async (_http: HttpClient, req: { itemInstanceId: string }) => {
-    const p = (lagged ?? real)[req.itemInstanceId];
-    if (!p) throw new BungieHttpError(200, "DestinyItemNotFound", 1623);
-    return { Response: itemResponse(p, !takenOff.has(req.itemInstanceId)), ErrorCode: 1 };
-  });
-  insertSocketPlugFree.mockImplementation(
-    async (_http: HttpClient, req: { itemId: string; plug: { socketIndex: number; plugItemHash: number } }) => {
-      const p = real[req.itemId];
-      const { socketIndex: i, plugItemHash: h } = req.plug;
-      if (p.sockets[i] === h) throw new BungieHttpError(200, "DestinySocketAlreadyHasPlug", 1679);
-      if (used(p.sockets) - cost(p.sockets[i]) + cost(h) > p.capacity) {
-        throw new BungieHttpError(200, "DestinyFailedPlugInsertionRules", 1676);
-      }
-      const key = `${req.itemId}:${i}:${h}`;
-      const drops = drop.get(key) ?? 0;
-      if (drops > 0) drop.set(key, drops - 1);
-      else p.sockets[i] = h;
-      return { Response: bareResponses ? {} : { item: itemResponse(p) }, ErrorCode: 1 };
-    },
-  );
-}
-
-const http = (() => Promise.resolve({})) as unknown as HttpClient;
 
 /** Plan on the client from `snapshot`, then run the server half against `real`. */
 async function apply(
@@ -932,4 +842,22 @@ describe("a slot planned right after another slot changed the same piece", () =>
       [3, 1678, false],
     ]);
   });
+});
+
+test.each([undefined, 800])("ordinary fashion retries a dropped insert with client shader %s", async current => {
+  vi.useFakeTimers();
+  try {
+    const real = { [HELMET]: { capacity: 10, sockets: [700] } };
+    fakeBungie(real, { drop: new Map([[`${HELMET}:0:900`, 1]]) });
+    const pending = applyPlugTargets({ http, membershipType: 3, membershipId: "123", characterId: CHARACTER,
+      equip: [], targets: { costs: {}, items: [{
+        kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 0, plug: 900, current }],
+      }] } });
+    await vi.runAllTimersAsync();
+    const { outcomes } = await pending;
+    expect(outcomes[0]).toMatchObject({ retried: true, result: { ok: true } });
+    expect(real[HELMET].sockets[0]).toBe(900);
+  } finally {
+    vi.useRealTimers();
+  }
 });

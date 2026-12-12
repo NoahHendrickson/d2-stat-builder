@@ -134,6 +134,24 @@ function replayTotalCost<T>(
   return total;
 }
 
+function sameManagedSockets(entries: readonly OrderableSlot<unknown>[]): boolean {
+  // An omitted cosmetic, zero-cost mod or perk inherits the previous version
+  // of the same item. Reorder only if all uses control the same sockets.
+  const managed = new Map<string, string>();
+  for (const { gearIds, targets } of entries) {
+    for (const id of gearIds) {
+      const scope = targets.items.filter(t => t.itemInstanceId === id).flatMap(t =>
+        t.kind === "subclass"
+          ? t.groups.map(g => [g.start, g.count, g.clearUnused, ...(!g.clearUnused && g.desired.length < g.count ? g.desired : [])].join("/"))
+          : t.sockets.flatMap(s => s.plug === undefined ? [] : [String(s.index)])
+      ).sort().join(",");
+      if (managed.has(id) && managed.get(id) !== scope) return false;
+      managed.set(id, scope);
+    }
+  }
+  return true;
+}
+
 /**
  * Reordering is only safe when every loadout being applied specifies all 3 weapon slots,
  * a subclass owned by `character`, and an artifact owned by `character` — otherwise
@@ -169,6 +187,8 @@ export function orderSlots<T>(
 ): T[] {
   const n = entries.length;
   if (n <= 1) return entries.map((e) => e.item);
+
+  if (!sameManagedSockets(entries)) return entries.map(e => e.item);
 
   const validPin = pinEndIndex !== undefined && pinEndIndex >= 0 && pinEndIndex < n ? pinEndIndex : undefined;
   const naturalOrder = Array.from({ length: n }, (_, i) => i);

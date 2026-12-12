@@ -1,3 +1,4 @@
+import { setSlotPolicy } from "../loadouts/apply-policy";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { HttpClient } from "bungie-api-ts/http";
 import { BungieHttpError } from "./http";
@@ -22,6 +23,7 @@ const {
   PLUG_SPACING_MS,
   PLUG_THROTTLED_REST_MS,
   insertPlugs,
+  plugInserter,
   stageAndEquip,
 } = await import("./equip-server");
 
@@ -453,6 +455,15 @@ describe("insertPlugs spacing", () => {
     expect(results.every((r) => r.ok)).toBe(true);
   });
 
+  test("a throttle that exhausts the deadline is a known refusal", async () => {
+    insertSocketPlugFree.mockRejectedValue(new BungieHttpError(200, "raw", 1672));
+    const insert = plugInserter({ http, membershipType: 3, characterId: TARGET, deadline: Date.now() + 500 });
+    const pending = insert(plugsOf(1)[0]);
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual({ ok: false, message: expect.stringMatching(/ran out of time/) });
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
+  });
+
   test("past the deadline the rest are reported, not attempted", async () => {
     const { starts, results } = await run(4, [], Date.now() + 1000);
     expect(starts).toEqual([0, PLUG_SPACING_MS]);
@@ -604,5 +615,33 @@ describe("stageAndEquip equip errors", () => {
     const assertion = expect(p).rejects.toMatchObject({ status: 401 });
     await vi.runAllTimersAsync();
     await assertion;
+  });
+});
+
+describe("required set gear", () => {
+  const base = { http, membershipType: 3, membershipId: "m", characterId: TARGET, policy: setSlotPolicy() };
+  test.each([0, 2])("requires exactly one receipt per item, got %i", async count => {
+    equipItems.mockResolvedValue({ Response: { equipResults: Array(count).fill({ itemInstanceId: "helm", equipStatus: 1 }) } });
+    const results = await run({ ...base, items: [helm] });
+    expect(results).toMatchObject([{ itemInstanceId: "helm", ok: false, unknown: true }]);
+  });
+
+  test("stops before sending the incoming exotic if the old one could not be removed", async () => {
+    equipItems.mockResolvedValue({ Response: { equipResults: [{ itemInstanceId: "helm", equipStatus: 1640 }] } });
+    const results = await run({ ...base, items: [helm, { ...helm, itemInstanceId: "arms", isExotic: true }] });
+    expect(results.map(r => r.ok)).toEqual([false, false]);
+    expect(equipItems).toHaveBeenCalledTimes(1);
+  });
+
+  test("a failed final hop records the vault landing and never sends an equip", async () => {
+    transferItem.mockResolvedValueOnce({}).mockRejectedValueOnce(noRoom());
+    const results = await run({ ...base, items: [{ ...helm, location: "inventory", characterId: "other", postmaster: true }] });
+    expect(results).toMatchObject([{ ok: false, landed: { location: "vault" } }]);
+    expect(equipItems).not.toHaveBeenCalled();
+  });
+
+  test("withdraws from the vault first, then crosses characters", async () => {
+    await run({ ...base, items: [{ ...helm, location: "inventory", characterId: "other" }, { ...helm, itemInstanceId: "legs" }] });
+    expect(transferItem.mock.calls.map(([, body]) => body.itemId)).toEqual(["legs", "helm", "helm"]);
   });
 });

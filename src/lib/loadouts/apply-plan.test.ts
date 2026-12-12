@@ -1,3 +1,4 @@
+import { planPiecesFromArmor } from "./plan-pieces";
 import { test, expect, describe } from "vitest";
 import { planLoadoutPlugs as plan, planWithPriority, type PlanInput, type PlanPiece, type PlanSocket, type PlugInfo } from "./apply-plan";
 import { clearsLeftover } from "./energy";
@@ -609,4 +610,25 @@ describe("planWithPriority", () => {
     expect(result.assigned).toEqual({ p: { 1: 101, 11: 314 } });
     expect(result.unplaced.map((u) => u.hash)).toEqual([601]);
   });
+});
+
+test("roll and kind allow tuning and artifice even when plug sets are trimmed", () => {
+  const pieces = planPiecesFromArmor([{
+    instanceId: "p", name: "Helmet", tunedStat: 1,
+    armorSockets: [
+      { index: 4, kind: "tuning", plugHash: 300, plugSetHash: 700 },
+      { index: 5, kind: "artifice", plugHash: 9010, plugSetHash: 701 },
+    ],
+  } as never], { def: () => undefined } as never);
+  expect(plan({ pieces, modHashes: [311, 401], plugInfo }).assigned).toEqual({ p: { 4: 311, 5: 401 } });
+});
+
+test("failed reseating retains the greedy result and every pin", () => {
+  const pieces: PlanPiece[] = [{ instanceId: "p", name: "Helmet", energy: { used: 0, capacity: 6 }, sockets: [
+    { index: 0, kind: "general", current: EMPTY_GENERAL, empty: EMPTY_GENERAL },
+    { index: 1, kind: "other", current: EMPTY_HELMET, empty: EMPTY_HELMET, accepts: new Set([601]) },
+  ] }];
+  const result = plan({ pieces, modHashes: [101, 601], placements: { p: { 0: 101 } }, plugInfo });
+  expect(result.assigned).toEqual({ p: { 0: 101 } });
+  expect(result.unplaced.map(m => m.hash)).toEqual([601]);
 });

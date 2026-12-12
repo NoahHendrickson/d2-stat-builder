@@ -8,7 +8,7 @@ import { CLASS_NAMES } from "@/lib/armory/stats";
 import { currentCharacter, type InventoryItem, type ManagerInventory } from "@/lib/inventory/build";
 import { requestLock } from "@/lib/inventory/lock-queue";
 import { annotationsStore } from "@/lib/inventory/annotations";
-import { recentlyMoved, requestMoves } from "@/lib/inventory/move-queue";
+import { recentlyMoved, requestManagerMoves } from "@/lib/inventory/move-queue";
 import { planSmartMove, type MoveStep, type SmartPlan } from "@/lib/inventory/smart-moves";
 import { toast, type PendingToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
@@ -131,7 +131,7 @@ export function ManagerView({
   const actions = useMemo<ManagerActions>(() => {
     /** Queue a plan, naming where it goes in its toast. */
     const run = (steps: readonly MoveStep[], notify?: PendingToast | false) =>
-      requestMoves(
+      requestManagerMoves(
         steps,
         { queryClient, membershipId },
         { where: landingName(latest.current, steps[steps.length - 1]?.to), notify },

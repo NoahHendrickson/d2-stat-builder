@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
-import { leftNotes, planGearMoves, roomNotes, wantedGear } from "./gear-move-plan";
+import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
 
 const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   key,
@@ -136,6 +136,17 @@ describe("planGearMoves", () => {
     expect(plan(i, ["new", "helm"])).toEqual({ steps: ["helm->H", "h0->vault", "new->H"], left: [] });
   });
 
+  test("ten set items can use the equipped slot without vaulting a match", () => {
+    const i = inv([character("H", 1, {
+      inventory: kinetic(guns("h", 9)), equipped: { [BUCKETS.kinetic]: gun("old") },
+    })], [gun("last")]);
+    const gear = [...guns("h", 9), gun("last")];
+    const result = planGearMoves(i, gear, "H", { annotations: {} }, true);
+    expect(result.left).toEqual([]);
+    expect(result.moves[0].steps.map(s => s.item.key)).toEqual(["h0", "old", "last"]);
+    expect(result.moves[0].steps[0].to).toMatchObject({ equipped: true });
+  });
+
   test("a full vault with nowhere to ease it says so", () => {
     const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new")], 1);
     expect(plan(i, ["new"])).toEqual({
@@ -176,4 +187,15 @@ test("notes group items by reason and count past the first few", () => {
   expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }])).toEqual([
     "Sent to the vault to make room: old",
   ]);
+});
+
+test("the make-room list excludes the requested item's own transfer hops", () => {
+  const item = gun("required");
+  const spare = gun("spare");
+  const place = { kind: "character" as const, characterId: "A", equipped: false };
+  const displace = { item: spare, place, to: { kind: "vault" as const } };
+  expect(roomMoves([{ item, steps: [
+    displace, { item, place, to: { kind: "vault" } },
+    { item, place: { kind: "vault" }, to: { kind: "character", characterId: "B" } },
+  ] }])).toEqual([displace]);
 });

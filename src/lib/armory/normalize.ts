@@ -59,6 +59,7 @@ export interface ArmorSocket {
   category: string;
   /** Currently socketed plug. */
   plugHash?: number;
+  disabled?: boolean;
   /** DestinyPlugSetDefinition listing the mods that fit here, from the item definition. */
   plugSetHash?: number;
   /** The socket's "Empty … Socket" plug (its definition's initial item) — not a pickable mod. */
@@ -118,6 +119,8 @@ export interface ArmorPiece {
   postmaster?: boolean;
   /** Every writable mod socket (for the mod picker + applying loadouts). */
   armorSockets?: ArmorSocket[];
+  /** Enabled mod sockets Bungie returned without a plug. */
+  unreadableModSockets?: number[];
   /**
    * The ornament and shader sockets, with what the piece wears now. Kept apart from
    * `armorSockets`: cosmetics cost no energy and never take part in mod placement.
@@ -377,18 +380,24 @@ function findArmorSockets(
   },
   profile: DestinyProfileResponse,
   manifest: Manifest,
-): ArmorSocket[] | undefined {
+): Pick<ArmorPiece, "armorSockets" | "unreadableModSockets"> {
   const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets;
-  if (!sockets) return undefined;
+  if (!sockets) return {};
   const out: ArmorSocket[] = [];
-  sockets.forEach((socket, i) => {
-    if (!socket.plugHash) return;
-    const cat = manifest.def("DestinyInventoryItemDefinition", socket.plugHash)?.plug
+  const unreadable: number[] = [];
+  const entries = def.sockets?.socketEntries;
+  for (let i = 0; i < sockets.length; i++) {
+    const socket = sockets[i];
+    const entry = entries?.[i];
+    const cat = manifest.def("DestinyInventoryItemDefinition", socket?.plugHash || entry?.singleInitialItemHash)?.plug
       ?.plugCategoryIdentifier;
-    if (!cat) return;
+    if (!cat) continue;
     const kind = plugKindForCategory(cat);
-    if (!kind) return;
-    const entry = def.sockets?.socketEntries?.[i];
+    if (!kind) continue;
+    if (!socket?.plugHash) {
+      if (socket?.isEnabled && socket.isVisible !== false && (kind === "general" || kind === "other")) unreadable.push(i);
+      continue;
+    }
     const plugSetHash = entry?.reusablePlugSetHash || entry?.randomizedPlugSetHash || undefined;
     const emptyPlugHash = entry?.singleInitialItemHash || undefined;
     out.push({
@@ -396,11 +405,12 @@ function findArmorSockets(
       kind,
       category: cat,
       plugHash: socket.plugHash,
+      ...(socket.isEnabled === false || socket.isVisible === false ? { disabled: true } : {}),
       ...(plugSetHash ? { plugSetHash } : {}),
       ...(emptyPlugHash ? { emptyPlugHash } : {}),
     });
-  });
-  return out;
+  }
+  return { armorSockets: out, ...(unreadable.length ? { unreadableModSockets: unreadable } : {}) };
 }
 
 /**
@@ -639,7 +649,7 @@ function buildPiece(
     ...(item.bucketHash === POSTMASTER_BUCKET ? { postmaster: true } : {}),
     ...(watermark ? { watermark } : {}),
     ...(legacyRaid ? { legacyRaid } : {}),
-    ...(armorSockets ? { armorSockets } : {}),
+    ...armorSockets,
     ...(cosmeticSockets ? { cosmeticSockets } : {}),
     ...(energy ? { energy } : {}),
     ...(masterwork ? { masterwork } : {}),

@@ -15,21 +15,25 @@ const CLOCK_SLACK_MS = 2000;
  * Resolves to the newest armory read, or undefined when every read failed (a failed
  * refetch's cached data doesn't count).
  */
-export async function rereadProfile(
+export async function rereadProfileResult(
   refresh: () => Promise<RefreshResult>,
   since: number,
-): Promise<Armory | undefined> {
-  let latest: Armory | undefined;
+) {
+  let latest: { data: Armory; receivedAt: number; mintedAt?: number } | undefined;
   for (let i = 0; i < FRESH_PROFILE_TRIES; i++) {
     const result = await refresh().catch(() => undefined);
     // A failed refetch still hands back the cached profile: only a successful one is a read.
     if (result?.isSuccess && result.data) {
-      latest = result.data;
+      latest = { data: result.data, receivedAt: Date.now(), mintedAt: result.mintedAt };
       if ((result.mintedAt ?? NaN) >= since - CLOCK_SLACK_MS) return latest;
     }
     if (i < FRESH_PROFILE_TRIES - 1) await sleep(FRESH_PROFILE_WAIT_MS);
   }
   return latest;
+}
+
+export async function rereadProfile(refresh: () => Promise<RefreshResult>, since: number) {
+  return (await rereadProfileResult(refresh, since))?.data;
 }
 
 /** rereadProfile's armory, or `fallback` when every read failed. */

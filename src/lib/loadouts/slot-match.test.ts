@@ -1,4 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { verifySet, wearing } from "./set-verification";
+import { planSetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
 import type { ArmorPiece } from "../armory/normalize";
 import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics";
@@ -273,11 +276,12 @@ describe("classifySlotMatch", () => {
     expect(classify(matchingSlot(), makeLoadout({ withWeapon: false }))).toBe("exact");
   });
 
-  test("returns apply for empty slot or dismantled item", () => {
+  test("an empty slot needs apply, a dismantled unspecified weapon does not", () => {
     expect(classify(matchingSlot({ empty: true, items: [] }), makeLoadout())).toBe("apply");
     const dismantled = matchingSlot();
     dismantled.items[5] = { itemInstanceId: "gone-gun", plugs: {} };
-    expect(classify(dismantled, makeLoadout())).toBe("apply");
+    expect(classify(dismantled, makeLoadout())).toBe("exact");
+    expect(classify(dismantled, makeLoadout({ withWeapon: true }))).toBe("apply");
   });
 
   test("returns apply when a stray energy-costing leftover mod sits in an unfilled armor socket", () => {
@@ -325,11 +329,11 @@ describe("classifySlotMatch", () => {
     expect(classify(matchingSlot(), makeLoadout({ withFashion: true }), labels, withUnowned)).toBe("apply");
   });
 
-  test("returns apply when any item saved in the slot is in the vault or on another character", () => {
+  test("a required piece in the vault needs a move, not a new snapshot", () => {
     const vaulted = pieces.map((p, i) =>
       i === 0 ? ({ ...p, location: "vault", characterId: undefined } as ArmorPiece) : p,
     );
-    expect(classify(matchingSlot(), makeLoadout(), labels, vaulted)).toBe("apply");
+    expect(classify(matchingSlot(), makeLoadout(), labels, vaulted)).toBe("exact");
   });
 });
 
@@ -455,5 +459,101 @@ describe("planSetSlots after a reorder", () => {
   test("once the game holds the new order, every slot matches", () => {
     const applied = [{ ...havocSlot, index: 0 }, matchingSlot({ index: 1 }), slots[2]];
     expect(plan(withSlotMoved(set, 0, 1, (s) => s.labels), applied).map((p) => p.kind)).toEqual(["exact", "exact", "exact"]);
+  });
+});
+
+describe("strict saved contents", () => {
+  test("9/10 helmet must move an unpinned stat to fit the third helmet mod", () => {
+    const armor = pieces.map((p, i) => ({
+      ...p,
+      armorSockets: i ? p.armorSockets!.slice(0, 1) : [...p.armorSockets!, { ...p.armorSockets![2], index: 3 }],
+    }));
+    const saved = makeLoadout({ pinned: false, mods: [MOD_STAT_3, MOD_FONT_3, MOD_FONT_3, MOD_FONT_3] });
+    const slot = matchingSlot();
+    Object.assign(slot.items[0].plugs!, { 2: MOD_FONT_3, 3: E_SLOT });
+    expect(classify(slot, saved, labels, armor)).toBe("apply");
+    Object.assign(slot.items[0].plugs!, { 0: E_GEN, 3: MOD_FONT_3 });
+    slot.items[1].plugs![0] = MOD_STAT_3;
+    expect(classify(slot, saved, labels, armor)).toBe("exact");
+  });
+
+  test("a pinned mod cannot move silently to a piece with more energy", () => {
+    const armor = pieces.map((p, i) => i ? p : { ...p, energy: { capacity: 3, used: 0 } });
+    const slot = matchingSlot();
+    slot.items[0].plugs![0] = E_GEN;
+    slot.items[1].plugs![0] = MOD_STAT_3;
+    expect(classify(slot, makeLoadout(), labels, armor)).toBe("apply");
+  });
+
+  test("an explicit fragment clear requires a recorded empty", () => {
+    const saved = makeLoadout();
+    saved.loadout.equipped.find(e => e.hash === STRIKER)!.socketOverrides![8] = 91;
+    const slot = matchingSlot();
+    expect(classify(slot, saved)).toBe("apply");
+    slot.items.find(i => i.itemHash === STRIKER)!.plugs![8] = 91;
+    expect(classify(slot, saved)).toBe("exact");
+  });
+
+  test.each([true, false])("blocks unsupported weapon plugs even with trustSlots=%s", trustSlots => {
+    const saved = makeLoadout({ withWeapon: true });
+    saved.loadout.equipped.find(e => e.hash === 700)!.socketOverrides = { 2: 900 };
+    expect(planSetSlots({
+      set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
+      loadouts: [saved], inGame: { slots: [matchingSlot()], identifiers: {
+        names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }],
+      } }, armory: { pieces, weapons: [weapon], characters: [character] } as unknown as Armory, character, manifest, trustSlots,
+    })[0]).toMatchObject({ kind: "blocked", reason: expect.stringContaining("unsupported") });
+  });
+});
+
+describe("activity set preflight and readback", () => {
+  const inGame = { slots: [matchingSlot()], identifiers: {
+    names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }],
+  } };
+  const planFor = (saved: SavedLoadout, armory: Armory) => {
+    const [plan] = planSetSlots({
+      set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
+      loadouts: [saved], inGame, armory, character, manifest, trustSlots: true,
+    });
+    if (plan.kind === "blocked") throw new Error(plan.reason);
+    return plan;
+  };
+
+  test("reserves and plans capacity for the legendary needed before a cross-slot exotic swap", () => {
+    const saved = makeLoadout({ withWeapon: true });
+    const armory = { pieces, characters: [character], weapons: [
+      { ...weapon, instanceId: "old", isExotic: true },
+      { ...weapon, slot: "energy", location: "inventory", isExotic: true },
+      { ...weapon, instanceId: "spare", name: "Replacement", location: "vault", characterId: undefined },
+    ] } as Armory;
+    const plan = planFor(saved, armory);
+    expect(plan.moves?.map(m => m.name)).toContain("Replacement");
+    const staging = planSetStaging([plan], CHAR, new QueryClient());
+    expect(staging.reserved).toContain("spare");
+    // Even with every named item on character, capacity must be checked.
+    expect(staging.left).toEqual([{ reason: "Refresh your inventory before moving gear" }]);
+  });
+
+  test.each([true, false])("a matching pre-restore profile is insufficient, newer response available = %s", async fresh => {
+    vi.useFakeTimers();
+    try {
+      const armory = { pieces, weapons: [weapon], characters: [character] } as Armory;
+      const saved = makeLoadout({ mods: [], pinned: false, withFashion: false, withSubclass: false, withArtifact: false });
+      const plan = planFor(saved, armory);
+      expect(wearing(plan, armory, CHAR, manifest)).toBe(true);
+      const receivedAt = Date.now();
+      const serverNow = receivedAt + 60_000;
+      const refresh = vi.fn(async () => ({
+        data: armory, isSuccess: true, error: null,
+        mintedAt: fresh && Date.now() > receivedAt + 4000 ? serverNow + 1000 : serverNow - 1,
+      }));
+      const pending = verifySet(new QueryClient(), CHAR, [], armory, manifest, receivedAt - 5000, refresh,
+        { plan, inGame: { ...inGame, serverNow, stamp: { started: receivedAt - 3000, receivedAt, epoch: 0, sequence: 1 } }, equippedAt: receivedAt });
+      await vi.runAllTimersAsync();
+      expect((await pending).worn).toBe(fresh);
+      expect(refresh).toHaveBeenCalledTimes(fresh ? 4 : 5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

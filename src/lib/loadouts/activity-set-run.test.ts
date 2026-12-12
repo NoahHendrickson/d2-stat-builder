@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
@@ -28,7 +28,8 @@ vi.mock("./apply-client", () => ({
 vi.mock("./compile-loadout", () => ({
   compileLoadout: () => ({ targets: { items: [], costs: {} }, gearIds: new Set() }),
 }));
-vi.mock("./ingame-save", () => ({
+vi.mock("./ingame-save", async (original) => ({
+  ...await original<typeof import("./ingame-save")>(),
   createLoadoutActionGap: () => ({ wait: async () => {}, mark: () => {} }),
   fetchInGameLoadouts: (...args: unknown[]) => fetchInGameLoadouts(...args),
   fullyApplied: (o: { equip?: { ok: boolean }[]; plugs?: { ok: boolean }[] }) =>
@@ -41,6 +42,14 @@ vi.mock("./ingame-save", () => ({
   slotSnapshotLanded: (...args: unknown[]) => slotSnapshotLanded(...args),
   holdSlotsSettling: (...args: unknown[]) => holdSlotsSettling(...args),
   InGameLoadoutsError: class extends Error {},
+}));
+vi.mock("./set-verification", () => ({
+  wearing: vi.fn(() => false),
+  safeWholeSlot: () => true,
+  verifySet: async (...args: unknown[]) => {
+    if (args[7]) await (args[6] as () => Promise<unknown>)();
+    return { differences: [], worn: true };
+  },
 }));
 vi.mock("./slot-match", () => ({
   planSetSlots: (...args: unknown[]) => planSetSlots(...args),
@@ -58,6 +67,8 @@ vi.mock("@/lib/auth/sign-out", () => ({
 }));
 
 const { runActivitySet } = await import("./activity-set-run");
+const { checkActivitySet } = await import("./set-check");
+const { wearing } = await import("./set-verification");
 
 const CHAR = "c1";
 const lagging = {
@@ -87,6 +98,7 @@ const set: ActivitySet = {
 const loadouts = ["a", "b", "c"].map((id) => ({ id, loadout: { name: id } })) as unknown as SavedLoadout[];
 
 const defaultInGame = () => ({
+  stamp: { started: Date.now(), receivedAt: Date.now(), epoch: 0, sequence: 1 },
   slots: [0, 1, 2].map((index) => ({ index, nameHash: 1, iconHash: 2, colorHash: 3, items: [], empty: false })),
   identifiers: { names: [{ hash: 1, name: "A" }], icons: [{ hash: 2, path: "" }], colors: [{ hash: 3, path: "" }] },
   mintedAt: Date.now(),
@@ -101,6 +113,8 @@ function planFor(kinds: SlotMatchKind[], targetSet: ActivitySet = set): SetSlotP
     saved: loadouts.find((l) => l.id === s.loadoutId)!,
     identifiers: { nameHash: 1, iconHash: 2, colorHash: 3 },
     resolved: { actionable: true, armor: [], weapons: [] } as never,
+    gear: [],
+    compiled: { targets: { items: [], costs: {} }, gearIds: new Set() } as never,
     differences: [],
   }));
 }
@@ -148,6 +162,50 @@ describe("runActivitySet", () => {
     });
   });
 
+  test("reuses a fresh preview and does no work when already wearing the matching last slot", async () => {
+    planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+    vi.mocked(wearing).mockReturnValueOnce(true);
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const args = { set, loadouts, armory: lagging, refreshArmory, manifest: {} as Manifest, queryClient: new QueryClient() };
+    const preview = await checkActivitySet(args);
+    await runActivitySet({ ...args, preview: { ...preview }, forceAll: false });
+    expect(refreshArmory).toHaveBeenCalledOnce();
+    expect(fetchInGameLoadouts).toHaveBeenCalledOnce();
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(toastMock.success).toHaveBeenCalledOnce();
+  });
+
+  test("does not expand a previewed match into an overwrite", async () => {
+    planSetSlots.mockReturnValueOnce(planFor(["exact", "exact"]));
+    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const args = { set, loadouts, armory: lagging, refreshArmory, manifest: {} as Manifest, queryClient: new QueryClient() };
+    const preview = await checkActivitySet(args);
+    await runActivitySet({ ...args, armory: { ...lagging }, preview, forceAll: false });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(toastMock.warning).toHaveBeenCalledOnce();
+  });
+
+  test("losing a stream prevents even a matching final equip", async () => {
+    planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
+    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], unknown: true });
+    await runActivitySet({ set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(),
+      forceAll: false, refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
+    expect(equipInGameSlot).not.toHaveBeenCalled();
+    expect(toastMock.success).not.toHaveBeenCalled();
+  });
+
+  test("late cancellation without a snapshot receipt never starts a fallback save", async () => {
+    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], cancelRequested: true });
+    await runActivitySet({ set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(),
+      forceAll: false, refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
+    expect(applySavedLoadout).toHaveBeenCalledOnce();
+    expect(settleSnapshot).not.toHaveBeenCalled();
+    expect(slotSnapshotLanded).not.toHaveBeenCalled();
+  });
+
   test("plans each loadout from where the last one left gear and sockets and updates the slot cache per slot", async () => {
     const release = vi.fn();
     holdSlotsSettling.mockReturnValue(release);
@@ -158,7 +216,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(wrote).toBe(true);
@@ -200,7 +258,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(applySavedLoadout).toHaveBeenCalledTimes(2);
@@ -213,7 +271,7 @@ describe("runActivitySet", () => {
     expect(arg(1).armory[0]).toMatchObject({ energy: { capacity: 10, used: 3 } });
   });
 
-  test("a slot that ends without reporting its items drops the confirmed states", async () => {
+  test("a slot that ends without reporting its items stops all remaining writes", async () => {
     const three: ActivitySet = {
       ...set,
       slots: [
@@ -240,14 +298,14 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
-    expect(applySavedLoadout).toHaveBeenCalledTimes(3);
+    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
     const knownAt = (call: number) =>
       [...(applySavedLoadout.mock.calls[call][0] as { known: ReadonlyMap<string, unknown> }).known.keys()];
     expect(knownAt(1)).toEqual(["boots"]);
-    expect(knownAt(2)).toEqual([]);
+    expect(equipInGameSlot).not.toHaveBeenCalled();
   });
 
   test("skips exact slots, relabels label-only slots, and equips the skipped last slot at the end", async () => {
@@ -267,7 +325,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(wrote).toBe(true);
@@ -290,7 +348,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null })) as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(applySavedLoadout.mock.calls.map(([arg]) => (arg as { saved: SavedLoadout }).saved.id)).toEqual(applied);
@@ -313,7 +371,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(applySavedLoadout).toHaveBeenCalledTimes(1);
@@ -331,7 +389,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: true,
     });
     expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
@@ -344,7 +402,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
@@ -359,7 +417,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(wrote).toBe(false);
@@ -378,7 +436,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(equipInGameSlot).not.toHaveBeenCalled();
@@ -396,7 +454,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(toastMock.success).not.toHaveBeenCalled();
@@ -415,7 +473,7 @@ describe("runActivitySet", () => {
       armory: lagging,
       refreshArmory: refreshArmory as never,
       manifest: {} as Manifest,
-      queryClient: {} as QueryClient,
+      queryClient: new QueryClient(),
       forceAll: false,
     });
     expect(wrote).toBe(true);

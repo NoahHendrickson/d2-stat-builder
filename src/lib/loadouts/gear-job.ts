@@ -6,7 +6,7 @@ import { toast } from "@/lib/toast";
 
 // One thing equips or moves the player's gear at a time: two at once fight over the same
 // slots. Every action that does so runs through runGearJob, which refuses to start while
-// another is going. Drags on the Items page aren't jobs: they queue in move-queue.ts.
+// another is going. Items page jobs share their own serial queue.
 
 /** Whose gear a move is for. */
 export type GearMoveTarget =
@@ -46,11 +46,13 @@ export type GearJob =
   | { kind: "equip" }
   /** Moving or equipping one armor piece. Quick, so these may overlap each other. */
   | { kind: "piece" }
+  | { kind: "items" }
   | SetRunJob
   | GearMoveJob;
 
 const WAIT_FOR: Record<GearJob["kind"], string> = {
   equip: "Wait for your gear to finish equipping",
+  items: "Wait for your items to finish moving",
   piece: "Wait for your armor to finish moving",
   "set-run": "Wait for the activity set to finish",
   move: "Wait for your gear to finish moving",
@@ -61,10 +63,13 @@ interface Running {
   job: GearJob;
 }
 
+let gearGeneration = 0;
+export const gearRevision = () => gearGeneration;
+
 const running = createStore<readonly Running[]>([]);
 
 function blockedLabel(kind: GearJob["kind"]): string | undefined {
-  const other = running.get().find(({ job }) => !(kind === "piece" && job.kind === "piece"));
+  const other = running.get().find(({ job }) => !((kind === "piece" || kind === "items") && job.kind === kind));
   return other && WAIT_FOR[other.job.kind];
 }
 
@@ -89,6 +94,7 @@ export async function runGearJob<J extends GearJob, T>(
       running.set(running.get().map((r) => (r.id === id ? { id, job: { ...r.job, ...patch } as GearJob } : r))),
     );
   } finally {
+    gearGeneration++;
     running.set(running.get().filter((r) => r.id !== id));
   }
 }

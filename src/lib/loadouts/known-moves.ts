@@ -4,6 +4,7 @@
 // sockets the previous slot just changed. A run is the only thing mutating gear while it
 // goes, so what it did is more reliable than a lagging profile.
 // Pure — runtime imports stay relative so the module runs under vitest.
+import type { Landing } from "../inventory/moves";
 import { artifactPerksFrom, type ArtifactDefLookup } from "../armory/artifact-items";
 import { subclassSocketsFrom } from "../armory/equipped-subclass";
 import type { Armory } from "../armory/fetch";
@@ -14,6 +15,13 @@ import type { ApplyTargets, LiveItem, LiveSocket } from "./apply-targets";
 export interface GearSpot {
   location: ArmorLocation;
   characterId?: string;
+}
+
+export function spotFor(to: { kind: "vault" } | { kind: "character"; characterId: string; equipped?: false }): NonNullable<ItemResult["landed"]>;
+export function spotFor(to: Landing): GearSpot;
+export function spotFor(to: Landing): GearSpot {
+  if (to.kind === "vault") return { location: "vault" } as const;
+  return { location: to.equipped ? "equipped" : "inventory", characterId: to.characterId } as const;
 }
 
 /** Instance id → where the run left it. */
@@ -29,7 +37,7 @@ export type KnownSockets = ReadonlyMap<string, LiveItem>;
 export function spotsAfterApply(
   known: KnownSpots,
   armory: Armory,
-  results: readonly Pick<ItemResult, "itemInstanceId" | "ok" | "vaulted" | "staged">[],
+  results: readonly Pick<ItemResult, "itemInstanceId" | "ok" | "vaulted" | "staged" | "landed">[],
   characterId: string,
 ): KnownSpots {
   const next = new Map(known);
@@ -45,6 +53,7 @@ export function spotsAfterApply(
     for (const id of result.vaulted ?? []) next.set(id, { location: "vault" });
     const id = result.itemInstanceId;
     if (!result.ok) {
+      if (result.landed) next.set(id, result.landed);
       // It made it onto the character before the equip failed.
       const item = result.staged && gear.find((g) => g.instanceId === id);
       if (item && spotOf(item).characterId !== characterId) {

@@ -130,3 +130,10 @@ describe("canSafelyReorder", () => {
     expect(canSafelyReorder([full(), { ...full(), artifact: undefined }], character)).toBe(false);
   });
 });
+
+test("does not reorder through an unspecified cosmetic on shared armor", () => {
+  const a = entry("a", ["helmet"], "helmet", [1, 2]);
+  const b = entry("b", ["helmet"], "helmet", [3, 4]);
+  a.targets.items.push({ kind: "cosmetic", itemInstanceId: "helmet", sockets: [{ index: 5, plug: 10 }] });
+  expect(orderSlots([a, b], initial(["helmet"], { helmet: [3, 4] }))).toEqual(["a", "b"]);
+});

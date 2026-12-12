@@ -33,14 +33,14 @@ export type { InGameSlotChoice, SlotActionResult };
  * once its profile was built after the write. Until then the slots shown are what this
  * app wrote (or, after an equip, what was there before), so copying from them waits.
  */
-const SLOT_REREAD_DELAY_MS = 3000;
-const SLOT_REREAD_TRIES = 5;
+export const SLOT_REREAD_DELAY_MS = 3000;
+export const SLOT_REREAD_TRIES = 5;
 /** Bungie's clock and ours needn't agree to the second. */
 const CLOCK_SLACK_MS = 2000;
 /**
  * Maximum age of a freshly fetched in-game loadouts snapshot to trust it for skipping
  * unchanged slots. Bungie caches GetProfile aggressively; a response minted more than
- * this before the fetch started may predate a recent in-game edit.
+ * this before receipt may predate a recent in-game edit.
  */
 export const SKIP_FRESHNESS_SLACK_MS = 5000;
 
@@ -48,9 +48,29 @@ export const SKIP_FRESHNESS_SLACK_MS = 5000;
 const settling = createStore<ReadonlyMap<string, number>>(new Map());
 /** Epoch ms (browser clock) of the most recent in-game slot write we initiated per character. */
 const lastSlotWriteAt = new Map<string, number>();
+const writeEpoch = new Map<string, number>();
+
+/** Read provenance survives structural sharing and copies in the query cache. */
+export interface SlotsRead extends InGameLoadoutsResponse {
+  stamp: { started: number; receivedAt: number; epoch: number; sequence: number };
+}
+
+const accepted = new Map<string, { sequence: number; mint: number }>();
+let sequence = 0;
+
+function currentRead(id: string, { stamp, mintedAt }: SlotsRead) {
+  const last = accepted.get(id);
+  return stamp.epoch === (writeEpoch.get(id) ?? 0) && stamp.started >= (lastSlotWriteAt.get(id) ?? 0)
+    && (!last || (stamp.sequence >= last.sequence && (mintedAt ?? -Infinity) >= last.mint));
+}
+
+export function rememberRead(id: string, { stamp, mintedAt }: SlotsRead) {
+  accepted.set(id, { sequence: stamp.sequence, mint: mintedAt ?? -Infinity });
+}
 
 /** Remember that this app is mutating (or just mutated) one of `characterId`'s in-game slots. */
 export function recordSlotWrite(characterId: string, at: number = Date.now()): void {
+  writeEpoch.set(characterId, (writeEpoch.get(characterId) ?? 0) + 1);
   const prev = lastSlotWriteAt.get(characterId);
   if (prev === undefined || at > prev) lastSlotWriteAt.set(characterId, at);
 }
@@ -63,10 +83,11 @@ export function mintedAfterWrite(
   mintedAt: number | undefined,
   writeAt: number | undefined,
   clockOffsetMs = 0,
+  margin = CLOCK_SLACK_MS,
 ): boolean {
   if (writeAt === undefined) return true;
   if (typeof mintedAt !== "number" || !Number.isFinite(mintedAt)) return false;
-  return mintedAt >= writeAt + clockOffsetMs + CLOCK_SLACK_MS;
+  return mintedAt >= writeAt + clockOffsetMs + margin;
 }
 
 /**
@@ -80,7 +101,11 @@ export function isMintedFresh({
   receivedAt,
   lastWriteAt,
   isSettling,
+  startedAt = receivedAt,
+  now = receivedAt,
 }: {
+  startedAt?: number;
+  now?: number;
   mintedAt: number | undefined;
   serverNow: number | undefined;
   receivedAt: number;
@@ -91,45 +116,41 @@ export function isMintedFresh({
   if (isSettling) return false;
   const hasServerClock = typeof serverNow === "number" && Number.isFinite(serverNow);
   const referenceNow = hasServerClock ? serverNow : receivedAt;
+  if (lastWriteAt !== undefined && startedAt < lastWriteAt) return false;
   const clockOffsetMs = hasServerClock ? serverNow - receivedAt : 0;
   if (!mintedAfterWrite(mintedAt, lastWriteAt, clockOffsetMs)) return false;
-  return mintedAt >= referenceNow - SKIP_FRESHNESS_SLACK_MS;
+  return freshAt(mintedAt, referenceNow + Math.max(0, now - receivedAt));
+}
+
+export function freshAt(mintedAt: number | undefined, serverTime: number) {
+  return mintedAt !== undefined && Number.isFinite(mintedAt) && mintedAt >= serverTime - SKIP_FRESHNESS_SLACK_MS;
 }
 
 /** Whether a fresh in-game slots response is safe to trust for skipping unchanged slots. */
 export function isSlotsFreshForSkip(
   characterId: string,
-  response: Pick<InGameLoadoutsResponse, "mintedAt" | "serverNow">,
-  receivedAt: number = Date.now(),
+  response: SlotsRead,
+  now = response.stamp.receivedAt,
 ): boolean {
-  return isMintedFresh({
+  return currentRead(characterId, response) && isMintedFresh({
+    startedAt: response.stamp.started,
+    now,
     mintedAt: response.mintedAt,
     serverNow: response.serverNow,
-    receivedAt,
+    receivedAt: response.stamp.receivedAt,
     lastWriteAt: lastSlotWriteAt.get(characterId),
     isSettling: settling.get().has(characterId),
   });
 }
 
-function clockOffsetFor(
-  response: Pick<InGameLoadoutsResponse, "serverNow">,
-  receivedAt: number,
-): number {
-  return typeof response.serverNow === "number" && Number.isFinite(response.serverNow)
-    ? response.serverNow - receivedAt
-    : 0;
+export function clockOffsetFor({ serverNow, stamp }: SlotsRead): number {
+  return typeof serverNow === "number" && Number.isFinite(serverNow) ? serverNow - stamp.receivedAt : 0;
 }
 
-/** Whether `response` was clearly minted after the last slot write we made on `characterId`. */
-export function isReadNewerThanWrite(
-  characterId: string,
-  response: Pick<InGameLoadoutsResponse, "mintedAt" | "serverNow">,
-  receivedAt: number = Date.now(),
-): boolean {
-  return mintedAfterWrite(
-    response.mintedAt,
-    lastSlotWriteAt.get(characterId),
-    clockOffsetFor(response, receivedAt),
+/** Whether the server built this read after our last write on the character. */
+export function isReadNewerThanWrite(characterId: string, response: SlotsRead): boolean {
+  return currentRead(characterId, response) && mintedAfterWrite(
+    response.mintedAt, lastSlotWriteAt.get(characterId), clockOffsetFor(response),
   );
 }
 
@@ -141,13 +162,15 @@ export function isReadNewerThanWrite(
 export function storeSlotsRead(
   queryClient: QueryClient,
   characterId: string,
-  response: InGameLoadoutsResponse,
-  receivedAt: number = Date.now(),
+  response: SlotsRead,
   since?: number,
 ): boolean {
+  const cached = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId));
+  if (!currentRead(characterId, response) || (cached?.mintedAt ?? -Infinity) > (response.mintedAt ?? -Infinity)) return false;
   const lastWrite = lastSlotWriteAt.get(characterId);
   const writeAt = since === undefined ? lastWrite : Math.max(since, lastWrite ?? -Infinity);
-  if (!mintedAfterWrite(response.mintedAt, writeAt, clockOffsetFor(response, receivedAt))) return false;
+  if (!mintedAfterWrite(response.mintedAt, writeAt, clockOffsetFor(response))) return false;
+  rememberRead(characterId, response);
   queryClient.setQueryData(inGameLoadoutsKey(characterId), response);
   return true;
 }
@@ -233,14 +256,20 @@ export async function rereadInGameSlots(
   queryClient: QueryClient,
   characterId: string,
   since: number = Date.now(),
-): Promise<void> {
+  matches?: (response: InGameLoadoutsResponse) => boolean,
+): Promise<InGameLoadoutsResponse | undefined> {
+  let latest: InGameLoadoutsResponse | undefined;
   markSettling(characterId, 1);
   try {
     for (let i = 0; i < SLOT_REREAD_TRIES; i++) {
       await new Promise((r) => setTimeout(r, SLOT_REREAD_DELAY_MS));
       const fresh = await fetchInGameLoadouts(characterId).catch(() => null);
-      if (fresh && storeSlotsRead(queryClient, characterId, fresh, Date.now(), since)) return;
+      if (fresh && storeSlotsRead(queryClient, characterId, fresh, since)) {
+        latest = fresh;
+        if (!matches || matches(fresh)) break;
+      }
     }
+    return latest;
   } finally {
     markSettling(characterId, -1);
   }
@@ -251,7 +280,7 @@ export const waitBetweenLoadoutActions = () =>
 
 /**
  * Enforce Bungie's 1 s gap between consecutive loadout actions (snapshot, relabel, equip),
- * measured from when the previous action finished so slow/retried calls never bunch up.
+ * measured from completion so slow or retried calls never bunch up.
  */
 export function createLoadoutActionGap() {
   let lastFinishedAt = -Infinity;
@@ -281,8 +310,11 @@ export class InGameLoadoutsError extends Error {
 }
 
 /** The character's in-game loadout slots and the identifiers they can carry. */
-export async function fetchInGameLoadouts(characterId: string): Promise<InGameLoadoutsResponse> {
-  const res = await fetch(`/api/bungie/ingame-loadouts?characterId=${encodeURIComponent(characterId)}`);
+export async function fetchInGameLoadouts(characterId: string): Promise<SlotsRead> {
+  const stamp = { started: Date.now(), epoch: writeEpoch.get(characterId) ?? 0, sequence: ++sequence };
+  const res = await fetch(`/api/bungie/ingame-loadouts?characterId=${encodeURIComponent(characterId)}`, {
+    signal: AbortSignal.timeout(10_000),
+  });
   const data = (await res.json().catch(() => null)) as
     | (Partial<InGameLoadoutsResponse> & { error?: string; reauth?: boolean })
     | null;
@@ -292,12 +324,13 @@ export async function fetchInGameLoadouts(characterId: string): Promise<InGameLo
       data?.reauth === true,
     );
   }
-  return {
+  const response = {
     slots: data.slots,
     identifiers: data.identifiers,
     ...(typeof data.mintedAt === "number" ? { mintedAt: data.mintedAt } : {}),
     ...(typeof data.serverNow === "number" ? { serverNow: data.serverNow } : {}),
   };
+  return { ...response, stamp: { ...stamp, receivedAt: Date.now() } };
 }
 
 /** Every piece equipped and every planned mod socketed — what the slot is about to capture. */
@@ -311,13 +344,16 @@ async function slotRequest(method: "POST" | "PATCH" | "PUT" | "DELETE", body: Sl
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (res.ok) return { ok: true };
     const data = (await res.json().catch(() => null)) as
-      | { error?: string; reauth?: boolean }
+      | { ok?: boolean; error?: string; reauth?: boolean }
       | null;
-    return { ok: false, error: data?.error ?? "Bungie request failed", reauth: data?.reauth === true };
+    if (res.ok && data?.ok === true) {
+      return { ok: true };
+    }
+    return { ok: false, error: data?.error ?? "Bungie request failed", reauth: data?.reauth === true,
+      ...(res.status >= 500 || res.ok ? { unknown: true } : {}) };
   } catch {
-    return { ok: false, error: "Check your connection and try again", reauth: false };
+    return { ok: false, error: "Check your connection and try again", reauth: false, unknown: true };
   }
 }
 
@@ -420,12 +456,15 @@ export async function clearInGameSlots({
  * or falls back to the standalone snapshot route (handling its reauth via `handleSessionExpired`).
  */
 export async function settleSnapshot(
-  outcome: Pick<ApplyOutcome, "snapshot">,
+  outcome: Pick<ApplyOutcome, "snapshot" | "cancelRequested" | "verificationError" | "unknown" | "cancelled">,
   characterId: string,
   choice: InGameSlotChoice,
   queryClient: QueryClient,
 ): Promise<SlotActionResult> {
   if (outcome.snapshot) return outcome.snapshot;
+  if (outcome.cancelRequested || outcome.cancelled || outcome.verificationError || outcome.unknown) {
+    return { ok: false, error: outcome.verificationError ?? "Save stopped", reauth: false };
+  }
   await waitBetweenLoadoutActions();
   const snapshot = await snapshotInGame(characterId, choice);
   if (!snapshot.ok && snapshot.reauth) void handleSessionExpired(queryClient);
