@@ -142,7 +142,7 @@ describe("planGearMoves", () => {
       inventory: kinetic(guns("h", 9)), equipped: { [BUCKETS.kinetic]: gun("old") },
     })], [gun("last")]);
     const gear = [...guns("h", 9), gun("last")];
-    const result = planGearMoves(i, gear, "H", { annotations: {} }, true);
+    const result = planGearMoves(i, gear, "H", { annotations: {} }, { applying: true });
     expect(result.left).toEqual([]);
     expect(result.moves[0].steps.map(s => s.item.key)).toEqual(["h0", "old", "last"]);
     expect(result.moves[0].steps[0].to).toMatchObject({ equipped: true });
@@ -155,7 +155,7 @@ describe("planGearMoves", () => {
       inventory: { [BUCKETS.helmet]: [{ ...helm("spare"), locked: true }, ...carried] },
       equipped: { [BUCKETS.helmet]: helm("old") },
     })], [last]);
-    const result = planGearMoves(i, [...carried, last], "H", { annotations: {} }, true);
+    const result = planGearMoves(i, [...carried, last], "H", { annotations: {} }, { applying: true });
     expect(result.left).toEqual([]);
     expect(result.moves.flatMap(m => m.steps)).toMatchObject([
       { item: { key: "h0" }, to: { kind: "character", characterId: "H", equipped: true } },
@@ -172,9 +172,22 @@ describe("planGearMoves", () => {
       inventory: kinetic([gun("spare", { locked: true }), ...carried]),
       equipped: { [BUCKETS.kinetic]: gun("old") },
     })], [last]);
-    const result = planGearMoves(i, [...carried, last], "H", { annotations: {} }, true);
+    const result = planGearMoves(i, [...carried, last], "H", { annotations: {} }, { applying: true });
     expect(result.moves).toEqual([]);
-    expect(result.left).toMatchObject([{ name: "last" }]);
+    expect(result.left).toMatchObject([{ name: "last", reason: expect.stringContaining("Locked gear") }]);
+  });
+
+  test("Apply cannot equip a set helmet for another class to free a pocket", () => {
+    const titan = helm("titan", 0);
+    const last = helm("last");
+    const spares = Array.from({ length: 8 }, (_, n) => ({ ...helm(`spare${n}`), locked: true }));
+    const i = inv([character("H", 1, {
+      inventory: { [BUCKETS.helmet]: [titan, ...spares] },
+      equipped: { [BUCKETS.helmet]: helm("old") },
+    })], [last]);
+    const result = planGearMoves(i, [titan, last], "H", { annotations: {} }, { applying: true });
+    expect(result.moves).toEqual([]);
+    expect(result.left).toMatchObject([{ name: "last", reason: expect.stringContaining("Locked gear") }]);
   });
 
   test("Apply leaves an eleventh item behind when every pocket and the worn slot belong to the set", () => {
@@ -184,7 +197,7 @@ describe("planGearMoves", () => {
     const i = inv([character("H", 1, {
       inventory: kinetic(carried), equipped: { [BUCKETS.kinetic]: worn },
     })], [last]);
-    const result = planGearMoves(i, [...carried, worn, last], "H", { annotations: {} }, true);
+    const result = planGearMoves(i, [...carried, worn, last], "H", { annotations: {} }, { applying: true });
     expect(result.moves).toEqual([]);
     expect(result.left).toMatchObject([{ name: "last", reason: expect.stringContaining("No room") }]);
   });

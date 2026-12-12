@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { annotationsStore } from "../inventory/annotations";
 import { recentlyMoved, requestMoves, moveOps } from "../inventory/move-queue";
 import { peekInventory } from "../inventory/use-inventory";
-import { planGearMoves, roomMoves, type GearMovePlan } from "./gear-move-plan";
+import { describeLeft, planGearMoves, roomMoves, type GearMovePlan } from "./gear-move-plan";
 import { spotFor, type GearSpot } from "./known-moves";
 import type { SetSlotPlan } from "./slot-match";
 
@@ -32,14 +32,14 @@ export function planSetStaging(plans: readonly SetSlotPlan[], characterId: strin
     left: [{ reason: "Refresh your inventory before moving gear" }] };
   const plan = planGearMoves(account.inventory, [...gear.values()], characterId, {
     annotations: annotationsStore.get(), recent: recentlyMoved(),
-  }, true);
+  }, { applying: true });
   const room = roomMoves(plan.moves);
   return { ...plan, reserved, room, membershipId: account.membershipId };
 }
 
 export async function stageSet(plan: SetStaging, queryClient: QueryClient, stop: () => boolean) {
   const spots = new Map<string, GearSpot>();
-  if (plan.left.length) return { spots, error: plan.left.map(item => item.name ? `${item.name} — ${item.reason}` : item.reason).join(". ") };
+  if (plan.left.length) return { spots, error: plan.left.map(describeLeft).join(". ") };
   for (const op of moveOps.get()) {
     if (op.status !== "done" || !plan.reserved.includes(op.itemKey)) continue;
     spots.set(op.itemKey, spotFor(op.to));

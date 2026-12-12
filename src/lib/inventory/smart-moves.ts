@@ -76,7 +76,7 @@ export function keepScore(item: InventoryItem, c: ManagerCharacter, ctx: SmartCo
   );
 }
 
-const usableBy = (item: InventoryItem, c: ManagerCharacter) =>
+export const usableBy = (item: InventoryItem, c: ManagerCharacter) =>
   item.classType === ANY_CLASS || item.classType === c.classType;
 
 const exoticGroup = (bucket: number) =>

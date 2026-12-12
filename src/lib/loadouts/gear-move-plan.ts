@@ -5,10 +5,10 @@ import { TIER_EXOTIC } from "../armory/stats";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { listAnd } from "../format-list";
 import { planMoves, type PlannedMove } from "../inventory/batch-moves";
-import { ANY_CLASS, ARMOR_ROWS, WEAPON_ROWS } from "../inventory/buckets";
+import { ARMOR_ROWS, WEAPON_ROWS } from "../inventory/buckets";
 import type { InventoryItem, ManagerInventory, ManagerCharacter } from "../inventory/build";
 import { CHARACTER_SLOTS, applySteps, characterName, locate } from "../inventory/moves";
-import type { MoveStep, SmartContext } from "../inventory/smart-moves";
+import { usableBy, type MoveStep, type SmartContext } from "../inventory/smart-moves";
 import type { Manifest } from "../manifest/load";
 
 const GEAR_BUCKETS: ReadonlySet<number> = new Set([...WEAPON_ROWS, ...ARMOR_ROWS].map((r) => r.hash));
@@ -65,12 +65,12 @@ export function planGearMoves(
   gear: readonly WantedGear[],
   characterId: string,
   ctx: Pick<SmartContext, "annotations" | "recent">,
-  applying = false,
+  { applying = false }: { applying?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map((g) => ({ name: g.name, reason: "Their character is gone" })) };
-  const pinned = new Set(gear.flatMap((g) => g.instanceId ?? []));
-  const protectedIds = new Set(pinned);
+  const setIds = new Set(gear.flatMap((g) => g.instanceId ?? []));
+  const protectedIds = new Set(setIds);
   if (applying) {
     for (const c of inventory.characters) {
       for (const items of Object.values(c.inventory)) for (const i of items) if (i.locked) protectedIds.add(i.key);
@@ -87,7 +87,7 @@ export function planGearMoves(
     const { item, place } = found;
     if (!GEAR_BUCKETS.has(item.bucketHash)) continue;
     if (place.kind === "character" && place.characterId === characterId) continue;
-    if (item.classType !== ANY_CLASS && item.classType !== target.classType) {
+    if (!usableBy(item, target)) {
       left.push({ name: item.name, reason: `Your ${characterName(target)} can't wear` });
     } else if (place.kind === "character" && place.equipped) {
       const wearer = inventory.characters.find((c) => c.id === place.characterId)!;
@@ -107,8 +107,7 @@ export function planGearMoves(
     const slot = owner.inventory[item.bucketHash] ?? [];
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => protectedIds.has(i.key));
     if (applying && crowdedOut) {
-      // Locked spares take up space too, but only set gear may replace the worn item.
-      const retry = freePocket(plan.after, owner, slot.filter(i => pinned.has(i.key)), item, context);
+      const retry = freePocket(plan.after, owner, slot, setIds, item, context);
       if (retry) {
         plan.moves.push(retry.move);
         plan.after = retry.after;
@@ -116,23 +115,25 @@ export function planGearMoves(
         continue;
       }
     }
-    left.push({
-      name: item.name,
-      reason: crowdedOut
-        ? `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`
-        : problem,
-    });
+    let reason = problem;
+    if (crowdedOut) {
+      reason = slot.some(i => !setIds.has(i.key))
+        ? "No room. Locked gear is taking up space in this slot."
+        : `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`;
+    }
+    left.push({ name: item.name, reason });
   }
   return { moves: plan.moves, left };
 }
 
 /** Try a previewed non-exotic in place of an unrelated, unlocked item, then simulate the pull. */
 function freePocket(
-  inventory: ManagerInventory, owner: ManagerCharacter, setItems: InventoryItem[], item: InventoryItem, ctx: SmartContext,
+  inventory: ManagerInventory, owner: ManagerCharacter, slot: InventoryItem[],
+  setIds: ReadonlySet<string>, item: InventoryItem, ctx: SmartContext,
 ) {
   const worn = owner.equipped[item.bucketHash];
   if (!worn || worn.locked || ctx.pinned?.has(worn.key)) return;
-  const swap = setItems.find(i => i.tierType !== TIER_EXOTIC && (i.classType === ANY_CLASS || i.classType === owner.classType));
+  const swap = slot.find(i => setIds.has(i.key) && i.tierType !== TIER_EXOTIC && usableBy(i, owner));
   if (!swap) return;
   const target = { kind: "character" as const, characterId: owner.id };
   const step: MoveStep = { item: swap, place: { ...target, equipped: false }, to: { ...target, equipped: true } };
@@ -149,6 +150,10 @@ function nameList(names: readonly (string | undefined)[]): string {
   const rest = names.length - shown.length;
   if (rest === 0) return listAnd(shown);
   return listAnd([...shown, shown.length > 0 ? `${rest} more` : `${rest} ${rest === 1 ? "item" : "items"}`]);
+}
+
+export function describeLeft({ name, reason }: GearLeft): string {
+  return name ? `${name} — ${reason}` : reason;
 }
 
 /** One line per reason, naming what it kept back: "Equipped on your Titan: Helm A and Helm B". */
