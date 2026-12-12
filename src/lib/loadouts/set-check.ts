@@ -34,10 +34,7 @@ export type SetCheck =
       ok: true;
       plans: SetSlotPlan[];
       staging?: SetStaging;
-      /**
-       * The slots read was fresh enough to compare against. When false (or `forceAll`),
-       * every runnable slot is planned "apply", with no differences.
-       */
+      /** The comparison used fresh slots and a complete, current profile. */
       trusted: boolean;
       fresh: boolean;
       inGame: SlotsRead;
@@ -47,10 +44,7 @@ export type SetCheck =
       manifest: Manifest;
       profileMint?: number;
       armory: Armory;
-      /**
-       * False when every profile re-read failed and `armory` is the page's copy, which can
-       * be minutes old: only the slots were read from the game.
-       */
+      /** False for stale, incomplete or failed profile reads. */
       profileRead: boolean;
       character: ArmoryCharacter;
     }
@@ -112,17 +106,13 @@ export async function checkActivitySet({
   // Judge each read at its own receipt. A slow profile must not age the parallel slots read.
   const profileRead = !!read && !read.data.incomplete && freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame));
   const fresh = input.revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
-  const trusted = fresh && !forceAll;
-  const plans = planSetSlots({
-    set,
-    loadouts,
-    inGame,
-    armory: current,
-    character,
-    manifest,
-    trustSlots: trusted,
-  });
-  const staging = profileRead ? planSetStaging(plans, set.characterId, queryClient) : undefined;
+  // Never turn an inconclusive check into an overwrite plan, even for Re-save all.
+  const ready = fresh && profileRead;
+  const trusted = ready && !forceAll;
+  const plans = ready ? planSetSlots({
+    set, loadouts, inGame, armory: current, character, manifest, trustSlots: trusted,
+  }) : [];
+  const staging = ready ? planSetStaging(plans, set.characterId, queryClient) : undefined;
   return { ok: true, ...input, staging, plans, trusted, fresh, inGame, profileMint: read?.mintedAt, armory: current, profileRead, character };
 }
 
@@ -173,8 +163,8 @@ export type SetCheckView = { checkAgain: boolean } & (
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "error"; error: string }
-  /** stale: Bungie sent an older copy of the slots, so every slot is planned "apply". */
-  | { kind: "stale" | "no-profile" | "checked"; plans: SetSlotPlan[] }
+  | { kind: "unsure"; reason: "slots" | "inventory" }
+  | { kind: "checked"; plans: SetSlotPlan[]; staging?: SetStaging }
 );
 
 export function setCheckView({ checking, again, result, failed }: SetCheckState): SetCheckView {
@@ -186,8 +176,9 @@ export function setCheckView({ checking, again, result, failed }: SetCheckState)
   }
   // A dead session signs in again instead.
   if (!result.ok) return { kind: "error", error: result.error, checkAgain: !result.reauth };
-  const kind = !result.trusted ? "stale" : !result.profileRead ? "no-profile" : "checked";
-  return { kind, plans: result.plans, checkAgain: kind !== "checked" };
+  if (!result.profileRead) return { kind: "unsure", reason: "inventory", checkAgain: true };
+  if (!result.trusted) return { kind: "unsure", reason: "slots", checkAgain: true };
+  return { kind: "checked", plans: result.plans, staging: result.staging, checkAgain: false };
 }
 
 /** How long the Apply dialog waits for a check before it gives up and Apply comes back. */

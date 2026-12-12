@@ -527,7 +527,7 @@ describe("activity set preflight and readback", () => {
       { ...weapon, instanceId: "spare", name: "Replacement", location: "vault", characterId: undefined },
     ] } as Armory;
     const plan = planFor(saved, armory);
-    expect(plan.moves?.map(m => m.name)).toContain("Replacement");
+    expect(plan.gear.map(m => m.name)).toContain("Replacement");
     const staging = planSetStaging([plan], CHAR, new QueryClient());
     expect(staging.reserved).toContain("spare");
     // Even with every named item on character, capacity must be checked.

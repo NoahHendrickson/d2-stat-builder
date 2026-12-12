@@ -36,6 +36,8 @@ export function createStub({ profile, seed = {} }) {
     ingameSlots: seed.ingameSlots ?? Array.from({ length: 10 }, (_, index) => ({ index, nameHash: 101, iconHash: 201, colorHash: 301, items: [], empty: true })),
     // How old the in-game slots read is, in ms. Above 5000 the app treats it as Bungie's older cached copy.
     ingameSlotsAgeMs: 0,
+    // Opt in to minting the fixture on each read for freshness-sensitive checks.
+    profileAgeMs: undefined,
     entries: new Map((seed.farmList ?? []).map((e) => [e.id, e])),
     // Crafting pattern progress by weapon name (GET /api/bungie/patterns).
     patterns: { ...seed.patterns },
@@ -63,7 +65,9 @@ export function createStub({ profile, seed = {} }) {
   const routes = [
     ["GET", /^\/api\/auth\/session$/, () => json(200, { authenticated: true, user: STUB_USER })],
     ["POST", /^\/api\/auth\/logout$/, () => json(200, { ok: true })],
-    ["GET", /^\/api\/bungie\/profile$/, () => ({ status: 200, body: profile })],
+    ["GET", /^\/api\/bungie\/profile$/, () => store.profileAgeMs === undefined
+      ? { status: 200, body: profile }
+      : json(200, { ...JSON.parse(profile), responseMintedTimestamp: new Date(now() - store.profileAgeMs).toISOString() })],
     ["GET", /^\/api\/dim-share\/([^/]+)$/, (_b, [id]) =>
       id === "abc2345"
         ? json(200, { loadout: { id: "dim-1", name: "From DIM", classType: 1, equipped: [{ hash: 30472172, id: "123" }], unequipped: [{ hash: 1 }], parameters: { mods: [] }, createdAt: 1 } })

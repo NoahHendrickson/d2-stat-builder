@@ -1,16 +1,27 @@
 // Loadouts > In-game tab: Apply in-game opens its dialog by re-reading the profile and
 // slots and lists what differs per slot, writing nothing until confirmed. See features/loadouts.md (lo-set-check).
 import { meta as loadoutsMeta } from "./loadouts.mjs";
+const EMPTY_MOD = 4055462131; // Empty Mod Socket
 export const meta = {
   ...loadoutsMeta,
-  // The fixture's slots record no plugs; give the Dungeon slot's pieces an empty record so it can match.
+  // The stripped fixture lacks mod sockets. Give the Hunter one per piece and
+  // record them in Dungeon. Crucible leaves its sockets unrecorded.
+  profile: (profile) => {
+    for (const item of loadoutsMeta.seed(profile).ingameSlots[1].items) {
+      profile.itemComponents.sockets.data[item.itemInstanceId].sockets = [
+        { plugHash: EMPTY_MOD, isVisible: true, isEnabled: true },
+      ];
+    }
+    return profile;
+  },
   seed: (profile) => {
     const seed = loadoutsMeta.seed(profile);
-    seed.ingameSlots[1] = { ...seed.ingameSlots[1], items: seed.ingameSlots[1].items.map((i) => ({ ...i, plugs: {} })) };
+    for (const item of seed.ingameSlots[1].items) item.plugs = { 0: EMPTY_MOD };
     return seed;
   },
 };
 export default async function ({ page, app, stub, step, shot, expect, log }) {
+  stub.store.profileAgeMs = 0;
   await step("lo-set-check: Apply checks the game first and says what differs per slot", async () => {
     await app.open("/loadouts");
     await page.click({ role: "tab", name: "In-game" });
@@ -58,7 +69,7 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     const apply = { role: "button", name: "Apply in-game" };
     const again = { role: "button", name: "Check again" };
     const slotReads = () => stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/ingame-loadouts")).length;
-    const stale = /Bungie sent an older copy of your slots/;
+    const stale = /Couldn’t verify your latest slots/;
     // Bungie answers with a copy minted a minute ago.
     stub.store.ingameSlotsAgeMs = 60_000;
     await page.waitFor(async () => (await page.count(apply)) === 1);
@@ -66,7 +77,8 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.waitForText(stale, { within: dialog });
     await page.waitFor(again, { within: dialog });
     let text = await page.text(dialog);
-    expect(!/Matches/.test(text) && /Update/.test(text), "a stale read compares nothing: every slot shows Update");
+    expect(!/Matches|Update\b|Skipped/.test(text) && text.match(/Unsure/g)?.length === 3, "a stale read shows only Unsure");
+    expect((await page.attr(apply, "disabled", { within: dialog })) !== null, "stale slots disable Apply");
     expect(!/Close this/.test(text), "the notice points at Check again, not at closing");
     await shot("stale", { within: dialog });
 
@@ -78,10 +90,16 @@ export default async function ({ page, app, stub, step, shot, expect, log }) {
     await page.waitFor(async () => (await page.attr(again, "disabled", { within: dialog })) === null);
     expect(slotReads() >= before + 1, "Check again re-read the slots");
     text = await page.text(dialog);
-    expect(/Update/.test(text) && !/Matches/.test(text), "still stale: every slot still shows Update");
+    expect(text.match(/Unsure/g)?.length === 3, "still stale: every slot stays Unsure");
 
-    // Bungie catches up; hold the next answer so the checking state can be seen.
+    // Reuse the same gear, but return an old profile alongside fresh slots.
     stub.store.ingameSlotsAgeMs = 0;
+    stub.store.profileAgeMs = 60_000;
+    await page.click(again);
+    await page.waitForText(/Couldn’t verify your current inventory/, { within: dialog });
+    expect((await page.text(dialog)).match(/Unsure/g)?.length === 3, "an old profile also hides all verdicts");
+    // Bungie catches up; hold the next answer so the checking state can be seen.
+    stub.store.profileAgeMs = 0;
     stub.hold("/api/bungie/ingame-loadouts");
     await page.click(again);
     await page.waitForText(/Checking with Bungie/, { within: dialog });

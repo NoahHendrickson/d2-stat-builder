@@ -381,7 +381,7 @@ describe("runActivitySet", () => {
     );
   });
 
-  test("passes trustSlots: false when forceAll is true or in-game slots aren't proven fresh", async () => {
+  test("Re-save all bypasses matching, but stale reads never plan or write", async () => {
     const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
     await runActivitySet({
       set,
@@ -395,17 +395,18 @@ describe("runActivitySet", () => {
     expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
 
     planSetSlots.mockClear();
+    applySavedLoadout.mockClear();
+    equipInGameSlot.mockClear();
     isSlotsFreshForSkip.mockReturnValue(false);
-    await runActivitySet({
-      set,
-      loadouts,
-      armory: lagging,
-      refreshArmory: refreshArmory as never,
-      manifest: {} as Manifest,
-      queryClient: new QueryClient(),
-      forceAll: false,
-    });
-    expect((planSetSlots.mock.calls[0][0] as { trustSlots: boolean }).trustSlots).toBe(false);
+    for (const forceAll of [false, true]) {
+      await runActivitySet({
+        set, loadouts, armory: lagging, refreshArmory, manifest: {} as Manifest,
+        queryClient: new QueryClient(), forceAll,
+      });
+    }
+    expect(planSetSlots).not.toHaveBeenCalled();
+    expect(applySavedLoadout).not.toHaveBeenCalled();
+    expect(equipInGameSlot).not.toHaveBeenCalled();
   });
 
   test("returns false when all slots already matched (no writes), and equips last slot", async () => {

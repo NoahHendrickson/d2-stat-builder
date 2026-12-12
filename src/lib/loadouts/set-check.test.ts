@@ -76,26 +76,41 @@ describe("checkActivitySet", () => {
     }
   });
 
-  test("a stale slots read, or Re-save all, isn't compared", async () => {
-    isSlotsFreshForSkip.mockReturnValue(false);
-    expect(await check()).toMatchObject({ ok: true, trusted: false });
-    isSlotsFreshForSkip.mockReturnValue(true);
-    expect(await check({ forceAll: true })).toMatchObject({ ok: true, trusted: false });
-    expect(planSetSlots.mock.calls.map(([arg]) => arg.trustSlots)).toEqual([false, false]);
+  test("unchanged slots never turn into updates when the same read goes stale", async () => {
+    const plans = [{ index: 0, kind: "exact", gear: [] }];
+    planSetSlots.mockReturnValue(plans);
+    isSlotsFreshForSkip.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(await check()).toMatchObject({ trusted: true, plans });
+    expect(await check()).toMatchObject({ trusted: false, staging: undefined, plans: [] });
+    expect(await check()).toMatchObject({ trusted: true, plans });
+    expect(planSetSlots.mock.calls.map(([arg]) => arg.trustSlots)).toEqual([true, true]);
   });
 
-  test("falls back to the page's profile when Bungie's can't be read", async () => {
+  test.each(["old", "incomplete"])("an %s profile cannot produce slot verdicts", async (kind) => {
+    const result = await check({
+      refreshArmory: async () => ({
+        data: kind === "old" ? liveArmory : { ...liveArmory, incomplete: true },
+        mintedAt: kind === "old" ? -6000 : 1, isSuccess: true, error: null,
+      }),
+    });
+    expect(result).toMatchObject({ trusted: false, profileRead: false, plans: [], staging: undefined });
+    expect(planSetSlots).not.toHaveBeenCalled();
+  });
+
+  test("a failed refresh never plans from the page’s profile", async () => {
     const result = await check({
       refreshArmory: async () => ({ error: new Error("down"), isSuccess: false }),
     });
-    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false });
+    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false, plans: [] });
+    expect(planSetSlots).not.toHaveBeenCalled();
   });
 
   test("a failed refetch's cached profile isn't a read", async () => {
     const result = await check({
       refreshArmory: async () => ({ data: liveArmory, mintedAt: 1, error: new Error("down"), isSuccess: false }),
     });
-    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false });
+    expect(result).toMatchObject({ ok: true, armory: pageArmory, profileRead: false, plans: [] });
+    expect(planSetSlots).not.toHaveBeenCalled();
   });
 
   test("a failed slots read says why, and whether to sign in again", async () => {
@@ -125,7 +140,7 @@ describe("setCheckView: the Apply dialog's check", () => {
   });
 
   test("stale, then Check again, then fresh: the slots are compared and the offer goes", () => {
-    expect(view({ result: read(false, applyPlans) })).toEqual({ kind: "stale", plans: applyPlans, checkAgain: true });
+    expect(view({ result: read(false, applyPlans) })).toEqual({ kind: "unsure", reason: "slots", checkAgain: true });
     // While Check again runs, its button stays (disabled by "checking").
     expect(view({ checking: true, again: true })).toEqual({ kind: "checking", checkAgain: true });
     expect(view({ again: true, result: read(true, exactPlans) })).toEqual({
@@ -137,8 +152,8 @@ describe("setCheckView: the Apply dialog's check", () => {
 
   test("stale, then Check again, still stale: the notice and the offer stay", () => {
     expect(view({ again: true, result: read(false, applyPlans) })).toEqual({
-      kind: "stale",
-      plans: applyPlans,
+      kind: "unsure",
+      reason: "slots",
       checkAgain: true,
     });
   });
@@ -158,8 +173,8 @@ describe("setCheckView: the Apply dialog's check", () => {
 
   test("slots read without the profile", () => {
     expect(view({ result: read(true, exactPlans, false) })).toEqual({
-      kind: "no-profile",
-      plans: exactPlans,
+      kind: "unsure",
+      reason: "inventory",
       checkAgain: true,
     });
   });
