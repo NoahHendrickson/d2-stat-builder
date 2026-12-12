@@ -8,8 +8,14 @@ const FRESH_PROFILE_WAIT_MS = 1500;
 /** Bungie's clock and ours needn't agree to the second. */
 const CLOCK_SLACK_MS = 2000;
 
+export interface ProfileRead {
+  data: Armory;
+  receivedAt: number;
+  mintedAt?: number;
+}
+
 /** Only a successful refetch counts. A failed one can still return cached data. */
-export async function readProfileOnce(refresh: () => Promise<RefreshResult>) {
+export async function readProfileOnce(refresh: () => Promise<RefreshResult>): Promise<ProfileRead | undefined> {
   const result = await refresh().catch(() => undefined);
   if (result?.isSuccess && result.data) {
     return { data: result.data, receivedAt: Date.now(), mintedAt: result.mintedAt };
@@ -27,7 +33,7 @@ export async function rereadProfileResult(
   refresh: () => Promise<RefreshResult>,
   since: number,
 ) {
-  let latest: { data: Armory; receivedAt: number; mintedAt?: number } | undefined;
+  let latest: ProfileRead | undefined;
   for (let i = 0; i < FRESH_PROFILE_TRIES; i++) {
     const result = await readProfileOnce(refresh);
     if (result) {

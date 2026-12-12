@@ -51,7 +51,7 @@ describe("checkActivitySet", () => {
 
   test("plans from the profile and slots it just read", async () => {
     const result = await check();
-    expect(result).toMatchObject({ kind: "checked", forced: false, armory: liveArmory, inGame });
+    expect(result).toMatchObject({ kind: "checked", forced: false, profile: { data: liveArmory }, inGame });
     expect(planSetSlots.mock.calls[0][0]).toMatchObject({ armory: liveArmory, inGame, forceAll: false });
   });
 
@@ -70,7 +70,7 @@ describe("checkActivitySet", () => {
     const refreshArmory = vi.fn().mockResolvedValueOnce({ ...profile, mintedAt: now - inventoryAge }).mockResolvedValue(profile);
 
     const result = await check({ refreshArmory });
-    expect(result).toMatchObject({ kind: "checked", forced: false, profileMint: now, inGame: slots });
+    expect(result).toMatchObject({ kind: "checked", forced: false, profile: { mintedAt: now }, inGame: slots });
     expect(fetchInGameLoadouts).toHaveBeenCalledTimes(slotCalls);
     expect(refreshArmory).toHaveBeenCalledTimes(profileCalls);
     expect(planSetSlots).toHaveBeenCalledOnce();
@@ -100,26 +100,32 @@ describe("checkActivitySet", () => {
     }
   });
 
-  test.each(["slots", "inventory", "newer read"])("a quick swap retries only the lagging response (%s)", async reason => {
-    const characterId = `swap-${reason}`;
+  test.each([
+    { reason: "pre-save slots", epoch: 1, slotAge: 4000, inventoryAge: 0, slotCalls: 2, profileCalls: 1 },
+    { reason: "pre-save inventory", epoch: 1, slotAge: 0, inventoryAge: 4000, slotCalls: 1, profileCalls: 2 },
+    { reason: "newer accepted slots", epoch: 0, slotAge: 4000, inventoryAge: 0, slotCalls: 2, profileCalls: 1 },
+  ])("a quick swap retries only the lagging response ($reason)", async ({
+    reason, epoch, slotAge, inventoryAge, slotCalls, profileCalls,
+  }) => {
+    // Keep each case's write history isolated, including when rerunning a test.
+    const characterId = crypto.randomUUID();
     const now = Date.now();
-    const stamp = { started: now, receivedAt: now, epoch: reason === "newer read" ? 0 : 1, sequence: 2 };
+    const stamp = { started: now, receivedAt: now, epoch, sequence: 2 };
     const latest = { ...inGame, stamp, mintedAt: now, serverNow: now };
-    if (reason === "newer read") {
+    if (reason === "newer accepted slots") {
       rememberRead(characterId, { ...latest, mintedAt: now - 1000, stamp: { ...stamp, sequence: 1 } });
     } else {
       recordSlotWrite(characterId, now - 3000);
     }
-    const old = now - 4000;
-    fetchInGameLoadouts.mockResolvedValueOnce({ ...latest, mintedAt: reason === "inventory" ? now : old })
+    fetchInGameLoadouts.mockResolvedValueOnce({ ...latest, mintedAt: now - slotAge })
       .mockResolvedValue({ ...latest, stamp: { ...stamp, sequence: 3 } });
     const profile = { data: { ...liveArmory, characters: [{ id: characterId }] }, mintedAt: now, isSuccess: true, error: null };
-    const refreshArmory = vi.fn().mockResolvedValueOnce({ ...profile, mintedAt: reason === "inventory" ? old : now })
+    const refreshArmory = vi.fn().mockResolvedValueOnce({ ...profile, mintedAt: now - inventoryAge })
       .mockResolvedValue(profile);
     const result = await check({ set: { ...set, characterId }, refreshArmory });
-    expect(result).toMatchObject({ kind: "checked", forced: false, inGame: { mintedAt: now }, profileMint: now });
-    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(reason === "inventory" ? 1 : 2);
-    expect(refreshArmory).toHaveBeenCalledTimes(reason === "inventory" ? 2 : 1);
+    expect(result).toMatchObject({ kind: "checked", forced: false, inGame: { mintedAt: now }, profile: { mintedAt: now } });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(slotCalls);
+    expect(refreshArmory).toHaveBeenCalledTimes(profileCalls);
     expect(planSetSlots).toHaveBeenCalledOnce();
   });
 

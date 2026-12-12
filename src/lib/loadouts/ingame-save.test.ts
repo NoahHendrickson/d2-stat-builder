@@ -15,7 +15,7 @@ import {
   recordSlotWrite,
   relabelInGameSlot,
   rereadInGameSlots,
-  SKIP_FRESHNESS_SLACK_MS,
+  MAX_SNAPSHOT_AGE_MS,
   slotSnapshotLanded,
   storeSlotsRead,
 } from "./ingame-save";
@@ -198,10 +198,10 @@ describe("equipInGameSlot and isMintedFresh", () => {
     expect(
       isMintedFresh({ mintedAt: t, serverNow: t, receivedAt: t, lastWriteAt: undefined, isSettling: true }),
     ).toBe(false);
-    // Cached profile older than SKIP_FRESHNESS_SLACK_MS before serverNow.
+    // Cached profile older than MAX_SNAPSHOT_AGE_MS before serverNow.
     expect(
       isMintedFresh({
-        mintedAt: t - SKIP_FRESHNESS_SLACK_MS - 1,
+        mintedAt: t - MAX_SNAPSHOT_AGE_MS - 1,
         serverNow: t,
         receivedAt: t,
         lastWriteAt: undefined,

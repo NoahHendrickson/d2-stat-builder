@@ -2,6 +2,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
+import type { ProfileRead } from "@/lib/armory/fresh-armory";
 import type { ArmorPiece } from "@/lib/armory/normalize";
 import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import { toast } from "@/lib/toast";
@@ -40,9 +41,10 @@ const CLOCK_SLACK_MS = 2000;
 /**
  * Maximum age of a freshly fetched in-game loadouts snapshot to trust it for skipping
  * unchanged slots. Bungie caches GetProfile aggressively; a response minted more than
- * this before receipt may predate a recent in-game edit.
+ * this before receipt may predate a recent in-game edit. The same limit caps preview
+ * reuse, counting time already spent in the cache toward the budget.
  */
-export const SKIP_FRESHNESS_SLACK_MS = 15_000;
+export const MAX_SNAPSHOT_AGE_MS = 15_000;
 
 /** Characters whose slots are waiting on a read newer than a write, and how many writes. */
 const settling = createStore<ReadonlyMap<string, number>>(new Map());
@@ -112,26 +114,26 @@ export function isMintedFresh({
   lastWriteAt: number | undefined;
   isSettling: boolean;
 }): boolean {
-  if (typeof mintedAt !== "number" || !Number.isFinite(mintedAt)) return false;
   if (isSettling) return false;
   const hasServerClock = typeof serverNow === "number" && Number.isFinite(serverNow);
   const referenceNow = hasServerClock ? serverNow : receivedAt;
   if (lastWriteAt !== undefined && startedAt < lastWriteAt) return false;
   const clockOffsetMs = hasServerClock ? serverNow - receivedAt : 0;
-  if (!mintedAfterWrite(mintedAt, lastWriteAt, clockOffsetMs)) return false;
-  return freshAt(mintedAt, referenceNow + Math.max(0, now - receivedAt));
+  return mintIsCurrent(mintedAt, referenceNow + Math.max(0, now - receivedAt), lastWriteAt, clockOffsetMs);
 }
 
-function freshAt(mintedAt: number | undefined, serverTime: number) {
-  return mintedAt !== undefined && Number.isFinite(mintedAt) && mintedAt >= serverTime - SKIP_FRESHNESS_SLACK_MS;
-}
-
-/** The inventory can lag behind a recent save even when the slots have caught up. */
-export function isProfileFreshForSkip(
-  characterId: string, mintedAt: number | undefined, receivedAt: number, slots: SlotsRead,
+function mintIsCurrent(
+  mintedAt: number | undefined, serverTime: number, lastWriteAt: number | undefined, clockOffsetMs: number,
 ) {
-  const offset = clockOffsetFor(slots);
-  return freshAt(mintedAt, receivedAt + offset) && mintedAfterWrite(mintedAt, lastSlotWriteAt.get(characterId), offset);
+  return mintedAt !== undefined && Number.isFinite(mintedAt) && mintedAt >= serverTime - MAX_SNAPSHOT_AGE_MS
+    && mintedAfterWrite(mintedAt, lastWriteAt, clockOffsetMs);
+}
+
+/** The slot check guards the pair against in-flight writes. Inventory can independently lag a completed save. */
+export function isProfileFreshForSkip(
+  characterId: string, profile: ProfileRead, clockOffsetMs: number, now = profile.receivedAt,
+) {
+  return mintIsCurrent(profile.mintedAt, now + clockOffsetMs, lastSlotWriteAt.get(characterId), clockOffsetMs);
 }
 
 /** Whether a fresh in-game slots response is safe to trust for skipping unchanged slots. */

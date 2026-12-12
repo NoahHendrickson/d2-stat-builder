@@ -56,13 +56,10 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     await page.waitFor(dialog, { gone: true });
     // Reopening checks again.
     await page.waitFor(async () => (await page.count(apply)) === 1);
-    // Keep the first response stale even on a slow run.
-    stub.store.ingameSlotsAgeMs = 60_000;
+    stub.store.nextIngameSlotsAgeMs = 60_000;
     const slotsMid = reads("/api/bungie/ingame-loadouts");
     const profileMid = reads("/api/bungie/profile");
     await page.click(apply);
-    await page.waitFor(() => reads("/api/bungie/ingame-loadouts") > slotsMid);
-    stub.store.ingameSlotsAgeMs = 0;
     await page.waitForText(/Checked against the game just now/, { within: dialog });
     expect(reads("/api/bungie/ingame-loadouts") === slotsMid + 2, "a stale slots response retries once");
     expect(reads("/api/bungie/profile") === profileMid + 1, "the current inventory is not requested twice");

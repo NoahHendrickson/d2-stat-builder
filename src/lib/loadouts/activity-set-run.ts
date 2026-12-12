@@ -198,7 +198,7 @@ async function run(
   let known: KnownSpots = staged.spots;
   const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" ? [id] : []);
   if (staging.moves.length) state.equippedAt = Date.now();
-  let baseArmory = check.armory;
+  let baseArmory = check.profile.data;
   let current = withKnownSpots(baseArmory, known);
 
   const toRelabel: RunnableSlot[] = [];
@@ -469,9 +469,9 @@ async function finishSet(request: FinishRequest) {
   const expected = check.plans.filter((p): p is RunnableSlot => p.kind !== "blocked" &&
     slots.some(s => s.index === p.index && (s.status === "updated" || s.status === "relabeled")));
   const final = !state.ended && !lastEquipFailure && state.equippedAt !== undefined && last
-    ? { plan: last, inGame: check.inGame, equippedAt: state.equippedAt, profileMint: check.profileMint }
+    ? { plan: last, inGame: check.inGame, equippedAt: state.equippedAt, profileMint: check.profile.mintedAt }
     : undefined;
-  const report = await verifySet(queryClient, check.character.id, expected, check.armory, manifest, started, refreshArmory, final);
+  const report = await verifySet(queryClient, check.character.id, expected, check.profile.data, manifest, started, refreshArmory, final);
   if (!report.worn) lastEquipFailure = "Couldn't confirm the final loadout on your character";
   return { lastEquipFailure, verified: !!final, differences: report.differences };
 }

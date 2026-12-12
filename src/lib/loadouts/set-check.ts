@@ -7,12 +7,15 @@ import type { QueryClient } from "@tanstack/react-query";
 import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { sleep } from "@/lib/sleep";
-import { readProfileOnce, rereadProfileResult } from "@/lib/armory/fresh-armory";
+import { readProfileOnce, rereadProfileResult, type ProfileRead } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
-import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip, type SlotsRead, isProfileFreshForSkip, SKIP_FRESHNESS_SLACK_MS } from "./ingame-save";
+import {
+  clockOffsetFor, fetchInGameLoadouts, InGameLoadoutsError, isProfileFreshForSkip,
+  isSlotsFreshForSkip, MAX_SNAPSHOT_AGE_MS, type SlotsRead,
+} from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
@@ -24,14 +27,22 @@ function fingerprint(set: ActivitySet, loadouts: readonly SavedLoadout[], inGame
   })]);
 }
 
+/** Judge each response at receipt, or both at confirmation when reusing a preview. */
+function judge(characterId: string, slots: SlotsRead, profile: ProfileRead | undefined, now?: number) {
+  return {
+    slots: isSlotsFreshForSkip(characterId, slots, now),
+    inventory: !!profile && !profile.data.incomplete && isProfileFreshForSkip(characterId, profile, clockOffsetFor(slots), now),
+  };
+}
+
 export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loadouts: readonly SavedLoadout[],
   manifest: Manifest, armory: Armory): check is Checked {
-  if (check?.kind !== "checked" || check.forced || check.armory !== armory) return false;
+  if (check?.kind !== "checked" || check.forced || check.profile.data !== armory) return false;
   const now = Date.now();
+  const fresh = judge(set.characterId, check.inGame, check.profile, now);
   return check.revision === gearRevision() && check.manifest === manifest &&
-    check.fingerprint === fingerprint(set, loadouts, check.inGame) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
-    isProfileFreshForSkip(set.characterId, check.profileMint, now, check.inGame) &&
-    isSlotsFreshForSkip(set.characterId, check.inGame, now);
+    check.fingerprint === fingerprint(set, loadouts, check.inGame) && now - check.startedAt <= MAX_SNAPSHOT_AGE_MS &&
+    fresh.inventory && fresh.slots;
 }
 
 interface Checked {
@@ -44,8 +55,7 @@ interface Checked {
   revision: number;
   fingerprint: string;
   manifest: Manifest;
-  profileMint?: number;
-  armory: Armory;
+  profile: ProfileRead;
   character: ArmoryCharacter;
 }
 
@@ -80,19 +90,16 @@ interface CheckRequest {
 /** Give Bungie's cache one chance to catch up, without refetching the current half. */
 async function readForComparison(characterId: string, refresh: CheckRequest["refreshArmory"], retry: boolean) {
   const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
-  if (!retry || !profile || profile.data.incomplete) return { slots, profile };
-
   // A response can be only seconds old and still predate the last set or a newer read.
-  const oldSlots = !isSlotsFreshForSkip(characterId, slots);
-  const oldInventory = !isProfileFreshForSkip(characterId, profile.mintedAt, profile.receivedAt, slots);
-  if (!oldSlots && !oldInventory) return { slots, profile };
+  const fresh = judge(characterId, slots, profile);
+  if (!retry || !profile || profile.data.incomplete || (fresh.slots && fresh.inventory)) return { slots, profile, fresh };
 
   await sleep(1000);
   const [nextSlots, nextProfile] = await Promise.all([
-    oldSlots ? fetchInGameLoadouts(characterId) : slots,
-    oldInventory ? readProfileOnce(refresh) : profile,
+    fresh.slots ? slots : fetchInGameLoadouts(characterId),
+    fresh.inventory ? profile : readProfileOnce(refresh),
   ]);
-  return { slots: nextSlots, profile: nextProfile };
+  return { slots: nextSlots, profile: nextProfile, fresh: judge(characterId, nextSlots, nextProfile) };
 }
 
 export async function checkActivitySet(
@@ -111,7 +118,7 @@ export async function checkActivitySet(
       reauth: err instanceof InGameLoadoutsError && err.reauth,
     };
   }
-  const { slots: inGame, profile: read } = reads;
+  const { slots: inGame, profile: read, fresh } = reads;
   const input = { inGame, fingerprint: fingerprint(set, loadouts, inGame) };
   if (!read || read.data.incomplete) {
     // Apply can retry a missing profile, but cannot resolve gear without one.
@@ -125,17 +132,16 @@ export async function checkActivitySet(
   }
   // Freshness is required to skip a save. Even an older complete read can
   // supply the gear for an explicit update. Judge each read at its own receipt.
-  const currentInventory = isProfileFreshForSkip(set.characterId, read.mintedAt, read.receivedAt, inGame);
-  const current = currentInventory && revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
+  const current = fresh.inventory && fresh.slots && revision === gearRevision();
   const forceAll = mode !== "compare" || !current;
   const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
   const staging = planSetStaging(plans, set.characterId, queryClient);
   if (!current && mode !== "update-unsure") {
     // Preview displacements without reporting matches or missing items from old data.
-    return { kind: "unsure", reason: currentInventory ? "slots" : "inventory", ...input, room: staging.room };
+    return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input, room: staging.room };
   }
   return { kind: "checked", ...input, startedAt, revision, manifest, staging, plans, forced: forceAll,
-    profileMint: read.mintedAt, armory, character };
+    profile: read, character };
 }
 
 function forceApply(check: Checked): Checked {
