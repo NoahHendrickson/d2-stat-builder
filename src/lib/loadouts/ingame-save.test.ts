@@ -323,7 +323,7 @@ test("a delayed pre-write response is stale even if receipt time suggests clock 
   expect(isMintedFresh({ mintedAt: 10_000, serverNow: 10_000, startedAt: 9_500,
     receivedAt: 15_000, lastWriteAt: 12_000, isSettling: false })).toBe(false);
   expect(isMintedFresh({ mintedAt: 10_000, serverNow: 10_000, receivedAt: 10_000,
-    now: 15_001, lastWriteAt: undefined, isSettling: false })).toBe(false);
+    now: 25_001, lastWriteAt: undefined, isSettling: false })).toBe(false);
 });
 
 test("a late check cannot replace a newer slot mint", () => {
@@ -353,7 +353,7 @@ test("read provenance survives copying and a slow parallel profile", async () =>
   vi.useFakeTimers();
   try {
     const now = Date.now();
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...slots, mintedAt: now - 2000, serverNow: now })));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...slots, mintedAt: now - 12_000, serverNow: now })));
     const read = structuredClone(await fetchInGameLoadouts("parallel"));
     await vi.advanceTimersByTimeAsync(4000);
     expect(isSlotsFreshForSkip("parallel", read)).toBe(true);

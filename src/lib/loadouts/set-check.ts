@@ -12,7 +12,7 @@ import type { RefreshResult } from "@/lib/armory/use-armory";
 import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
-import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip, type SlotsRead, freshAt, clockOffsetFor, SKIP_FRESHNESS_SLACK_MS } from "./ingame-save";
+import { fetchInGameLoadouts, InGameLoadoutsError, isSlotsFreshForSkip, type SlotsRead, isProfileFreshForSkip, SKIP_FRESHNESS_SLACK_MS } from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
@@ -30,7 +30,7 @@ export function reusableCheck(check: SetCheck | undefined, set: ActivitySet, loa
   const now = Date.now();
   return check.revision === gearRevision() && check.manifest === manifest &&
     check.fingerprint === fingerprint(set, loadouts, check.inGame) && now - check.startedAt <= SKIP_FRESHNESS_SLACK_MS &&
-    freshAt(check.profileMint, now + clockOffsetFor(check.inGame)) &&
+    isProfileFreshForSkip(set.characterId, check.profileMint, now, check.inGame) &&
     isSlotsFreshForSkip(set.characterId, check.inGame, now);
 }
 
@@ -82,9 +82,9 @@ async function readForComparison(characterId: string, refresh: CheckRequest["ref
   const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
   if (!retry || !profile || profile.data.incomplete) return { slots, profile };
 
-  const offset = clockOffsetFor(slots);
-  const oldSlots = !freshAt(slots.mintedAt, slots.stamp.receivedAt + offset);
-  const oldInventory = !freshAt(profile.mintedAt, profile.receivedAt + offset);
+  // A response can be only seconds old and still predate the last set or a newer read.
+  const oldSlots = !isSlotsFreshForSkip(characterId, slots);
+  const oldInventory = !isProfileFreshForSkip(characterId, profile.mintedAt, profile.receivedAt, slots);
   if (!oldSlots && !oldInventory) return { slots, profile };
 
   await sleep(1000);
@@ -125,7 +125,7 @@ export async function checkActivitySet(
   }
   // Freshness is required to skip a save. Even an older complete read can
   // supply the gear for an explicit update. Judge each read at its own receipt.
-  const currentInventory = freshAt(read.mintedAt, read.receivedAt + clockOffsetFor(inGame));
+  const currentInventory = isProfileFreshForSkip(set.characterId, read.mintedAt, read.receivedAt, inGame);
   const current = currentInventory && revision === gearRevision() && isSlotsFreshForSkip(set.characterId, inGame);
   const forceAll = mode !== "compare" || !current;
   const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });

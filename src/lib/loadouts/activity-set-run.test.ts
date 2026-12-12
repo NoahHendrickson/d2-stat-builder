@@ -22,6 +22,7 @@ const orderSlots = vi.fn();
 const canSafelyReorder = vi.fn();
 const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
 
+vi.mock("../sleep", () => ({ sleep: async () => {} }));
 vi.mock("./apply-client", () => ({
   applySavedLoadout: (...args: unknown[]) => applySavedLoadout(...args),
 }));
@@ -425,7 +426,7 @@ describe("runActivitySet", () => {
     expect(preview.kind).toBe("unsure");
     expect(applySavedLoadout).not.toHaveBeenCalled();
     expect(await runActivitySet({ ...args, preview })).toBe(true);
-    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(reason === "slots" ? 3 : 2);
     expect(planSetSlots.mock.lastCall?.[0]).toMatchObject({ forceAll: true });
     expect(applySavedLoadout.mock.calls.map(([req]) => req.snapshot.loadoutIndex)).toEqual([0, 1]);
     expect(relabelInGameSlot).not.toHaveBeenCalled();

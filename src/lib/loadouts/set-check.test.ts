@@ -6,7 +6,6 @@ import type { ActivitySet } from "./activity-sets";
 import type { SetCheck, SetCheckState } from "./set-check";
 
 const fetchInGameLoadouts = vi.fn();
-const isSlotsFreshForSkip = vi.fn();
 const planSetSlots = vi.fn();
 
 class InGameLoadoutsError extends Error {
@@ -21,13 +20,13 @@ class InGameLoadoutsError extends Error {
 vi.mock("./ingame-save", async (original) => ({
   ...await original<typeof import("./ingame-save")>(),
   fetchInGameLoadouts: (...args: unknown[]) => fetchInGameLoadouts(...args),
-  isSlotsFreshForSkip: (...args: unknown[]) => isSlotsFreshForSkip(...args),
   InGameLoadoutsError,
 }));
 vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSlots(...args) }));
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
+const { recordSlotWrite, rememberRead } = await import("./ingame-save");
 const { checkActivitySet, setCheckView, withCheckDeadline, previewStillHolds, reusableCheck } = await import("./set-check");
 
 const set: ActivitySet = { id: "s", name: "Raid", characterId: "c1", classType: 0, slots: [] };
@@ -45,7 +44,6 @@ const check = (overrides: Partial<Parameters<typeof checkActivitySet>[0]> = {}, 
 
 beforeEach(() => {
   fetchInGameLoadouts.mockReset().mockResolvedValue(inGame);
-  isSlotsFreshForSkip.mockReset().mockReturnValue(true);
   planSetSlots.mockReset().mockReturnValue([]);
 });
 
@@ -59,9 +57,9 @@ describe("checkActivitySet", () => {
 
   test.each([
     { slotAge: 0, inventoryAge: 0, slotCalls: 1, profileCalls: 1 },
-    { slotAge: 6000, inventoryAge: 0, slotCalls: 2, profileCalls: 1 },
-    { slotAge: 0, inventoryAge: 6000, slotCalls: 1, profileCalls: 2 },
-    { slotAge: 6000, inventoryAge: 6000, slotCalls: 2, profileCalls: 2 },
+    { slotAge: 16_000, inventoryAge: 0, slotCalls: 2, profileCalls: 1 },
+    { slotAge: 0, inventoryAge: 16_000, slotCalls: 1, profileCalls: 2 },
+    { slotAge: 16_000, inventoryAge: 16_000, slotCalls: 2, profileCalls: 2 },
   ])("retries only old data before comparing slots ($slotAge ms) and inventory ($inventoryAge ms)", async ({
     slotAge, inventoryAge, slotCalls, profileCalls,
   }) => {
@@ -79,8 +77,54 @@ describe("checkActivitySet", () => {
     expect(planSetSlots.mock.calls[0][0]).toMatchObject({ forceAll: false, inGame: slots });
   });
 
+  test.each(["slots", "inventory"])("the 15-second limit includes time %s spent in Bungie's cache", async source => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const manifest = {} as Manifest;
+      const slotMint = source === "slots" ? now - 10_000 : now;
+      const profileMint = source === "inventory" ? now - 10_000 : now;
+      const read = { ...inGame, mintedAt: slotMint, serverNow: now, stamp: { ...inGame.stamp, receivedAt: now } };
+      fetchInGameLoadouts.mockResolvedValue(read);
+      const refreshArmory = vi.fn(async () => ({ data: liveArmory, mintedAt: profileMint, isSuccess: true, error: null }));
+      const preview = await check({ manifest, refreshArmory });
+      expect(preview.kind).toBe("checked");
+      expect(fetchInGameLoadouts).toHaveBeenCalledOnce();
+      expect(refreshArmory).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(5000);
+      expect(reusableCheck(preview, set, [], manifest, liveArmory)).toBe(true);
+      vi.advanceTimersByTime(1);
+      expect(reusableCheck(preview, set, [], manifest, liveArmory)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(["slots", "inventory", "newer read"])("a quick swap retries only the lagging response (%s)", async reason => {
+    const characterId = `swap-${reason}`;
+    const now = Date.now();
+    const stamp = { started: now, receivedAt: now, epoch: reason === "newer read" ? 0 : 1, sequence: 2 };
+    const latest = { ...inGame, stamp, mintedAt: now, serverNow: now };
+    if (reason === "newer read") {
+      rememberRead(characterId, { ...latest, mintedAt: now - 1000, stamp: { ...stamp, sequence: 1 } });
+    } else {
+      recordSlotWrite(characterId, now - 3000);
+    }
+    const old = now - 4000;
+    fetchInGameLoadouts.mockResolvedValueOnce({ ...latest, mintedAt: reason === "inventory" ? now : old })
+      .mockResolvedValue({ ...latest, stamp: { ...stamp, sequence: 3 } });
+    const profile = { data: { ...liveArmory, characters: [{ id: characterId }] }, mintedAt: now, isSuccess: true, error: null };
+    const refreshArmory = vi.fn().mockResolvedValueOnce({ ...profile, mintedAt: reason === "inventory" ? old : now })
+      .mockResolvedValue(profile);
+    const result = await check({ set: { ...set, characterId }, refreshArmory });
+    expect(result).toMatchObject({ kind: "checked", forced: false, inGame: { mintedAt: now }, profileMint: now });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(reason === "inventory" ? 1 : 2);
+    expect(refreshArmory).toHaveBeenCalledTimes(reason === "inventory" ? 2 : 1);
+    expect(planSetSlots).toHaveBeenCalledOnce();
+  });
+
   test("the automatic retry stops after one attempt and respects sign-in failures", async () => {
-    fetchInGameLoadouts.mockResolvedValueOnce({ ...inGame, mintedAt: -6000 })
+    fetchInGameLoadouts.mockResolvedValueOnce({ ...inGame, mintedAt: -16_000 })
       .mockRejectedValueOnce(new InGameLoadoutsError("Sign in again", true));
     expect(await check()).toEqual({ kind: "error", error: "Sign in again", reauth: true });
     expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
@@ -88,7 +132,7 @@ describe("checkActivitySet", () => {
   });
 
   test("a confirmed unsure update goes straight to the requested save plan", async () => {
-    fetchInGameLoadouts.mockResolvedValue({ ...inGame, mintedAt: -6000 });
+    fetchInGameLoadouts.mockResolvedValue({ ...inGame, mintedAt: -16_000 });
     expect(await check({}, "update-unsure")).toMatchObject({ kind: "checked", forced: true });
     expect(fetchInGameLoadouts).toHaveBeenCalledOnce();
     expect(planSetSlots.mock.calls[0][0]).toMatchObject({ forceAll: true });
@@ -103,7 +147,7 @@ describe("checkActivitySet", () => {
         return { ...inGame, mintedAt: now + 4000, serverNow: now + 4000, stamp: { ...inGame.stamp, receivedAt: now + 4000 } };
       });
       const pending = check({ refreshArmory: async () =>
-        ({ data: liveArmory, mintedAt: now - 2000, isSuccess: true, error: null }) });
+        ({ data: liveArmory, mintedAt: now - 12_000, isSuccess: true, error: null }) });
       await vi.runAllTimersAsync();
       expect(await pending).toMatchObject({ kind: "checked" });
     } finally {
@@ -114,10 +158,11 @@ describe("checkActivitySet", () => {
   test("stale checks can preview moves but never report a match or mismatch", async () => {
     const plans = [{ index: 0, kind: "exact", gear: [] }];
     planSetSlots.mockReturnValue(plans);
-    isSlotsFreshForSkip.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
     expect(await check()).toMatchObject({ kind: "checked", plans });
+    const old = { ...inGame, mintedAt: -16_000 };
+    fetchInGameLoadouts.mockResolvedValueOnce(old).mockResolvedValueOnce(old);
     const stale = await check();
-    expect(stale).toMatchObject({ kind: "unsure", reason: "slots", inGame, room: [] });
+    expect(stale).toMatchObject({ kind: "unsure", reason: "slots", inGame: old, room: [] });
     expect(stale).not.toHaveProperty("plans");
     expect(await check()).toMatchObject({ kind: "checked", plans });
     expect(planSetSlots.mock.calls.map(([arg]) => arg.forceAll)).toEqual([false, true, false]);
@@ -127,7 +172,7 @@ describe("checkActivitySet", () => {
     const result = await check({
       refreshArmory: async () => ({
         data: kind === "old" ? liveArmory : { ...liveArmory, incomplete: true, characters: [] },
-        mintedAt: kind === "old" ? -6000 : 1, isSuccess: true, error: null,
+        mintedAt: kind === "old" ? -16_000 : 1, isSuccess: true, error: null,
       }),
     });
     expect(result).toMatchObject({ kind: "unsure", reason: "inventory", inGame });

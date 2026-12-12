@@ -42,7 +42,7 @@ const CLOCK_SLACK_MS = 2000;
  * unchanged slots. Bungie caches GetProfile aggressively; a response minted more than
  * this before receipt may predate a recent in-game edit.
  */
-export const SKIP_FRESHNESS_SLACK_MS = 5000;
+export const SKIP_FRESHNESS_SLACK_MS = 15_000;
 
 /** Characters whose slots are waiting on a read newer than a write, and how many writes. */
 const settling = createStore<ReadonlyMap<string, number>>(new Map());
@@ -122,8 +122,16 @@ export function isMintedFresh({
   return freshAt(mintedAt, referenceNow + Math.max(0, now - receivedAt));
 }
 
-export function freshAt(mintedAt: number | undefined, serverTime: number) {
+function freshAt(mintedAt: number | undefined, serverTime: number) {
   return mintedAt !== undefined && Number.isFinite(mintedAt) && mintedAt >= serverTime - SKIP_FRESHNESS_SLACK_MS;
+}
+
+/** The inventory can lag behind a recent save even when the slots have caught up. */
+export function isProfileFreshForSkip(
+  characterId: string, mintedAt: number | undefined, receivedAt: number, slots: SlotsRead,
+) {
+  const offset = clockOffsetFor(slots);
+  return freshAt(mintedAt, receivedAt + offset) && mintedAfterWrite(mintedAt, lastSlotWriteAt.get(characterId), offset);
 }
 
 /** Whether a fresh in-game slots response is safe to trust for skipping unchanged slots. */
