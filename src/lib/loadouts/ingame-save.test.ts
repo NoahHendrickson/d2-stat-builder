@@ -1,3 +1,4 @@
+import { slotQuery } from "./use-ingame-loadouts";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
@@ -6,6 +7,7 @@ import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import {
   clearInGameSlots,
+  createLoadoutActionGap, fetchInGameLoadouts, isSlotsFreshForSkip,
   equipInGameSlot,
   inGameLoadoutsKey,
   isMintedFresh,
@@ -21,6 +23,7 @@ import {
 const signOut = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/auth/sign-out", () => ({ handleSessionExpired: signOut }));
 
+const stamp = (time: number, epoch = 0) => ({ started: time, receivedAt: time, epoch, sequence: 1 });
 const filled = (index: number) => ({
   index,
   nameHash: 1,
@@ -277,8 +280,8 @@ describe("equipInGameSlot and isMintedFresh", () => {
     });
     const updated = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c-opt"))!;
     expect(updated.mintedAt).toBe(mintedAt);
-    expect(isReadNewerThanWrite("c-opt", { mintedAt: updated.mintedAt }, 50_000)).toBe(false);
-    expect(isReadNewerThanWrite("c-opt", { mintedAt: Date.now() + 3000 }, Date.now())).toBe(true);
+    expect(isReadNewerThanWrite("c-opt", { ...updated, stamp: stamp(50_000) })).toBe(false);
+    expect(isReadNewerThanWrite("c-opt", { ...updated, mintedAt: Date.now() + 3000, stamp: stamp(Date.now(), 2) })).toBe(true);
     expect(updated.slots[0]).toEqual({
       index: 0,
       nameHash: 7,
@@ -296,23 +299,23 @@ describe("equipInGameSlot and isMintedFresh", () => {
 });
 
 describe("storeSlotsRead", () => {
-  const read = (mintedAt: number): InGameLoadoutsResponse =>
-    ({ slots: [filled(0)], mintedAt, serverNow: mintedAt }) as unknown as InGameLoadoutsResponse;
+  const read = (mintedAt: number, epoch = 0) =>
+    ({ ...slots, mintedAt, serverNow: mintedAt, stamp: stamp(mintedAt, epoch) });
 
   test("keeps a read minted after the last write and drops an older one", () => {
     const queryClient = new QueryClient();
     recordSlotWrite("c-store", 100_000);
-    expect(storeSlotsRead(queryClient, "c-store", read(90_000), 90_000)).toBe(false);
+    expect(storeSlotsRead(queryClient, "c-store", read(90_000, 1))).toBe(false);
     expect(queryClient.getQueryData(inGameLoadoutsKey("c-store"))).toBeUndefined();
-    const fresh = read(200_000);
-    expect(storeSlotsRead(queryClient, "c-store", fresh, 200_000)).toBe(true);
+    const fresh = read(200_000, 1);
+    expect(storeSlotsRead(queryClient, "c-store", fresh)).toBe(true);
     expect(queryClient.getQueryData(inGameLoadoutsKey("c-store"))).toBe(fresh);
   });
 
   test("with `since`, a read must also be minted after it", () => {
     const queryClient = new QueryClient();
-    expect(storeSlotsRead(queryClient, "c-since", read(150_000), 150_000, 300_000)).toBe(false);
-    expect(storeSlotsRead(queryClient, "c-since", read(400_000), 400_000, 300_000)).toBe(true);
+    expect(storeSlotsRead(queryClient, "c-since", read(150_000), 300_000)).toBe(false);
+    expect(storeSlotsRead(queryClient, "c-since", read(400_000), 300_000)).toBe(true);
   });
 });
 
@@ -325,8 +328,8 @@ test("a delayed pre-write response is stale even if receipt time suggests clock 
 
 test("a late check cannot replace a newer slot mint", () => {
   const queryClient = new QueryClient();
-  expect(storeSlotsRead(queryClient, "late", { ...slots, mintedAt: 20_000 })).toBe(true);
-  expect(storeSlotsRead(queryClient, "late", { ...slots, mintedAt: 10_000 })).toBe(false);
+  expect(storeSlotsRead(queryClient, "late", { ...slots, stamp: stamp(20_000), mintedAt: 20_000 })).toBe(true);
+  expect(storeSlotsRead(queryClient, "late", { ...slots, stamp: stamp(20_000), mintedAt: 10_000 })).toBe(false);
 });
 
 test("one shared poll waits for actual contents even after a new mint", async () => {
@@ -339,6 +342,57 @@ test("one shared poll waits for actual contents even after a new mint", async ()
     const pending = rereadInGameSlots(new QueryClient(), "content", since, data => data.slots[0].nameHash === 2);
     await vi.runAllTimersAsync();
     expect((await pending)?.slots[0].nameHash).toBe(2);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("read provenance survives copying and a slow parallel profile", async () => {
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...slots, mintedAt: now - 2000, serverNow: now })));
+    const read = structuredClone(await fetchInGameLoadouts("parallel"));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(isSlotsFreshForSkip("parallel", read)).toBe(true);
+    expect(isSlotsFreshForSkip("parallel", read, Date.now())).toBe(false);
+    recordSlotWrite("parallel");
+    expect(isSlotsFreshForSkip("parallel", { ...read })).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("slow slot actions still leave a full second from completion", async () => {
+  vi.useFakeTimers();
+  try {
+    const gap = createLoadoutActionGap();
+    await vi.advanceTimersByTimeAsync(1200);
+    gap.mark();
+    const finished = Date.now();
+    const waiting = gap.wait();
+    await vi.runAllTimersAsync();
+    await waiting;
+    expect(Date.now() - finished).toBe(1000);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a reopened slot list with no cache retries a pre-write read", async () => {
+  vi.useFakeTimers();
+  try {
+    const queryClient = new QueryClient();
+    const now = Date.now();
+    recordSlotWrite("reopened", now);
+    const fetch = vi.fn(async () => Response.json({ ...slots, mintedAt: Date.now(), serverNow: Date.now() }));
+    vi.stubGlobal("fetch", fetch);
+    const pending = queryClient.fetchQuery(slotQuery(queryClient, "reopened"));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await pending).mintedAt).toBe(now + 3000);
     expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();

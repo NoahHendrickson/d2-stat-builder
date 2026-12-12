@@ -87,7 +87,6 @@ export async function runGearJob<J extends GearJob, T>(
     toast.info(blocked);
     return undefined;
   }
-  if (job.kind !== "set-run") gearGeneration++;
   const id = Symbol(job.kind);
   running.set([...running.get(), { id, job }]);
   try {

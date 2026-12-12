@@ -61,7 +61,7 @@ export interface InGameSlotChoice extends SlotIdentifiers {
 
 /** Result of one in-game loadout slot mutation (snapshot, relabel, clear, equip). */
 export type SlotActionResult =
-  | { ok: true; elapsedMs?: number }
+  | { ok: true }
   | { ok: false; error: string; reauth: boolean; unknown?: boolean };
 
 export const LOADOUT_REAUTH_MESSAGE = "Bungie needs you to sign in again";

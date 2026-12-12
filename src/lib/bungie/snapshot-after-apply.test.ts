@@ -36,6 +36,15 @@ describe("snapshotAfterApply", () => {
       ...overrides,
     });
 
+  test("a retry that times out before sending is a known failure", async () => {
+    snapshotLoadout.mockRejectedValueOnce(new BungieHttpError(200, "slow down", 1672));
+    const remainingMs = vi.fn().mockReturnValueOnce(60000).mockReturnValueOnce(59000).mockReturnValueOnce(58000).mockReturnValue(0);
+    const pending = run({ remainingMs });
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual({ ok: false, error: "Out of time to save this slot", reauth: false });
+    expect(snapshotLoadout).toHaveBeenCalledTimes(1);
+  });
+
   test("waits LOADOUT_ACTION_GAP_MS then snapshots when fully applied", async () => {
     const p = run();
     await vi.advanceTimersByTimeAsync(LOADOUT_ACTION_GAP_MS - 1);

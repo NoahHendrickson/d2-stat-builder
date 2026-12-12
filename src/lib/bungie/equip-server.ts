@@ -1,6 +1,8 @@
 // Server half of moving / equipping / socketing gear, shared by /api/bungie/equip and
 // /api/bungie/apply-loadout. Everything here runs with the user's own OAuth token, so
 // Bungie enforces ownership; our job is sequencing, spacing, and readable errors.
+import { spotFor } from "../loadouts/known-moves";
+import { SINGLE_APPLY, type ApplyPolicy } from "../loadouts/apply-policy";
 import type { HttpClient } from "bungie-api-ts/http";
 import {
   equipItems,
@@ -259,8 +261,7 @@ export async function stageAndEquip({
   items,
   spares,
   mode = "equip",
-  strict = false,
-  reserved = [],
+  policy = SINGLE_APPLY,
   alreadyWorn,
   onProgress,
   shouldStop,
@@ -275,8 +276,7 @@ export async function stageAndEquip({
   /** Per staged item: same-slot pieces on the character we may vault to make room. */
   spares?: SpareItems;
   mode?: "move" | "equip";
-  strict?: boolean;
-  reserved?: readonly string[];
+  policy?: ApplyPolicy;
   /**
    * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads).
    * Resolved right before `EquipItems`; items that both the client and Bungie show as
@@ -284,13 +284,13 @@ export async function stageAndEquip({
    */
   alreadyWorn?: () => Promise<ReadonlySet<string>>;
   onProgress?: (event: EquipProgressEvent) => void;
-  /** Checked before each item's first hop, never mid-item. */
+  /** Checked before each item, and between hops when the policy requires it. */
   shouldStop?: StopCheck;
   /** Awaited cancel check right before `EquipItems` (defaults to `shouldStop`). */
   confirmStop?: StopCheck;
 }): Promise<ItemResult[]> {
   const failed = new Map<string, string>();
-  const ambiguous = (err: unknown) => strict && (!(err instanceof BungieHttpError) || err.status >= 500 || !err.code);
+  const ambiguous = (err: unknown) => policy.abortOnAmbiguous && (!(err instanceof BungieHttpError) || err.status >= 500 || !err.code);
   /** Staged item → spares vaulted to make room for it. */
   const vaulted = new Map<string, string[]>();
   const started = new Set<string>();
@@ -324,7 +324,7 @@ export async function stageAndEquip({
   const pacer = createPacer(ACTION_SPACING_MS);
   const transfer = (action: TransferAction) =>
     pacer.run(async () => {
-      if (strict) await checkpoint(shouldStop);
+      if (policy.checkBetweenHops) await checkpoint(shouldStop);
       const base = {
         itemReferenceHash: action.itemReferenceHash,
         stackSize: 1,
@@ -340,7 +340,7 @@ export async function stageAndEquip({
 
   const slotOf = new Map(items.map((i) => [i.itemInstanceId, i.slot]));
   /** Staged items plus every spare we've tried to vault — never offered again. */
-  const tried = new Set([...reserved, ...items.map((i) => i.itemInstanceId)]);
+  const tried = new Set([...(policy.intent?.reserved ?? []), ...items.map((i) => i.itemInstanceId)]);
   const landings = new Map<string, ItemResult["landed"]>();
   /**
    * A character's unequipped inventory, read on the first slot the client's spares can't
@@ -383,7 +383,7 @@ export async function stageAndEquip({
   };
 
   for (const action of actions) {
-    if (strict && failed.size) break;
+    if (policy.allOrNothing && failed.size) break;
     if (failed.has(action.itemId)) continue; // earlier hop failed
     if (!started.has(action.itemId)) await checkpoint(shouldStop);
     start(action.itemId);
@@ -404,8 +404,8 @@ export async function stageAndEquip({
     for (;;) {
       try {
         await transfer(action);
-        landings.set(action.itemId, action.transferToVault ? { location: "vault" }
-          : { location: "inventory", characterId: action.characterId });
+        landings.set(action.itemId, spotFor(action.transferToVault
+          ? { kind: "vault" } : { kind: "character", characterId: action.characterId }));
         message = undefined;
         break;
       } catch (err) {
@@ -451,7 +451,7 @@ export async function stageAndEquip({
 
   const stagedIds = items.map((i) => i.itemInstanceId).filter((id) => !failed.has(id));
   const results: ItemResult[] = [];
-  if (strict && failed.size) {
+  if (policy.allOrNothing && failed.size) {
     for (const id of stagedIds) failed.set(id, "Skipped after a required transfer failed");
   } else if (mode === "move") {
     for (const id of stagedIds) {
@@ -483,7 +483,7 @@ export async function stageAndEquip({
       let res;
       try {
         res = await pacer.run(async () => {
-          if (strict) await checkpoint(shouldStop);
+          if (policy.checkBetweenHops) await checkpoint(shouldStop);
           return equipItems(http, { itemIds: ids, characterId, membershipType });
         });
       } catch (err) {
@@ -525,7 +525,7 @@ export async function stageAndEquip({
     // before the loadout's exotic is equipped (Bungie 1641 otherwise).
     const { first, second } = planEquipBatches(toEquip, items);
     await collect(first);
-    if (strict && results.some(r => !r.ok)) {
+    if (policy.allOrNothing && results.some(r => !r.ok)) {
       for (const id of second) failed.set(id, "Skipped exotic after a required equip failed");
     } else {
       if (second.length && first.length) await checkpoint(confirmStop ?? shouldStop);
@@ -600,7 +600,7 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
         if (tries++ > 0) {
           restMs = PLUG_THROTTLED_REST_MS;
           await checkpoint(shouldStop);
-          if (deadline !== undefined && Date.now() >= deadline) throw new Error(OUT_OF_TIME_MESSAGE);
+          if (deadline !== undefined && Date.now() >= deadline) return null;
         }
         pacer.stamp();
         return insertSocketPlugFree(http, {
@@ -614,6 +614,7 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
           membershipType,
         });
       });
+      if (res === null) return { ok: false, message: OUT_OF_TIME_MESSAGE };
       return { ok: true, response: res?.Response };
     } catch (err) {
       if (err instanceof BungieHttpError && err.status === 401) throw err;

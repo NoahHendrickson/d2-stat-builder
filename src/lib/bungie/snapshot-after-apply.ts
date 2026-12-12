@@ -57,15 +57,13 @@ export async function snapshotAfterApply({
 
   try {
     let attempt = 0;
-    let started = Date.now();
-    await withThrottleRetry(async () => {
+    const saved = await withThrottleRetry(async () => {
       if (attempt++ && (isClosed() || await confirmStop())) throw new ApplyCancelledError();
-      if (remainingMs() < 1000) throw new Error("Out of time to save this slot");
-      started = Date.now();
-      return snapshotLoadout(http, { ...snapshot, membershipType });
+      if (remainingMs() < 1000) return false;
+      await snapshotLoadout(http, { ...snapshot, membershipType });
+      return true;
     });
-    const elapsedMs = Date.now() - started;
-    return { ok: true, ...(elapsedMs ? { elapsedMs } : {}) };
+    return saved ? { ok: true } : { ok: false, error: "Out of time to save this slot", reauth: false };
   } catch (err) {
     if (err instanceof ApplyCancelledError) throw err;
     if (err instanceof BungieHttpError && err.status === 401) {

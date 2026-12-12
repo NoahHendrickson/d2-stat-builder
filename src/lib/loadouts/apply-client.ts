@@ -1,5 +1,6 @@
 "use client";
 
+import { SINGLE_APPLY, type ApplyPolicy } from "./apply-policy";
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { signOutForReauth } from "@/lib/auth/sign-out";
@@ -25,7 +26,7 @@ import type {
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
-import { compileLoadout, snapshotProblem } from "./compile-loadout";
+import { compileLoadout } from "./compile-loadout";
 import { knownFor } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
@@ -93,8 +94,7 @@ export async function applySavedLoadout({
   manifest,
   queryClient,
   quiet,
-  reserved,
-  worn,
+  policy = SINGLE_APPLY,
   snapshot,
   known,
 }: {
@@ -111,8 +111,7 @@ export async function applySavedLoadout({
   queryClient: QueryClient;
   /** Suppresses the per-loadout outcome toast when this apply is part of an activity-set run. */
   quiet?: boolean;
-  reserved?: string[];
-  worn?: string[];
+  policy?: ApplyPolicy;
   /** Optional in-game slot to snapshot on the server right after the apply succeeds. */
   snapshot?: InGameSlotChoice;
   /**
@@ -130,7 +129,7 @@ export async function applySavedLoadout({
   // than once below.
   const owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
   const compiled = compileLoadout({
-    strict: !!reserved,
+    policy,
     saved,
     resolved,
     character,
@@ -141,9 +140,9 @@ export async function applySavedLoadout({
   });
 
   const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
-  const problem = reserved && snapshotProblem(saved, resolved, character, compiled);
+  const problem = compiled.problem;
   if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
-  const spares = planSpares([...owned, ...ownedWeapons], items, character.id, reserved);
+  const spares = planSpares([...owned, ...ownedWeapons], items, character.id, policy.intent?.reserved);
   const pieceName = (id: string) =>
     owned.find((p) => p.instanceId === id)?.name ??
     ownedWeapons.find((w) => w.instanceId === id)?.name ??
@@ -217,8 +216,7 @@ export async function applySavedLoadout({
     items,
     targets,
     known: knownFor(known, targets),
-    reserved,
-    worn,
+    policy,
     spares,
     snapshot: snapshot ? { characterId: character.id, ...snapshot } : undefined,
     labelOf,
@@ -340,8 +338,7 @@ async function streamApply({
   items,
   targets,
   known,
-  reserved,
-  worn,
+  policy = SINGLE_APPLY,
   spares,
   snapshot,
   labelOf,
@@ -358,8 +355,7 @@ async function streamApply({
   targets: ApplyTargets;
   /** Confirmed states of target items, from an activity-set run's earlier slots. */
   known?: Record<string, LiveItem>;
-  reserved?: string[];
-  worn?: string[];
+  policy?: ApplyPolicy;
   spares: SpareItems;
   snapshot?: SnapshotRequest;
   labelOf: (plug: PlugRequest & Partial<Pick<PlannedPlug, "clear" | "current">>) => string;
@@ -429,7 +425,7 @@ async function streamApply({
         items,
         targets,
         ...(known ? { known } : {}),
-        reserved, worn,
+        policy: policy.intent,
         spares,
         applyId,
         ...(snapshot ? { snapshot } : {}),
@@ -451,7 +447,7 @@ async function streamApply({
     failCard(message);
     if (!showCard) toast.error(message);
     if (data?.reauth || res.status === 401) void signOutForReauth(queryClient);
-    if (reserved && (res.ok || res.status >= 500)) {
+    if (policy.abortOnAmbiguous && (res.ok || res.status >= 500)) {
       await requestCancel().catch(() => {});
       return { equip: [], plugs: [], inPlace: [], unknown: true, showCard, labelFor: labelOf };
     }

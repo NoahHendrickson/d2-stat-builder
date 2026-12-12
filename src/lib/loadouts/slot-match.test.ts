@@ -527,7 +527,7 @@ describe("activity set preflight and readback", () => {
       { ...weapon, instanceId: "spare", name: "Replacement", location: "vault", characterId: undefined },
     ] } as Armory;
     const plan = planFor(saved, armory);
-    expect(plan.moves).toContain("Replacement");
+    expect(plan.moves?.map(m => m.name)).toContain("Replacement");
     const staging = planSetStaging([plan], CHAR, new QueryClient());
     expect(staging.reserved).toContain("spare");
     // Even with every named item on character, capacity must be checked.
@@ -545,13 +545,13 @@ describe("activity set preflight and readback", () => {
       const serverNow = receivedAt + 60_000;
       const refresh = vi.fn(async () => ({
         data: armory, isSuccess: true, error: null,
-        mintedAt: fresh && Date.now() > receivedAt ? serverNow + 1000 : serverNow - 1,
+        mintedAt: fresh && Date.now() > receivedAt + 4000 ? serverNow + 1000 : serverNow - 1,
       }));
       const pending = verifySet(new QueryClient(), CHAR, [], armory, manifest, receivedAt - 5000, refresh,
-        { plan, inGame: { ...inGame, serverNow }, receivedAt });
+        { plan, inGame: { ...inGame, serverNow, stamp: { started: receivedAt - 3000, receivedAt, epoch: 0, sequence: 1 } }, equippedAt: receivedAt });
       await vi.runAllTimersAsync();
       expect((await pending).worn).toBe(fresh);
-      expect(refresh).toHaveBeenCalledTimes(fresh ? 2 : 3);
+      expect(refresh).toHaveBeenCalledTimes(fresh ? 4 : 5);
     } finally {
       vi.useRealTimers();
     }

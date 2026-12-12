@@ -11,6 +11,7 @@
 // The client still decides WHERE each mod goes (`planLoadoutPlugs` needs the manifest);
 // the server only diffs and orders, with the same helpers the client planner uses.
 // Runtime imports are relative so the module runs under vitest.
+import type { Problem } from "./apply-policy";
 import type { DestinyItemSocketState } from "bungie-api-ts/destiny2";
 import { planArtifactPlugs, type ArtifactPerkSocket } from "../armory/artifact-items";
 import { visiblePlug } from "../armory/equipped-subclass";
@@ -417,7 +418,7 @@ export function artifactTarget(plan: ArtifactApplyPlan | undefined): ArtifactTar
 }
 
 /** A zero-action diff alone doesn't prove that every target was observed and active. */
-export function verificationProblem(targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan) {
+export function verificationProblem(targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan): Problem {
   if (plan.fromSnapshot.length) return "Couldn't read all items from Bungie";
   if (plan.overEnergy.length) return "Armor exceeds its energy capacity";
   if (plan.kept.length) return "A protected shader would be lost";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import {
@@ -10,7 +10,11 @@ import {
   InGameLoadoutsError,
   isReadNewerThanWrite,
   rememberRead,
+  SLOT_REREAD_TRIES,
+  SLOT_REREAD_DELAY_MS,
 } from "./ingame-save";
+
+class StaleSlotsError extends Error {}
 
 /**
  * A character's in-game loadout slots, for the dialogs that show them. Always refetched
@@ -21,26 +25,30 @@ import {
  */
 export function useInGameLoadouts(characterId: string | undefined, enabled: boolean) {
   const queryClient = useQueryClient();
-  const query = useQuery({
+  const query = useQuery({ ...slotQuery(queryClient, characterId), enabled: enabled && !!characterId });
+  const reauth = query.error instanceof InGameLoadoutsError && query.error.reauth;
+  useEffect(() => {
+    if (reauth) void handleSessionExpired(queryClient);
+  }, [reauth, queryClient]);
+  return query;
+}
+
+export function slotQuery(queryClient: QueryClient, characterId: string | undefined) {
+  return queryOptions({
     queryKey: inGameLoadoutsKey(characterId),
     queryFn: async () => {
       const fresh = await fetchInGameLoadouts(characterId!);
       const cached = queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey(characterId));
       if (!isReadNewerThanWrite(characterId!, fresh) || (cached?.mintedAt ?? -Infinity) > (fresh.mintedAt ?? -Infinity)) {
         if (cached) return cached;
-        throw new Error("Waiting for Bungie to update your slots");
+        throw new StaleSlotsError("Waiting for Bungie to update your slots");
       }
       rememberRead(characterId!, fresh);
       return fresh;
     },
-    enabled: enabled && !!characterId,
     staleTime: 0,
     gcTime: 0,
-    retry: false,
+    retry: (count, error) => error instanceof StaleSlotsError && count < SLOT_REREAD_TRIES - 1,
+    retryDelay: SLOT_REREAD_DELAY_MS,
   });
-  const reauth = query.error instanceof InGameLoadoutsError && query.error.reauth;
-  useEffect(() => {
-    if (reauth) void handleSessionExpired(queryClient);
-  }, [reauth, queryClient]);
-  return query;
 }

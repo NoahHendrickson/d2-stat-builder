@@ -1,3 +1,4 @@
+import { SINGLE_APPLY, setSlotPolicy, type SetSlotIntent } from "@/lib/loadouts/apply-policy";
 import { NextResponse } from "next/server";
 import { createBungieHttp, BungieHttpError } from "@/lib/bungie/http";
 import { parseApplyTargets, parseEquipItems, parseKnownItems, parseSpares } from "@/lib/bungie/equip-route";
@@ -70,8 +71,7 @@ interface ApplyRequestBody {
   /** Same-slot pieces the server may vault when a character's slot is full. */
   spares: SpareItems;
   /** Present only for activity sets. Includes matches and later slots. */
-  reserved?: string[];
-  worn?: string[];
+  policy?: SetSlotIntent;
   /**
    * Target items' states an activity-set run confirmed in its earlier slots. Planned from
    * instead of their GetItem reads, which can lag those slots' inserts.
@@ -110,10 +110,14 @@ function parseBody(body: unknown): ApplyRequestBody | null {
     if (!parsed || parsed.characterId !== b.characterId) return null;
     snapshot = parsed;
   }
-  for (const ids of [b.reserved, b.worn]) {
-    if (ids !== undefined && (!Array.isArray(ids) || ids.length > 128 || !ids.every(isBungieId))) return null;
+  if ("reserved" in b || "worn" in b) return null; // never downgrade an older set request to a single apply
+  if (b.policy !== undefined) {
+    if (b.policy?.kind !== "set-slot") return null;
+    for (const ids of [b.policy.reserved, b.policy.worn]) {
+      if (!Array.isArray(ids) || ids.length > 128 || !ids.every(isBungieId)) return null;
+    }
   }
-  return { characterId: b.characterId, items, targets, spares, reserved: b.reserved, worn: b.worn, applyId: b.applyId, snapshot, ...(known ? { known } : {}) };
+  return { characterId: b.characterId, items, targets, spares, policy: b.policy, applyId: b.applyId, snapshot, ...(known ? { known } : {}) };
 }
 
 type ApplyOutcomeKind = "done" | "cancelled" | "error";
@@ -173,7 +177,7 @@ export async function POST(request: Request) {
   }
   const body = parseBody(raw);
   if (!body) {
-    const stale = !!raw && typeof raw === "object" && "plugs" in raw && !("targets" in raw);
+    const stale = !!raw && typeof raw === "object" && (("plugs" in raw && !("targets" in raw)) || "reserved" in raw);
     return NextResponse.json({ error: stale ? STALE_PAGE_MESSAGE : "Invalid request" }, { status: 400 });
   }
 
@@ -181,8 +185,8 @@ export async function POST(request: Request) {
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
   const { characterId, items, targets, spares, applyId, snapshot, known } = body;
-  const strict = body.reserved !== undefined;
-  const confirmedWorn = new Set(body.worn);
+  const policy = body.policy ? setSlotPolicy(body.policy.reserved, body.policy.worn) : SINGLE_APPLY;
+  const confirmedWorn = new Set(body.policy?.worn);
   const reads = { ...targets, items: targets.items.filter(t => {
     const item = known?.[t.itemInstanceId];
     return !item || !confirmedWorn.has(t.itemInstanceId) || (t.kind === "armor" && !item.energy);
@@ -203,10 +207,12 @@ export async function POST(request: Request) {
   /** Filled as each insert settles, so a cancelled or failed apply still logs what ran. */
   const outcomes: PlugOutcome[] = [];
 
-  // Once the client goes away (tab closed, connection dropped) the controller rejects
-  // every enqueue; keep applying — Bungie is mid-way through the character — but stop
-  // writing so the stream doesn't throw its way out of the handler.
+  // Single applies can finish after disconnect. A set must stop at the next
+  // checkpoint because the client can no longer account for its writes.
   let closed = false;
+  const disconnected = () => policy.cancelOnDisconnect && closed;
+  const shouldStop = async () => disconnected() || cancel.shouldStop();
+  const confirmStop = async () => disconnected() || await cancel.confirm() || disconnected();
   const stream = new ReadableStream<Uint8Array>({
     cancel() {
       closed = true;
@@ -241,20 +247,19 @@ export async function POST(request: Request) {
                 characterId,
                 items,
                 spares,
-                strict,
-                reserved: body.reserved,
+                policy,
                 alreadyWorn: async () => {
                   const worn = new Set(confirmedWorn);
                   // After a transition the run's equip receipts supersede lagging reads.
-                  if (strict && worn.size) return worn;
+                  if (policy.preferReceipts && worn.size) return worn;
                   const live = await livePromise;
                   for (const [id, item] of live) {
-                    if (item.worn && (!strict || items.some(i => i.itemInstanceId === id && i.slot))) worn.add(id);
+                    if (item.worn && (!policy.reequipWorn || items.some(i => i.itemInstanceId === id && i.slot))) worn.add(id);
                   }
                   return worn;
                 },
-                shouldStop: async () => (strict && closed) || cancel.shouldStop(),
-                confirmStop: cancel.confirm,
+                shouldStop,
+                confirmStop,
                 onProgress: (event) => {
                   if (event.phase === "start") {
                     send({ type: "item-start", itemInstanceId: event.itemInstanceId });
@@ -267,7 +272,7 @@ export async function POST(request: Request) {
 
         const equipOk = equip.filter((r) => r.ok).length;
         equipCounts = { ok: equipOk, failed: equip.length - equipOk };
-        if (strict && equipCounts.failed) {
+        if (policy.allOrNothing && equipCounts.failed) {
           send({ type: "plugs-planned", plugs: [], inPlace: [] });
           send({ type: "done", equip, plugs: [], items: {} });
           outcome = "done";
@@ -289,9 +294,9 @@ export async function POST(request: Request) {
           characterId,
           targets,
           equip,
-          strict,
+          policy,
           liveData: { live, protectedPlugs, known },
-          shouldStop: async () => (strict && closed) || cancel.shouldStop(),
+          shouldStop,
           deadline: startedAt + PLUG_DEADLINE_MS,
           onPlanned: (p) => {
             plan = p;
@@ -312,7 +317,7 @@ export async function POST(request: Request) {
           equip,
           plugs: plugsOut,
           isClosed: () => closed,
-          confirmStop: cancel.confirm,
+          confirmStop,
           remainingMs: () => startedAt + STREAM_DEADLINE_MS - Date.now(),
           onStart: snapshot
             ? () => send({ type: "snapshot-start", loadoutIndex: snapshot.loadoutIndex })

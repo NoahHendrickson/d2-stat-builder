@@ -119,6 +119,8 @@ export interface ArmorPiece {
   postmaster?: boolean;
   /** Every writable mod socket (for the mod picker + applying loadouts). */
   armorSockets?: ArmorSocket[];
+  /** Enabled mod sockets Bungie returned without a plug. */
+  unreadableModSockets?: number[];
   /**
    * The ornament and shader sockets, with what the piece wears now. Kept apart from
    * `armorSockets`: cosmetics cost no energy and never take part in mod placement.
@@ -378,12 +380,13 @@ function findArmorSockets(
   },
   profile: DestinyProfileResponse,
   manifest: Manifest,
-): ArmorSocket[] | undefined {
+): Pick<ArmorPiece, "armorSockets" | "unreadableModSockets"> {
   const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets;
-  if (!sockets) return undefined;
+  if (!sockets) return {};
   const out: ArmorSocket[] = [];
+  const unreadable: number[] = [];
   const entries = def.sockets?.socketEntries;
-  for (let i = 0; i < Math.max(sockets.length, entries?.length ?? 0); i++) {
+  for (let i = 0; i < sockets.length; i++) {
     const socket = sockets[i];
     const entry = entries?.[i];
     const cat = manifest.def("DestinyInventoryItemDefinition", socket?.plugHash || entry?.singleInitialItemHash)?.plug
@@ -391,7 +394,10 @@ function findArmorSockets(
     if (!cat) continue;
     const kind = plugKindForCategory(cat);
     if (!kind) continue;
-    if (!socket?.plugHash) return undefined;
+    if (!socket?.plugHash) {
+      if (socket?.isEnabled && socket.isVisible !== false && (kind === "general" || kind === "other")) unreadable.push(i);
+      continue;
+    }
     const plugSetHash = entry?.reusablePlugSetHash || entry?.randomizedPlugSetHash || undefined;
     const emptyPlugHash = entry?.singleInitialItemHash || undefined;
     out.push({
@@ -404,7 +410,7 @@ function findArmorSockets(
       ...(emptyPlugHash ? { emptyPlugHash } : {}),
     });
   }
-  return out;
+  return { armorSockets: out, ...(unreadable.length ? { unreadableModSockets: unreadable } : {}) };
 }
 
 /**
@@ -643,7 +649,7 @@ function buildPiece(
     ...(item.bucketHash === POSTMASTER_BUCKET ? { postmaster: true } : {}),
     ...(watermark ? { watermark } : {}),
     ...(legacyRaid ? { legacyRaid } : {}),
-    ...(armorSockets ? { armorSockets } : {}),
+    ...armorSockets,
     ...(cosmeticSockets ? { cosmeticSockets } : {}),
     ...(energy ? { energy } : {}),
     ...(masterwork ? { masterwork } : {}),

@@ -30,7 +30,8 @@ export class BungieHttpError extends Error {
 /**
  * Builds an HttpClient compatible with `bungie-api-ts` request functions.
  * Adds the API key (and a Bearer token when authenticated), surfaces Bungie's
- * real error status, and retries once on a transient 5xx.
+ * real error status, and retries a GET once on a transient 5xx. Writes need a
+ * success envelope and cannot be replayed after an ambiguous failure.
  *
  * Authenticated calls should run server-side (Node sends no Origin header, so
  * Bungie's OriginHeaderDoesNotMatchKey check never fires).

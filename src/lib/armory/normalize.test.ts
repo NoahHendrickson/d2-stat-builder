@@ -939,3 +939,24 @@ test("the ornament and shader sockets are found by their default plugs, with wha
     shader: { index: 1, plugHash: DEFAULT_SHADER, plugSetHash: 236342179, emptyPlugHash: DEFAULT_SHADER },
   });
 });
+
+test("missing tuning and artifice plugs do not hide neighboring mods", () => {
+  const defs: Record<number, object> = {
+    10: { itemType: 2, classType: 2, displayProperties: { name: "Helmet" },
+      inventory: { bucketTypeHash: 3448274439, tierType: 5 },
+      sockets: { socketEntries: [20, 21, 22, 23].map(singleInitialItemHash => ({ singleInitialItemHash })) } },
+    20: { plug: { plugCategoryIdentifier: "enhancements.v2_general" } },
+    21: { plug: { plugCategoryIdentifier: "enhancements.artifice" } },
+    22: { plug: { plugCategoryIdentifier: "armor_tuning_balanced" } },
+    23: { plug: { plugCategoryIdentifier: "enhancements.v2_head" } },
+  };
+  const manifest = { def: (_: string, hash: number) => defs[hash], all: () => defs } as unknown as Manifest;
+  const profile = {
+    profileInventory: { data: { items: [{ itemInstanceId: "p", itemHash: 10 }] } },
+    itemComponents: {
+      ...mkProfile("p", { [H.weapons]: 15 }, []).itemComponents,
+      sockets: { data: { p: { sockets: [{ plugHash: 20 }, { isEnabled: false }, {}, { plugHash: 23 }] } } },
+    },
+  } as unknown as DestinyProfileResponse;
+  expect(normalizeArmory(profile, manifest)[0].armorSockets?.map(s => s.index)).toEqual([0, 3]);
+});

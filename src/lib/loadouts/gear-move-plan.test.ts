@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
-import { leftNotes, planGearMoves, roomNotes, wantedGear } from "./gear-move-plan";
+import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
 
 const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   key,
@@ -187,4 +187,15 @@ test("notes group items by reason and count past the first few", () => {
   expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }])).toEqual([
     "Sent to the vault to make room: old",
   ]);
+});
+
+test("the make-room list excludes the requested item's own transfer hops", () => {
+  const item = gun("required");
+  const spare = gun("spare");
+  const place = { kind: "character" as const, characterId: "A", equipped: false };
+  const displace = { item: spare, place, to: { kind: "vault" as const } };
+  expect(roomMoves([{ item, steps: [
+    displace, { item, place, to: { kind: "vault" } },
+    { item, place: { kind: "vault" }, to: { kind: "character", characterId: "B" } },
+  ] }])).toEqual([displace]);
 });

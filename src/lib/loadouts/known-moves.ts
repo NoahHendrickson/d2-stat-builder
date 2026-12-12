@@ -4,6 +4,7 @@
 // sockets the previous slot just changed. A run is the only thing mutating gear while it
 // goes, so what it did is more reliable than a lagging profile.
 // Pure — runtime imports stay relative so the module runs under vitest.
+import type { Landing } from "../inventory/moves";
 import { artifactPerksFrom, type ArtifactDefLookup } from "../armory/artifact-items";
 import { subclassSocketsFrom } from "../armory/equipped-subclass";
 import type { Armory } from "../armory/fetch";
@@ -14,6 +15,13 @@ import type { ApplyTargets, LiveItem, LiveSocket } from "./apply-targets";
 export interface GearSpot {
   location: ArmorLocation;
   characterId?: string;
+}
+
+export function spotFor(to: { kind: "vault" } | { kind: "character"; characterId: string; equipped?: false }): NonNullable<ItemResult["landed"]>;
+export function spotFor(to: Landing): GearSpot;
+export function spotFor(to: Landing): GearSpot {
+  if (to.kind === "vault") return { location: "vault" } as const;
+  return { location: to.equipped ? "equipped" : "inventory", characterId: to.characterId } as const;
 }
 
 /** Instance id → where the run left it. */

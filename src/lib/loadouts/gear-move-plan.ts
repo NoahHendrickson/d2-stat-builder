@@ -6,7 +6,7 @@ import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { listAnd } from "../format-list";
 import { planMoves, type PlannedMove } from "../inventory/batch-moves";
 import { ANY_CLASS, ARMOR_ROWS, WEAPON_ROWS } from "../inventory/buckets";
-import type { InventoryItem, ManagerInventory } from "../inventory/build";
+import type { InventoryItem, ManagerInventory, ManagerCharacter } from "../inventory/build";
 import { CHARACTER_SLOTS, applySteps, characterName, locate } from "../inventory/moves";
 import type { MoveStep, SmartContext } from "../inventory/smart-moves";
 import type { Manifest } from "../manifest/load";
@@ -48,6 +48,11 @@ export interface GearLeft {
 export interface GearMovePlan {
   moves: PlannedMove[];
   left: GearLeft[];
+}
+
+/** Exclude every hop of the requested item, including transit through the vault. */
+export function roomMoves(moves: readonly PlannedMove[]): MoveStep[] {
+  return moves.flatMap(move => move.steps.filter(step => step.item.key !== move.item.key));
 }
 
 /**
@@ -94,34 +99,20 @@ export function planGearMoves(
     }
   }
 
-  const plan = planMoves(
-    inventory,
-    queue,
-    { kind: "character", characterId },
-    // A full vault is eased onto the other characters, so the room here goes to the gear.
-    { ...ctx, pinned: protectedIds, spare: characterId },
-    { easyFirst: true },
-  );
+  // A full vault is eased onto the other characters, so the room here goes to the gear.
+  const context = { ...ctx, pinned: protectedIds, spare: characterId };
+  const plan = planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
+  let owner = plan.after.characters.find(c => c.id === characterId)!;
   for (const { item, problem } of plan.left) {
-    const owner = plan.after.characters.find(c => c.id === characterId)!;
-    const carried = owner.inventory;
-    const slot = carried[item.bucketHash] ?? [];
-    const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every((i) => pinned.has(i.key));
-    // Ten different loadouts can need all nine pockets plus the worn slot.
-    // A previewed, non-exotic set item can release the unrelated worn piece.
-    const worn = owner.equipped[item.bucketHash];
-    if (applying && crowdedOut && worn && !protectedIds.has(worn.key) && !worn.locked) {
-      const swap = slot.find(i => i.tierType !== TIER_EXOTIC);
-      if (swap) {
-        const step: MoveStep = { item: swap, place: { kind: "character", characterId, equipped: false },
-          to: { kind: "character", characterId, equipped: true } };
-        const retry = planMoves(applySteps(plan.after, [step]), [item], { kind: "character", characterId },
-          { ...ctx, pinned: protectedIds, spare: characterId });
-        if (retry.moves.length) {
-          plan.moves.push({ item, steps: [step, ...retry.moves[0].steps] });
-          plan.after = retry.after;
-          continue;
-        }
+    const slot = owner.inventory[item.bucketHash] ?? [];
+    const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => pinned.has(i.key));
+    if (applying && crowdedOut) {
+      const retry = freePocket(plan.after, owner, slot, item, context);
+      if (retry) {
+        plan.moves.push(retry.move);
+        plan.after = retry.after;
+        owner = plan.after.characters.find(c => c.id === characterId)!;
+        continue;
       }
     }
     left.push({
@@ -132,6 +123,21 @@ export function planGearMoves(
     });
   }
   return { moves: plan.moves, left };
+}
+
+/** Ten loadouts can need all nine pockets plus the worn slot. Try a previewed
+ * non-exotic in place of an unrelated, unlocked item, then simulate the pull. */
+function freePocket(
+  inventory: ManagerInventory, owner: ManagerCharacter, slot: InventoryItem[], item: InventoryItem, ctx: SmartContext,
+) {
+  const worn = owner.equipped[item.bucketHash];
+  if (!worn || worn.locked || ctx.pinned?.has(worn.key)) return;
+  const swap = slot.find(i => i.tierType !== TIER_EXOTIC);
+  if (!swap) return;
+  const target = { kind: "character" as const, characterId: owner.id };
+  const step: MoveStep = { item: swap, place: { ...target, equipped: false }, to: { ...target, equipped: true } };
+  const retry = planMoves(applySteps(inventory, [step]), [item], target, ctx);
+  if (retry.moves.length) return { move: { item, steps: [step, ...retry.moves[0].steps] }, after: retry.after };
 }
 
 /** Names past this many are counted, so a big set's notes stay readable. */

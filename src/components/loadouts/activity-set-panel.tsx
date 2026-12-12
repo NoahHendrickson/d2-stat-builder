@@ -128,16 +128,14 @@ export function describeDifference(d: SlotDifference, manifest: Manifest): strin
     manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name ?? `#${hash}`;
   const itemName = (item: string) => (item === "subclass" ? "Subclass" : item === "artifact" ? "Artifact" : item);
   switch (d.kind) {
-    case "problem":
-      return d.reason;
+    case "incomplete":
+      return "Some socket requirements could not be confirmed";
+    case "over-energy":
+      return "Armor exceeds its energy capacity";
     case "empty":
       return "The slot is empty";
-    case "dismantled":
-      return "The slot holds an item that's no longer in your inventory";
     case "partial-loadout":
       return "The loadout doesn't set all five armor pieces";
-    case "away":
-      return `${d.item} isn't on this character`;
     case "missing":
       return d.item === "subclass" || d.item === "artifact"
         ? `The ${d.item} in the slot is a different one`
@@ -271,9 +269,12 @@ function RunConfirmDialog({
                     <span className={cn("shrink-0 text-xs", badge.className)}>{badge.text}</span>
                   )}
                 </div>
-                {plan && !blocked && plan.moves && <span className="ml-15 text-xs">Move {plan.moves.join(", ")}</span>}
-                {!forceAll && plan && !blocked && plan.notes?.map(note =>
-                  <span key={note} className="ml-15 text-xs text-muted-foreground">{note}</span>)}
+                {plan && !blocked && plan.moves && <span className="ml-15 text-xs">Move {plan.moves.map(item => item.name).join(", ")}</span>}
+                {!forceAll && plan && !blocked && plan.notes?.map((note, i) =>
+                  <span key={i} className="ml-15 text-xs text-muted-foreground">
+                    {note.kind === "unavailable" ? "An optional item in this slot is no longer available"
+                      : `Keeps the slot’s ${note.piece} ${note.socket}, which differs from the current piece`}
+                  </span>)}
                 {blocked && <span className="ml-15 text-xs text-warning">{plan.reason}</span>}
                 {differences.length > 0 && (
                   <ul className="text-muted-foreground ml-15 flex flex-col gap-0.5 text-xs leading-4">
@@ -288,8 +289,8 @@ function RunConfirmDialog({
               </li>
             );
           })}
-          {staging && staging.room.map((move, i) => <li key={`move-${i}`} className="text-xs">Make room by moving {move}</li>)}
-          {staging && staging.left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name} — {item.reason}</li>)}
+          {staging && staging.room.map((move, i) => <li key={`move-${i}`} className="text-xs">Make room by moving {move.item.name} to {move.to.kind === "vault" ? "the vault" : move.to.equipped ? "the equipped slot" : "another character"}</li>)}
+          {staging && staging.left.map((item, i) => <li key={`left-${i}`} className="text-xs text-warning">{item.name && `${item.name} — `}{item.reason}</li>)}
         </ol>
         <p aria-live="polite" className="text-muted-foreground text-xs leading-4 empty:hidden">
           {checkNotice(view)}

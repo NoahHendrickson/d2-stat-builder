@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
@@ -18,7 +19,8 @@ class InGameLoadoutsError extends Error {
   }
 }
 
-vi.mock("./ingame-save", () => ({
+vi.mock("./ingame-save", async (original) => ({
+  ...await original<typeof import("./ingame-save")>(),
   fetchInGameLoadouts: (...args: unknown[]) => fetchInGameLoadouts(...args),
   isSlotsFreshForSkip: (...args: unknown[]) => isSlotsFreshForSkip(...args),
   InGameLoadoutsError,
@@ -27,14 +29,15 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
-const { checkActivitySet, setCheckView, withCheckDeadline } = await import("./set-check");
+const { checkActivitySet, setCheckView, withCheckDeadline, previewStillHolds } = await import("./set-check");
 
 const set: ActivitySet = { id: "s", name: "Raid", characterId: "c1", classType: 0, slots: [] };
 const pageArmory = { characters: [{ id: "c1" }], pieces: [] } as unknown as Armory;
 const liveArmory = { characters: [{ id: "c1" }], pieces: [{ instanceId: "new" }] } as unknown as Armory;
-const inGame = { slots: [], identifiers: {}, mintedAt: 1, serverNow: 1 };
+const inGame = { stamp: { receivedAt: Date.now(), started: Date.now(), epoch: 0, sequence: 1 }, slots: [], identifiers: {}, mintedAt: 1, serverNow: 1 };
 const check = (overrides: Partial<Parameters<typeof checkActivitySet>[0]> = {}) =>
   checkActivitySet({
+    queryClient: new QueryClient(),
     set,
     loadouts: [],
     armory: pageArmory,
@@ -54,6 +57,23 @@ describe("checkActivitySet", () => {
     const result = await check();
     expect(result).toMatchObject({ ok: true, trusted: true, armory: liveArmory, profileRead: true, inGame });
     expect(planSetSlots.mock.calls[0][0]).toMatchObject({ armory: liveArmory, inGame, trustSlots: true });
+  });
+
+  test("a slower slots read does not age a profile received first", async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      fetchInGameLoadouts.mockImplementation(async () => {
+        await new Promise(resolve => setTimeout(resolve, 4000));
+        return { ...inGame, serverNow: now + 4000, stamp: { ...inGame.stamp, receivedAt: now + 4000 } };
+      });
+      const pending = check({ refreshArmory: async () =>
+        ({ data: liveArmory, mintedAt: now - 2000, isSuccess: true, error: null }) });
+      await vi.runAllTimersAsync();
+      expect(await pending).toMatchObject({ ok: true, profileRead: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a stale slots read, or Re-save all, isn't compared", async () => {
@@ -161,4 +181,12 @@ describe("withCheckDeadline", () => {
     const answer = { ok: false, error: "x", reauth: true } as const;
     expect(await withCheckDeadline(Promise.resolve(answer), 1000)).toBe(answer);
   });
+});
+
+test("two identical item names cannot conceal a different room-making move", () => {
+  const withSpare = (key: string) => ({
+    ok: true, plans: [], staging: { room: [{ item: { key, name: "Helmet" }, to: { kind: "vault" } }] },
+  }) as unknown as Extract<SetCheck, { ok: true }>;
+  expect(previewStillHolds(withSpare("a"), withSpare("a"), false)).toBe(true);
+  expect(previewStillHolds(withSpare("a"), withSpare("b"), true)).toBe(false);
 });

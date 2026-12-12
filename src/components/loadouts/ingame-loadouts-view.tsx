@@ -119,7 +119,7 @@ export function InGameLoadoutsView({
     if (!result.ok) {
       if (result.reauth) void handleSessionExpired(queryClient);
     } else {
-      storeSlotsRead(queryClient, set.characterId, result.inGame, result.receivedAt);
+      storeSlotsRead(queryClient, set.characterId, result.inGame);
     }
     return result;
   };
