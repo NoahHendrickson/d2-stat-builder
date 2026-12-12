@@ -76,9 +76,18 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     const again = { role: "button", name: "Check again" };
     const slotReads = () => stub.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/bungie/ingame-loadouts")).length;
     const stale = /Couldn’t verify your latest slots/;
-    // Bungie answers with a copy minted a minute ago.
+    // Both requests lag behind the page, but all assigned slots still agree.
     stub.store.ingameSlotsAgeMs = 60_000;
     await page.waitFor(async () => (await page.count(apply)) === 1);
+    await page.click(apply);
+    await page.waitForText(/Checked against the game just now/, { within: dialog });
+    expect((await page.text(dialog)).includes("Matches"), "older identical replies keep the verified match");
+    await page.press("Escape");
+    await page.waitFor(dialog, { gone: true });
+
+    // An actual conflict with the newer page read stays Unsure.
+    const originalIcon = stub.store.ingameSlots[1].iconHash;
+    stub.store.ingameSlots[1].iconHash = 201;
     await page.click(apply);
     await page.waitForText(stale, { within: dialog });
     await page.waitFor(again, { within: dialog });
@@ -100,6 +109,7 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect(text.match(/Unsure/g)?.length === 3, "still stale: every slot stays Unsure");
 
     // Fresh slots cannot compensate for a missing inventory.
+    stub.store.ingameSlots[1].iconHash = originalIcon;
     stub.store.ingameSlotsAgeMs = 0;
     stub.store.profileAgeMs = 0;
     stub.store.incompleteProfile = true;
@@ -139,6 +149,7 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     await page.press("Escape");
     await page.waitFor(dialog, { gone: true });
     stub.store.ingameSlotsAgeMs = 60_000;
+    stub.store.ingameSlots[1].iconHash = 201;
     await page.waitFor(async () => (await page.count(apply)) === 1);
     await page.click(apply);
     await page.waitForText(/Apply will update all available slots/, { within: dialog });

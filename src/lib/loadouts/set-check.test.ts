@@ -26,7 +26,7 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 // rereadProfile waits between its tries; the waits don't matter here.
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
-const { recordSlotWrite, rememberRead } = await import("./ingame-save");
+const { holdSlotsSettling, recordSlotWrite, rememberRead, storeSlotsRead } = await import("./ingame-save");
 const { checkActivitySet, checkForRun, setCheckView, withCheckDeadline, previewStillHolds, reusableCheck } = await import("./set-check");
 
 let set: ActivitySet;
@@ -134,6 +134,64 @@ describe("checkActivitySet", () => {
     expect(refreshArmory).toHaveBeenCalledTimes(profileCalls);
     expect(planSetSlots).toHaveBeenCalledOnce();
   });
+
+  test.each(["agree", "item", "plug", "label", "missing", "undated", "settling", "write", "inventory",
+    "first-only", "retry-only", "identifiers", "clock skew"])(
+    "an older retry can use the verified page slots only when assigned slots agree (%s)", async scenario => {
+      const queryClient = new QueryClient();
+      const now = Date.now();
+      const slot = { index: 1, empty: false, nameHash: 1, iconHash: 2, colorHash: 3,
+        items: [{ itemInstanceId: "helmet", itemHash: 4, plugs: { 0: 5 } }] };
+      const page = {
+        stamp: { started: now, receivedAt: now, epoch: 0, sequence: 1 }, mintedAt: now, serverNow: now,
+        identifiers: { names: [{ hash: 1, name: "Raid" }], icons: [{ hash: 2, path: "a" }], colors: [{ hash: 3, path: "b" }] },
+        slots: [slot, { ...slot, index: 2 }],
+      };
+      set.slots = [{ index: 1, loadoutId: "build" }];
+      if (scenario === "clock skew") {
+        recordSlotWrite(set.characterId, now - 35_000);
+        page.stamp.epoch = 1;
+        page.serverNow -= 1000;
+        page.mintedAt -= 1500;
+      }
+      expect(storeSlotsRead(queryClient, set.characterId, page)).toBe(true);
+      const older = structuredClone(page);
+      older.mintedAt -= 30_000;
+      older.stamp.sequence = 2;
+      older.serverNow = now;
+      older.slots[1].iconHash = 56; // Outside the set.
+      if (scenario === "item") older.slots[0].items[0].itemInstanceId = "other";
+      if (scenario === "plug") older.slots[0].items[0].plugs[0] = 6;
+      if (scenario === "label") older.slots[0].nameHash = 7;
+      if (scenario === "missing") older.slots.shift();
+      if (scenario === "undated") older.mintedAt = NaN;
+      if (scenario === "write") recordSlotWrite(set.characterId, now);
+      const release = scenario === "settling" ? holdSlotsSettling(set.characterId) : undefined;
+      const retry = structuredClone(older);
+      retry.stamp.sequence++;
+      if (scenario === "first-only") older.slots[0].colorHash = 8;
+      if (scenario === "retry-only") retry.slots[0].colorHash = 8;
+      if (scenario === "identifiers") retry.identifiers.colors[0].hash = 8;
+      fetchInGameLoadouts.mockResolvedValueOnce(older).mockResolvedValueOnce(retry);
+      // Only the slower page clock would consider this inventory past the post-write margin.
+      const profileMint = scenario === "clock skew" ? now - 33_500 : now + 3000;
+      const refreshArmory = vi.fn(async () => ({ data: liveArmory, isSuccess: true, error: null,
+        mintedAt: scenario === "inventory" ? NaN : profileMint }));
+      try {
+        const result = await check({ queryClient, refreshArmory });
+        expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+        if (scenario === "agree") {
+          expect(result).toMatchObject({ kind: "checked", forced: false, inGame: page });
+          expect(planSetSlots.mock.calls[0][0].inGame).toBe(page);
+          expect(refreshArmory).toHaveBeenCalledOnce();
+        } else {
+          expect(result).toMatchObject({ kind: "unsure", reason: scenario === "inventory" || scenario === "clock skew" ? "inventory" : "slots" });
+        }
+      } finally {
+        release?.();
+      }
+    },
+  );
 
   test("the automatic retry stops after one attempt and respects sign-in failures", async () => {
     fetchInGameLoadouts.mockResolvedValueOnce({ ...inGame, mintedAt: undefined })

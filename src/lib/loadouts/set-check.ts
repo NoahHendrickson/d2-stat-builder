@@ -3,7 +3,7 @@
 // Checking an activity set against the game: re-read the profile and the character's
 // in-game slots from Bungie, then plan every slot from those reads. Running a set starts
 // with this, and the Apply dialog shows its result, so both judge a slot the same way.
-import type { QueryClient } from "@tanstack/react-query";
+import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { sleep } from "@/lib/sleep";
@@ -14,7 +14,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import {
   clockOffsetFor, fetchInGameLoadouts, InGameLoadoutsError, isProfileFreshForSkip,
-  isSlotsFreshForSkip, type SlotsRead,
+  isSlotsFreshForSkip, newerVerifiedSlots, type SlotsRead,
 } from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { gearRevision } from "./gear-job";
@@ -92,8 +92,21 @@ interface CheckRequest {
   queryClient: QueryClient;
 }
 
+/** Compare saved contents and the labels Apply would use, ignoring unrelated slots. */
+function assignedSlotsAgree(set: ActivitySet, page: SlotsRead, reply: SlotsRead) {
+  return set.slots.every(({ index, labels }) => {
+    const a = page.slots.find(slot => slot.index === index);
+    const b = reply.slots.find(slot => slot.index === index);
+    if (!a || !b) return false;
+    const pageLabels = slotLabelsInSet(a, labels, page.identifiers);
+    const replyLabels = slotLabelsInSet(b, labels, reply.identifiers);
+    return !!pageLabels && !!replyLabels && hashKey([a, pageLabels]) === hashKey([b, replyLabels]);
+  });
+}
+
 /** Give Bungie's cache one chance to catch up, without refetching the current half. */
-async function readForComparison(characterId: string, refresh: CheckRequest["refreshArmory"], retry: boolean) {
+async function readForComparison(set: ActivitySet, queryClient: QueryClient, refresh: CheckRequest["refreshArmory"], retry: boolean) {
+  const { characterId } = set;
   const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
   // A response can be only seconds old and still predate the last set or a newer read.
   const fresh = judge(characterId, slots, profile);
@@ -104,7 +117,13 @@ async function readForComparison(characterId: string, refresh: CheckRequest["ref
     fresh.slots ? slots : fetchInGameLoadouts(characterId),
     fresh.inventory ? profile : readProfileOnce(refresh),
   ]);
-  return { slots: nextSlots, profile: nextProfile, fresh: judge(characterId, nextSlots, nextProfile) };
+  // Keep the retry's clock offset for inventory, even if the page supplies the slots.
+  const verdict = judge(characterId, nextSlots, nextProfile);
+  const page = !fresh.slots && !verdict.slots && newerVerifiedSlots(queryClient, characterId, slots, nextSlots);
+  if (page && assignedSlotsAgree(set, page, slots) && assignedSlotsAgree(set, page, nextSlots)) {
+    return { slots: page, profile: nextProfile, fresh: { ...verdict, slots: true } };
+  }
+  return { slots: nextSlots, profile: nextProfile, fresh: verdict };
 }
 
 export async function checkActivitySet(
@@ -115,7 +134,7 @@ export async function checkActivitySet(
   const revision = gearRevision();
   let reads;
   try {
-    reads = await readForComparison(set.characterId, refreshArmory, mode !== "update-unsure");
+    reads = await readForComparison(set, queryClient, refreshArmory, mode !== "update-unsure");
   } catch (err) {
     return {
       kind: "error",

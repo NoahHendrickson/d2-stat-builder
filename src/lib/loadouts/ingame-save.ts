@@ -100,6 +100,19 @@ export function isSlotsFreshForSkip(characterId: string, response: SlotsRead): b
     && mintIsCurrent(characterId, response.mintedAt, clockOffsetFor(response));
 }
 
+/** Only a previously accepted, still valid page read can supersede an older Bungie reply. */
+export function newerVerifiedSlots(queryClient: QueryClient, characterId: string, first: SlotsRead, retry: SlotsRead) {
+  const cached = queryClient.getQueryData<SlotsRead>(inGameLoadoutsKey(characterId));
+  const last = accepted.get(characterId);
+  if (!cached?.stamp || !last || cached.stamp.sequence !== last.sequence || cached.mintedAt !== last.mint
+    || !isSlotsFreshForSkip(characterId, cached)) return;
+  for (const reply of [first, retry]) {
+    if (reply.mintedAt === undefined || reply.mintedAt >= last.mint || reply.stamp.epoch !== cached.stamp.epoch
+      || !mintIsCurrent(characterId, reply.mintedAt, clockOffsetFor(reply))) return;
+  }
+  return cached;
+}
+
 export function clockOffsetFor({ serverNow, stamp }: SlotsRead): number {
   return typeof serverNow === "number" && Number.isFinite(serverNow) ? serverNow - stamp.receivedAt : 0;
 }
