@@ -6,7 +6,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { planSetStaging, type SetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
-import { rereadProfileResult } from "@/lib/armory/fresh-armory";
+import { sleep } from "@/lib/sleep";
+import { readProfileOnce, rereadProfileResult } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
@@ -76,18 +77,33 @@ interface CheckRequest {
   queryClient: QueryClient;
 }
 
+/** Give Bungie's cache one chance to catch up, without refetching the current half. */
+async function readForComparison(characterId: string, refresh: CheckRequest["refreshArmory"], retry: boolean) {
+  const [slots, profile] = await Promise.all([fetchInGameLoadouts(characterId), rereadProfileResult(refresh, 0)]);
+  if (!retry || !profile || profile.data.incomplete) return { slots, profile };
+
+  const offset = clockOffsetFor(slots);
+  const oldSlots = !freshAt(slots.mintedAt, slots.stamp.receivedAt + offset);
+  const oldInventory = !freshAt(profile.mintedAt, profile.receivedAt + offset);
+  if (!oldSlots && !oldInventory) return { slots, profile };
+
+  await sleep(1000);
+  const [nextSlots, nextProfile] = await Promise.all([
+    oldSlots ? fetchInGameLoadouts(characterId) : slots,
+    oldInventory ? readProfileOnce(refresh) : profile,
+  ]);
+  return { slots: nextSlots, profile: nextProfile };
+}
+
 export async function checkActivitySet(
   { set, loadouts, refreshArmory, manifest, queryClient }: CheckRequest,
   mode: "compare" | "resave" | "update-unsure" = "compare",
 ): Promise<SetCheck> {
-  // Both reads at once; the slots first, so a dead session or a slots error reports
-  // without waiting out the profile's retries.
   const startedAt = Date.now();
   const revision = gearRevision();
-  const profilePromise = rereadProfileResult(refreshArmory, 0);
-  let inGame: SlotsRead;
+  let reads;
   try {
-    inGame = await fetchInGameLoadouts(set.characterId);
+    reads = await readForComparison(set.characterId, refreshArmory, mode !== "update-unsure");
   } catch (err) {
     return {
       kind: "error",
@@ -95,7 +111,7 @@ export async function checkActivitySet(
       reauth: err instanceof InGameLoadoutsError && err.reauth,
     };
   }
-  const read = await profilePromise;
+  const { slots: inGame, profile: read } = reads;
   const input = { inGame, fingerprint: fingerprint(set, loadouts, inGame) };
   if (!read || read.data.incomplete) {
     // Apply can retry a missing profile, but cannot resolve gear without one.

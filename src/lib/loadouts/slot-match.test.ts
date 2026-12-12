@@ -519,6 +519,28 @@ describe("activity set preflight and readback", () => {
     return plan;
   };
 
+  test("Spire to Default updates 1–8 and preserves 9–14 and 17 with the matching weapon vaulted", () => {
+    const saved = makeLoadout({ withWeapon: true });
+    const indices = [...Array.from({ length: 14 }, (_, index) => index), 16];
+    const slots = indices.map(index => {
+      const slot = matchingSlot({ index });
+      // Spire changed only the first eight slots to a different copy of the same gun.
+      if (index < 8) slot.items.find(item => item.itemInstanceId === weapon.instanceId)!.itemInstanceId = "other-copy";
+      return slot;
+    });
+    const armory: Armory = {
+      pieces, characters: [character], fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]),
+      weapons: [{ ...weapon, instanceId: "other-copy" }, { ...weapon, location: "vault", characterId: undefined }],
+    };
+    const plans = planSetSlots({
+      set: { id: "s", name: "Default", characterId: CHAR, classType: 0,
+        slots: indices.map(index => ({ index, loadoutId: saved.id, labels })) },
+      loadouts: [saved], inGame: { ...inGame, slots }, armory, character, manifest, forceAll: false,
+    });
+    expect(plans.filter(p => p.kind === "apply").map(p => p.index + 1)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(plans.filter(p => p.kind === "exact").map(p => p.index + 1)).toEqual([9, 10, 11, 12, 13, 14, 17]);
+  });
+
   test("reserves and plans capacity for the legendary needed before a cross-slot exotic swap", () => {
     const saved = makeLoadout({ withWeapon: true });
     const armory = { pieces, characters: [character], weapons: [

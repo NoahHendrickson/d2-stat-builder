@@ -56,10 +56,17 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     await page.waitFor(dialog, { gone: true });
     // Reopening checks again.
     await page.waitFor(async () => (await page.count(apply)) === 1);
+    // An older first response recovers while the same dialog is still checking.
+    stub.store.ingameSlotsAgeMs = 6000;
     const slotsMid = reads("/api/bungie/ingame-loadouts");
+    const profileMid = reads("/api/bungie/profile");
     await page.click(apply);
     await page.waitFor(() => reads("/api/bungie/ingame-loadouts") > slotsMid);
+    stub.store.ingameSlotsAgeMs = 0;
     await page.waitForText(/Checked against the game just now/, { within: dialog });
+    expect(reads("/api/bungie/ingame-loadouts") === slotsMid + 2, "a six-second-old response automatically retries once");
+    expect(reads("/api/bungie/profile") === profileMid + 1, "the current inventory is not requested twice");
+    expect((await page.text(dialog)).includes("Matches"), "the retry finds the matching slot without a click");
     await page.press("Escape");
     await page.waitFor(dialog, { gone: true });
   });
@@ -83,13 +90,13 @@ export default async function checkActivitySet({ page, app, stub, step, shot, ex
     expect(!/Close this/.test(text), "the notice points at Check again, not at closing");
     await shot("stale", { within: dialog });
 
-    // Still stale: Check again reads once more and keeps the notice and the button.
+    // Still stale after the automatic retry. Manual retry remains available.
     const before = slotReads();
     await page.click(again);
     await page.waitFor(() => slotReads() > before);
     await page.waitForText(stale, { within: dialog });
     await page.waitFor(async () => (await page.attr(again, "disabled", { within: dialog })) === null);
-    expect(slotReads() >= before + 1, "Check again re-read the slots");
+    expect(slotReads() === before + 2, "Check again stops after one automatic retry");
     text = await page.text(dialog);
     expect(text.match(/Unsure/g)?.length === 3, "still stale: every slot stays Unsure");
 

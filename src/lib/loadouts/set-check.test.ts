@@ -57,13 +57,50 @@ describe("checkActivitySet", () => {
     expect(planSetSlots.mock.calls[0][0]).toMatchObject({ armory: liveArmory, inGame, forceAll: false });
   });
 
+  test.each([
+    { slotAge: 0, inventoryAge: 0, slotCalls: 1, profileCalls: 1 },
+    { slotAge: 6000, inventoryAge: 0, slotCalls: 2, profileCalls: 1 },
+    { slotAge: 0, inventoryAge: 6000, slotCalls: 1, profileCalls: 2 },
+    { slotAge: 6000, inventoryAge: 6000, slotCalls: 2, profileCalls: 2 },
+  ])("retries only old data before comparing slots ($slotAge ms) and inventory ($inventoryAge ms)", async ({
+    slotAge, inventoryAge, slotCalls, profileCalls,
+  }) => {
+    const now = Date.now();
+    const slots = { ...inGame, mintedAt: now, serverNow: now, stamp: { ...inGame.stamp, receivedAt: now } };
+    const profile = { data: liveArmory, mintedAt: now, isSuccess: true, error: null };
+    fetchInGameLoadouts.mockResolvedValueOnce({ ...slots, mintedAt: now - slotAge }).mockResolvedValue(slots);
+    const refreshArmory = vi.fn().mockResolvedValueOnce({ ...profile, mintedAt: now - inventoryAge }).mockResolvedValue(profile);
+
+    const result = await check({ refreshArmory });
+    expect(result).toMatchObject({ kind: "checked", forced: false, profileMint: now, inGame: slots });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(slotCalls);
+    expect(refreshArmory).toHaveBeenCalledTimes(profileCalls);
+    expect(planSetSlots).toHaveBeenCalledOnce();
+    expect(planSetSlots.mock.calls[0][0]).toMatchObject({ forceAll: false, inGame: slots });
+  });
+
+  test("the automatic retry stops after one attempt and respects sign-in failures", async () => {
+    fetchInGameLoadouts.mockResolvedValueOnce({ ...inGame, mintedAt: -6000 })
+      .mockRejectedValueOnce(new InGameLoadoutsError("Sign in again", true));
+    expect(await check()).toEqual({ kind: "error", error: "Sign in again", reauth: true });
+    expect(fetchInGameLoadouts).toHaveBeenCalledTimes(2);
+    expect(planSetSlots).not.toHaveBeenCalled();
+  });
+
+  test("a confirmed unsure update goes straight to the requested save plan", async () => {
+    fetchInGameLoadouts.mockResolvedValue({ ...inGame, mintedAt: -6000 });
+    expect(await check({}, "update-unsure")).toMatchObject({ kind: "checked", forced: true });
+    expect(fetchInGameLoadouts).toHaveBeenCalledOnce();
+    expect(planSetSlots.mock.calls[0][0]).toMatchObject({ forceAll: true });
+  });
+
   test("a slower slots read does not age a profile received first", async () => {
     vi.useFakeTimers();
     try {
       const now = Date.now();
       fetchInGameLoadouts.mockImplementation(async () => {
         await new Promise(resolve => setTimeout(resolve, 4000));
-        return { ...inGame, serverNow: now + 4000, stamp: { ...inGame.stamp, receivedAt: now + 4000 } };
+        return { ...inGame, mintedAt: now + 4000, serverNow: now + 4000, stamp: { ...inGame.stamp, receivedAt: now + 4000 } };
       });
       const pending = check({ refreshArmory: async () =>
         ({ data: liveArmory, mintedAt: now - 2000, isSuccess: true, error: null }) });
