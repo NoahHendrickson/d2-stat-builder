@@ -1,4 +1,7 @@
 import { describe, expect, test } from "vitest";
+import type { LoadoutWeapon } from "../armory/weapons";
+import { planRotation } from "./set-rotation";
+import type { SetSlotPlan } from "./slot-match";
 import { TIER_EXOTIC } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
@@ -253,4 +256,70 @@ test("the make-room list excludes the requested item's own transfer hops", () =>
     displace, { item, place, to: { kind: "vault" } },
     { item, place: { kind: "vault" }, to: { kind: "character", characterId: "B" } },
   ] }])).toEqual([displace]);
+});
+
+describe("staging large sets in slot order", () => {
+  function hunter(locked: string[] = [], capacity = 700) {
+    const helmets = Array.from({ length: 13 }, (_, i) => ({
+      ...helm(String(i)), name: "Same name", locked: locked.includes(String(i)), power: i,
+    }));
+    return inv([character("H", 1, {
+      equipped: { [BUCKETS.helmet]: helmets[0] },
+      inventory: { [BUCKETS.helmet]: helmets.slice(1, 10) },
+    })], helmets.slice(10), capacity);
+  }
+  function rotate(inventory: ManagerInventory, ids: number[], updates: number[]) {
+    const rows = ids.map((id, index) => {
+      const gear = [helm(String(id))];
+      return { index, gear, kind: updates.includes(index) ? "apply" : "exact",
+        resolved: { weapons: [] }, compiled: { equipArmor: gear } };
+    }) as unknown as SetSlotPlan[];
+    return planRotation(rows, inventory, "H", [], { annotations: {} });
+  }
+
+  test("Default needs one finished copy for the matched final, even with three locked matches", () => {
+    const ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 1, 2, 10];
+    const result = rotate(hunter(["0", "8", "9"]), ids, [1, 2, 3, 4, 5, 6, 7]);
+    expect(result.left).toEqual([]);
+    expect(result.rotation?.map(s => s.index)).toEqual([1, 2, 3, 4, 5, 6, 7, 16]);
+    expect(result.room).toMatchObject([{ beforeSlot: 16, item: { key: "1" }, to: { kind: "vault" } }]);
+    expect(result.rotation?.at(-1)?.moves[0].item.key).toBe("10");
+  });
+
+  test("keeps later dependencies, locks and the worn piece through successive releases", () => {
+    const ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0];
+    const result = rotate(hunter(["1"]), ids, ids.map((_, i) => i));
+    expect(result.room.map(s => s.item.key)).toEqual(["2", "3"]);
+    expect(result.rotation?.at(-1)?.gearIds).toEqual(["0"]);
+  });
+
+  test("an unrelated spare goes before a lower-power finished copy", () => {
+    const result = rotate(hunter(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11], [0, 1, 9, 10]);
+    expect(result.room.map(s => s.item.key)).toEqual(["9", "0"]);
+  });
+
+  test("a match never releases gear, and a full vault or locked releases block before starting", () => {
+    const ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    for (const result of [rotate(hunter(), ids, []), rotate(hunter(["0"]), ids, [0, 1]),
+      rotate(hunter([], 3), ids, [0, 1])]) {
+      expect(result.left[0].reason).toContain("Slot 11");
+      expect(result.moves).toEqual([]);
+      expect(result.rotation).toBeUndefined();
+    }
+  });
+
+  test("an exotic introduced mid-run needs a legendary in the next slot's omitted position", () => {
+    const w = (instanceId: string, slot: string, isExotic = true) =>
+      ({ instanceId, slot, isExotic, location: "inventory", characterId: "H" }) as LoadoutWeapon;
+    const weapons = [w("first", "kinetic"), w("second", "energy"), w("swap", "kinetic", false)];
+    const inventory = inv([character("H", 1, { inventory: {
+      ...kinetic([gun("first"), gun("swap")]), [BUCKETS.energy]: [gun("second", { bucketHash: BUCKETS.energy })],
+    } })]);
+    const rows = weapons.slice(0, 2).map((weapon, index) => ({
+      index, kind: "apply", resolved: { weapons: [{ weapon }] }, compiled: { equipArmor: [] },
+    })) as unknown as SetSlotPlan[];
+    const result = planRotation(rows, inventory, "H", weapons, { annotations: {} });
+    expect(result.rotation?.[1].gearIds).toEqual(["swap", "second"]);
+    expect(planRotation(rows, inventory, "H", weapons.slice(0, 2), { annotations: {} }).left).toHaveLength(1);
+  });
 });

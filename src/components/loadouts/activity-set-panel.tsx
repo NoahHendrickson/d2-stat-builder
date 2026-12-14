@@ -228,10 +228,11 @@ function RunConfirmDialog({
     if (!next) setForceAll(false);
     onOpenChange(next);
   };
-  const view = setCheckView(check);
+  const view = setCheckView(check, forceAll);
   const checking = view.kind === "checking";
   const checked = view.kind === "checked" ? view : undefined;
   const unsure = view.kind === "unsure";
+  const rotating = unsure ? view.rotation : checked?.staging.rotation;
   const room = unsure ? view.room : checked?.staging.room ?? [];
   const canApply = unsure
     ? set.slots.some(s => loadouts.some(l => l.id === s.loadoutId))
@@ -246,6 +247,7 @@ function RunConfirmDialog({
             {!unsure && (forceAll ? "Re-save all available slots. " : "Slots matching the specified gear and settings are skipped. ")}
             Updates overwrite in-game slots and save current weapons where unspecified. Gear may
             move through the vault. Your {className} equips the last available loadout.
+            {rotating && " Gear moves one slot at a time. Pieces from saved slots may stay in the vault."}
           </DialogDescription>
         </DialogHeader>
         {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
@@ -290,7 +292,8 @@ function RunConfirmDialog({
                 <summary className="cursor-pointer">Moves to make room ({room.length})</summary>
                 {room.map((move, i) => (
                   <div key={i} className="text-muted-foreground">
-                    {move.item.name} → {move.to.kind === "vault" ? "Vault" : move.to.equipped ? "Equipped" : "Another character"}
+                    {move.beforeSlot !== undefined && `Before slot ${move.beforeSlot + 1} · `}
+                    {move.item.name}{rotating && ` (#${move.item.key.slice(-6)})`} → {move.to.kind === "vault" ? "Vault" : move.to.equipped ? "Equipped" : "Another character"}
                   </div>
                 ))}
               </details>

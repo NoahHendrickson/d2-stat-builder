@@ -6,7 +6,7 @@ import { toast } from "@/lib/toast";
 import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
-import { freshArmory } from "@/lib/armory/fresh-armory";
+import { freshArmory, readProfileOnce } from "@/lib/armory/fresh-armory";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import { applySavedLoadout } from "./apply-client";
@@ -18,6 +18,7 @@ import {
   equipInGameSlot,
   fullyApplied,
   holdSlotsSettling,
+  mintedAfterWrite,
   recordSlotWrite,
   relabelInGameSlot,
   slotSnapshotLanded,
@@ -33,7 +34,7 @@ import {
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
 import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
-import { stageSet } from "./set-staging";
+import { stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
 import { canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
@@ -187,7 +188,7 @@ async function run(
   }
   if (state.ended) return false;
   const { plans, character: initialCharacter, staging } = check;
-  const { reserved } = staging;
+  const { reserved, rotation } = staging;
   if (staging.moves.length) update({ phase: "Moving gear and making room…" });
   const staged = await stageSet(staging, queryClient, () => !!state.ended);
   if (staged.error) {
@@ -200,6 +201,38 @@ async function run(
   if (staging.moves.length) state.equippedAt = Date.now();
   let baseArmory = check.profile.data;
   let current = withKnownSpots(baseArmory, known);
+
+  const rotationFor = (index: number) => rotation?.find(s => s.index === index);
+  const vaulted = new Map<string, string>();
+  const stageSlot = async (slot: RotationSlot) => {
+    if (!slot.moves.length) return;
+    update({ phase: `Moving gear for slot ${slot.index + 1}…` });
+    const room = staging.room.filter(step => step.beforeSlot === slot.index);
+    let receipts: KnownSpots | undefined;
+    if (room.length) {
+      // Refetch the profile behind peekInventory. Only positions can be newer in our
+      // receipts. Never substitute an earlier lock or transfer status for this read.
+      const read = await readProfileOnce(refreshArmory);
+      if (!read || read.data.incomplete || !Number.isFinite(read.mintedAt) ||
+          (read.mintedAt ?? 0) < (check.profile.mintedAt ?? 0)) {
+        state.ended ??= "interrupted";
+        return "Couldn't refresh your inventory. Check the set again.";
+      }
+      if (!mintedAfterWrite(read.mintedAt, state.equippedAt, check.inventoryOffset, 1)) receipts = known;
+    }
+    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts);
+    for (const { item, to } of room) {
+      if (to.kind === "vault" && result.spots.get(item.key)?.location === "vault") vaulted.set(item.key, item.name);
+    }
+    if (result.spots.size) {
+      state.equippedAt = Date.now();
+      known = new Map([...known, ...result.spots]);
+      current = withKnownSpots(current, result.spots);
+    }
+    update({ phase: undefined });
+    if (result.error) state.ended ??= "interrupted";
+    return result.error;
+  };
 
   const toRelabel: RunnableSlot[] = [];
   const toApply: RunnableSlot[] = [];
@@ -223,7 +256,7 @@ async function run(
   // Only reorder when every loadout being applied specifies weapons, subclass, and
   // artifact so reordering never changes what an unset slot inherits.
   const orderedApply =
-    toApply.length > 1 && canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter)
+    !rotation && toApply.length > 1 && canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter)
       ? orderSlots(
           toApply.map(item => ({ item, targets: item.compiled.targets, gearIds: item.compiled.gearIds })),
           initialSlotState(current, initialCharacter),
@@ -283,6 +316,14 @@ async function run(
       stepPos++;
       settle(index, { status: "active" });
       update({ position: stepPos, phase: undefined });
+      const rotationSlot = rotationFor(index);
+      if (rotationSlot) {
+        const error = await stageSlot(rotationSlot);
+        if (state.ended) {
+          settle(index, error && state.ended === "interrupted" ? { status: "failed", reason: error } : { status: "pending" });
+          break;
+        }
+      }
       const character = current.characters.find((c) => c.id === set.characterId);
       if (!character) {
         state.ended = "interrupted";
@@ -306,7 +347,8 @@ async function run(
         manifest,
         queryClient,
         quiet: true,
-        policy: setSlotPolicy(reserved, worn()),
+        policy: setSlotPolicy(rotationSlot?.gearIds ?? reserved, worn()),
+        stagedGear: rotationSlot?.gearIds,
         snapshot: choice,
         known: knownSockets,
       });
@@ -333,7 +375,8 @@ async function run(
         update({ stopping: true });
       }
       let cleanSlot = false;
-      if (!fullyApplied(outcome)) {
+      const missingEquip = rotationSlot?.gearIds.some(id => !outcome.equip.some(r => r.itemInstanceId === id && r.ok));
+      if (!fullyApplied(outcome) || missingEquip) {
         const error = outcome.verificationError ?? outcome.equip.find(r => !r.ok)?.message ?? outcome.plugs.find(r => !r.ok)?.message;
         settle(index, { status: "failed", reason: error ?? `${saved.loadout.name} didn't fully apply` });
       } else {
@@ -367,6 +410,11 @@ async function run(
       }
 
       const last = i === orderedApply.length - 1;
+      // Every later displacement assumes all previous snapshots succeeded.
+      if (!cleanSlot && rotation) {
+        state.ended ??= "interrupted";
+        break;
+      }
       if (!cleanSlot) {
         if (!last && !state.ended) {
           const fresh = await freshArmory(refreshArmory, 0, current);
@@ -380,12 +428,17 @@ async function run(
       }
     }
 
+    const finalStage = lastRunnable && rotationFor(lastRunnable.index);
+    if (!state.ended && finalStage && lastRunnable?.kind !== "apply") {
+      lastEquipFailure = await stageSlot(finalStage);
+    }
     const result = await finishSet({
       state, last: lastRunnable, check, current, slots, manifest, queryClient, refreshArmory, update,
-      attemptedWrite, started, actionGap, policy: setSlotPolicy(reserved, worn()), knownSockets,
+      attemptedWrite, started, actionGap, policy: setSlotPolicy(finalStage?.gearIds ?? reserved, worn()), knownSockets,
+      stagedGear: finalStage?.gearIds,
     });
     verified = result.verified;
-    lastEquipFailure = result.lastEquipFailure;
+    lastEquipFailure ??= result.lastEquipFailure;
     for (const { index, reason } of result.differences) settle(index, { status: "failed", reason });
   } finally {
     releaseSettling?.();
@@ -394,6 +447,10 @@ async function run(
 
   if (state.ended === "signed-out") return attemptedWrite;
   const summary = summarizeRun(set.name, slots, lastEquipFailure);
+  const inVault = [...vaulted].flatMap(([id, name]) => known.get(id)?.location === "vault" ? [name] : []);
+  if (inVault.length) {
+    summary.description = [summary.description, `Sent to vault: ${inVault.join(", ")}`].filter(Boolean).join(" · ");
+  }
   toast[summary.level](summary.title, summary.description);
   return attemptedWrite;
 }
@@ -415,12 +472,13 @@ interface FinishRequest extends Pick<SetRunRequest, "queryClient" | "manifest" |
   started: number;
   actionGap: ReturnType<typeof createLoadoutActionGap>;
   policy: ReturnType<typeof setSlotPolicy>;
+  stagedGear?: readonly string[];
   knownSockets: KnownSockets;
 }
 
 /** Restore a skipped last slot without taking another snapshot. */
 async function restoreLast(
-  { state, current, check, update, actionGap, queryClient, manifest, policy, knownSockets }: FinishRequest,
+  { state, current, check, update, actionGap, queryClient, manifest, policy, knownSockets, stagedGear }: FinishRequest,
   last: RunnableSlot,
 ) {
   const characterId = check.character.id;
@@ -447,7 +505,7 @@ async function restoreLast(
   const outcome = await applySavedLoadout({
     saved: last.saved, resolved: resolveLoadout(last.saved.loadout, pieces, manifest, weapons), character,
     armory: current.pieces, weapons: current.weapons, fashionUnlocks: current.fashionUnlocks,
-    manifest, queryClient, quiet: true, policy, known: knownSockets,
+    manifest, queryClient, quiet: true, policy, known: knownSockets, stagedGear,
   });
   state.equippedAt = Date.now();
   if (!outcome || outcome.unknown || outcome.cancelled || !fullyApplied(outcome)) {

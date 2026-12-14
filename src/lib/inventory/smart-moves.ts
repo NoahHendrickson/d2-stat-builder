@@ -36,6 +36,8 @@ export interface SmartContext {
   pinned?: ReadonlySet<string>;
   /** A character never used to take vault items (farming keeps its slots open). */
   spare?: string;
+  /** Saved set pieces may go to the vault only after ordinary spares, and stay there. */
+  finished?: ReadonlySet<string>;
 }
 
 const WEAPON_BUCKETS = new Set<number>([BUCKETS.kinetic, BUCKETS.energy, BUCKETS.power]);
@@ -151,9 +153,11 @@ export function planSmartMove(
       let best: { item: InventoryItem; c: ManagerCharacter; score: number } | undefined;
       for (const [bucketKey, list] of Object.entries(sim.vault)) {
         for (const candidate of list) {
-          if (!movable(candidate) || !MOVABLE_BUCKETS.has(candidate.bucketHash)) continue;
+          if (!movable(candidate) || ctx.finished?.has(candidate.key) || !MOVABLE_BUCKETS.has(candidate.bucketHash)) continue;
           for (const c of sim.characters) {
             if (c.id === ctx.spare) continue;
+            // A rotating Postmaster pull still has to land on its owner before it can leave.
+            if (ctx.finished && c.id === owner?.id && candidate.bucketHash === item.bucketHash) continue;
             if (avoid.some((a) => a.characterId === c.id && a.bucket === candidate.bucketHash)) continue;
             const used = c.inventory[candidate.bucketHash]?.length ?? 0;
             if (used >= CHARACTER_SLOTS) continue;
@@ -180,7 +184,8 @@ export function planSmartMove(
     if (candidates.length === 0) {
       throw new PlanError(`No room on your ${characterName(c)} and nothing there can be moved out`);
     }
-    const evict = candidates.reduce((a, b) => (keepScore(b, c, ctx) < keepScore(a, c, ctx) ? b : a));
+    const ordinary = candidates.filter(i => !ctx.finished?.has(i.key));
+    const evict = (ordinary.length ? ordinary : candidates).reduce((a, b) => (keepScore(b, c, ctx) < keepScore(a, c, ctx) ? b : a));
     makeVaultSpace(1, [{ characterId: c.id, bucket }]);
     push({ item: evict, place: where(evict), to: { kind: "vault" } });
   };
