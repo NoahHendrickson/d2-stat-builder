@@ -43,7 +43,7 @@ export interface GearMoveJob {
 
 export type GearJob =
   /** Equipping a loadout, build or outfit. */
-  | { kind: "equip" }
+  | { kind: "equip"; savingSlot?: boolean }
   /** Moving or equipping one armor piece. Quick, so these may overlap each other. */
   | { kind: "piece" }
   | { kind: "items" }

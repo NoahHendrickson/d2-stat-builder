@@ -7,6 +7,7 @@ import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import type { InGameLoadoutsResponse } from "@/lib/bungie/ingame-loadouts";
 import {
   clearInGameSlots,
+  customizeInGameSlot,
   createLoadoutActionGap, fetchInGameLoadouts, isSlotsFreshForSkip,
   equipInGameSlot,
   inGameLoadoutsKey,
@@ -15,6 +16,7 @@ import {
   recordSlotWrite,
   relabelInGameSlot,
   rereadInGameSlots,
+  settleSnapshot,
   slotSnapshotLanded,
   storeSlotsRead,
 } from "./ingame-save";
@@ -117,6 +119,77 @@ describe("clearInGameSlots", () => {
       .getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c1"))!
       .slots.filter((s) => s.empty)
       .map((s) => s.index);
+
+  test("independent clicks preview together, pace writes, roll back one refusal and share one read", async () => {
+    // Let any prior action's gap expire before measuring this burst.
+    await vi.advanceTimersByTimeAsync(5000);
+    const calls: { method: string; at: number }[] = [];
+    const statuses = [200, 429, 200];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", at: Date.now() });
+      if (!init.method) return Response.json({
+        ...slots, mintedAt: Date.now(), serverNow: Date.now(),
+        slots: [{ ...filled(0), empty: true, items: [] }, filled(1), { ...filled(2), nameHash: 7 }],
+      });
+      const status = statuses.shift();
+      return Response.json(status === 200 ? { ok: true } : { error: "Throttled" }, { status });
+    }));
+    const first = clearInGameSlots({ queryClient, characterId: "c1", indexes: [0] });
+    const second = clearInGameSlots({ queryClient, characterId: "c1", indexes: [1] });
+    const rename = customizeInGameSlot(queryClient, "c1", {
+      loadoutIndex: 2, nameHash: 7, iconHash: 1, colorHash: 1,
+    });
+    expect(emptied()).toEqual([0, 1]);
+    expect(queryClient.getQueryData<InGameLoadoutsResponse>(inGameLoadoutsKey("c1"))!.slots[2].nameHash).toBe(7);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(emptied()).toEqual([0]);
+    await vi.runAllTimersAsync();
+    expect((await first).cleared).toBe(1);
+    expect((await second).failure?.index).toBe(1);
+    expect((await rename).failure).toBeUndefined();
+    expect(emptied()).toEqual([0]);
+    expect(calls.map((c) => c.method)).toEqual(["DELETE", "DELETE", "PATCH", "GET"]);
+    expect(calls[1].at - calls[0].at).toBeGreaterThanOrEqual(1000);
+    expect(calls[2].at - calls[1].at).toBeGreaterThanOrEqual(1000);
+  });
+
+  test.each(["failed delete", "snapshot", "failed snapshot"])("a later edit keeps the %s copy guard through its read", async (prior) => {
+    const id = `guard-${prior}`;
+    queryClient.setQueryData(inGameLoadoutsKey(id), slots);
+    const sent: number[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      if (!init.method) return Response.json({ ...slots, mintedAt: Date.now() });
+      sent.push(Date.now());
+      if (init.method === "DELETE") throw new Error("Lost response");
+      return Response.json({ ok: true });
+    }));
+    const choice = { loadoutIndex: 1, nameHash: 7, iconHash: 1, colorHash: 1 };
+    if (prior === "failed snapshot") await vi.advanceTimersByTimeAsync(60_000);
+    const start = Date.now();
+    if (prior === "failed snapshot") {
+      await settleSnapshot({ snapshot: { ok: false, reauth: false, error: "Throttled" } }, id, choice, queryClient);
+      void rereadInGameSlots(queryClient, id);
+    } else if (prior === "snapshot") {
+      slotSnapshotLanded({ queryClient, character: { id, subclassItems: [] } as unknown as ArmoryCharacter,
+        choice: { ...choice, loadoutIndex: 0 }, pieces: [] });
+      void rereadInGameSlots(queryClient, id);
+    } else {
+      void clearInGameSlots({ queryClient, characterId: id, indexes: [0] });
+    }
+    const edit = customizeInGameSlot(queryClient, id, choice);
+    const count = prior === "failed delete" ? 2 : 1;
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < count && sent.length < count; i++) await vi.advanceTimersToNextTimerAsync();
+    expect(sent).toHaveLength(count);
+    await edit;
+    if (prior !== "failed delete") expect(sent[0] - start).toBeGreaterThanOrEqual(1000);
+    await vi.advanceTimersByTimeAsync(2200);
+    const probe = await fetchInGameLoadouts(id);
+    expect(isReadNewerThanWrite(id, probe)).toBe(true);
+    expect(isSlotsFreshForSkip(id, probe)).toBe(false);
+    await vi.runAllTimersAsync();
+    expect(isSlotsFreshForSkip(id, await fetchInGameLoadouts(id))).toBe(true);
+  });
 
   test("clears each slot in order and marks it empty in the shared query", async () => {
     const fetchMock = bungie(200, 200);

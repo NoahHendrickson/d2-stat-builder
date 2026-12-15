@@ -1,6 +1,6 @@
 "use client";
 
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryObserver, type QueryClient } from "@tanstack/react-query";
 import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import type { ProfileRead } from "@/lib/armory/fresh-armory";
 import type { ArmorPiece } from "@/lib/armory/normalize";
@@ -55,6 +55,7 @@ let sequence = 0;
 
 function readOrder(id: string, { stamp, mintedAt }: SlotsRead): "fresh" | "behind-accepted" | "stale" {
   const last = accepted.get(id);
+  if (editingSlots.get().has(id)) return "stale";
   if (stamp.epoch !== (writeEpoch.get(id) ?? 0) || stamp.started < (lastSlotWriteAt.get(id) ?? 0)
     || (last && stamp.sequence < last.sequence)) return "stale";
   return last && (mintedAt ?? -Infinity) < last.mint ? "behind-accepted" : "fresh";
@@ -183,6 +184,7 @@ export function slotSnapshotLanded({
   weapons?: readonly LoadoutWeapon[];
 }): void {
   recordSlotWrite(character.id);
+  editGap.mark();
   const { loadoutIndex, ...labels } = choice;
   const items = equippedGearItems(character, pieces, weapons);
   patchCachedSlot(queryClient, character.id, loadoutIndex, {
@@ -231,12 +233,16 @@ export async function rereadInGameSlots(
   characterId: string,
   since: number = Date.now(),
   matches?: (response: InGameLoadoutsResponse) => boolean,
+  lockCopies = true,
 ): Promise<InGameLoadoutsResponse | undefined> {
+  const epoch = writeEpoch.get(characterId);
   let latest: InGameLoadoutsResponse | undefined;
-  markSettling(characterId, 1);
+  const release = lockCopies ? holdSlotsSettling(characterId) : undefined;
   try {
     for (let i = 0; i < SLOT_REREAD_TRIES; i++) {
       await new Promise((r) => setTimeout(r, SLOT_REREAD_DELAY_MS));
+      // The next quick edit owns the confirming read. Never interrupt set verification.
+      if (!matches && (editingSlots.get().has(characterId) || epoch !== writeEpoch.get(characterId))) break;
       const fresh = await fetchInGameLoadouts(characterId).catch(() => null);
       if (fresh && storeSlotsRead(queryClient, characterId, fresh, since)) {
         latest = fresh;
@@ -245,7 +251,7 @@ export async function rereadInGameSlots(
     }
     return latest;
   } finally {
-    markSettling(characterId, -1);
+    release?.();
   }
 }
 
@@ -341,6 +347,7 @@ async function slotWrite(method: "POST" | "PATCH" | "DELETE", body: SlotRequest)
     return await slotRequest(method, body);
   } finally {
     recordSlotWrite(body.characterId);
+    editGap.mark();
   }
 }
 
@@ -387,41 +394,105 @@ export interface ClearSlotsResult {
   failure?: { index: number; error: string; reauth: boolean };
 }
 
-/**
- * Empty several of a character's in-game slots, one request a second, stopping at the
- * first failure: Bungie's errors here (throttling, a dead session) would hit the rest
- * too. Each emptied slot is marked empty in the shared slots query as it lands, so
- * every open view drops it; a refetch then confirms. A dead session signs out.
- * Never throws.
- */
-export async function clearInGameSlots({
-  characterId,
-  indexes,
-  queryClient,
-  onProgress,
-}: {
+// Quick slot edits share Bungie's action gap across dialogs, batches and characters.
+// Only the affected slots are reserved. Gear jobs still use their own serialization.
+const noEdits: ReadonlyMap<string, ReadonlySet<number>> = new Map();
+const editingSlots = createStore(noEdits);
+// Carry a prior snapshot or failed write's copy guard across a superseded read
+// and all queued edits, until the last one starts its own confirming read.
+const copyHolds = new Map<string, () => void>();
+const editGap = createLoadoutActionGap();
+let editTail = Promise.resolve();
+
+export function useSlotEdits() {
+  return useStore(editingSlots, noEdits);
+}
+
+interface SlotEdits {
   characterId: string;
   indexes: readonly number[];
   queryClient: QueryClient;
   onProgress?: (cleared: number) => void;
-}): Promise<ClearSlotsResult> {
+}
+
+/** Preview every requested change immediately. If Bungie refuses a batch, restore
+ * only the failed and untried slots. Other clicks keep their own place in line. */
+async function editSlots(
+  { characterId, indexes, queryClient, onProgress }: SlotEdits,
+  labels?: Omit<InGameSlotChoice, "loadoutIndex">,
+): Promise<ClearSlotsResult> {
+  const queryKey = inGameLoadoutsKey(characterId);
+  const before = queryClient.getQueryData<InGameLoadoutsResponse>(queryKey);
+  const reserved = new Set(editingSlots.get().get(characterId));
+  const conflict = indexes.find((i) => reserved.has(i));
+  if (conflict !== undefined) {
+    return { cleared: 0, failure: { index: conflict, error: "Slot is being updated", reauth: false } };
+  }
+  // The picker can unmount on confirm. Keep its gcTime: 0 query alive through rollback.
+  const release = new QueryObserver(queryClient, { queryKey, enabled: false, gcTime: 0 }).subscribe(() => {});
+  if (settling.get().has(characterId) && !copyHolds.has(characterId)) {
+    copyHolds.set(characterId, holdSlotsSettling(characterId));
+  }
+  for (const index of indexes) reserved.add(index);
+  editingSlots.set(new Map(editingSlots.get()).set(characterId, reserved));
+  recordSlotWrite(characterId);
+  for (const index of indexes) {
+    patchCachedSlot(queryClient, characterId, index, labels ?? { items: [], empty: true });
+  }
+
   let cleared = 0;
   let failure: ClearSlotsResult["failure"];
-  for (const index of indexes) {
-    if (cleared > 0) await waitBetweenLoadoutActions();
-    const result = await clearInGameSlot(characterId, index);
-    if (!result.ok) {
-      failure = { index, error: result.error, reauth: result.reauth };
-      break;
+  const run = async () => {
+    for (const index of indexes) {
+      await editGap.wait();
+      const result = labels
+        ? await slotWrite("PATCH", { characterId, loadoutIndex: index, ...labels })
+        : await clearInGameSlot(characterId, index);
+      if (!result.ok) {
+        failure = { index, error: result.error, reauth: result.reauth };
+        break;
+      }
+      cleared++;
+      onProgress?.(cleared);
     }
-    cleared++;
-    patchCachedSlot(queryClient, characterId, index, { items: [], empty: true });
-    onProgress?.(cleared);
+  };
+  const work = editTail.then(run);
+  editTail = work.catch(() => {});
+  try {
+    await work;
+    if (failure?.reauth) void handleSessionExpired(queryClient);
+    return { cleared, failure };
+  } finally {
+    if (failure && !copyHolds.has(characterId)) {
+      copyHolds.set(characterId, holdSlotsSettling(characterId));
+    }
+    for (const index of indexes.slice(cleared)) {
+      const original = before?.slots.find((s) => s.index === index);
+      if (original) patchCachedSlot(queryClient, characterId, index, original);
+    }
+    const next = new Map(editingSlots.get());
+    const left = new Set(next.get(characterId));
+    for (const index of indexes) left.delete(index);
+    if (left.size) next.set(characterId, left);
+    else next.delete(characterId);
+    editingSlots.set(next);
+    if (left.size) {
+      release();
+    } else {
+      const unlock = copyHolds.get(characterId);
+      copyHolds.delete(characterId);
+      if (failure?.reauth) release();
+      else void rereadInGameSlots(queryClient, characterId, Date.now(), undefined, !!unlock).finally(release);
+      unlock?.();
+    }
   }
-  // The route cleared the dead session; forget the local player data too.
-  if (failure?.reauth) void handleSessionExpired(queryClient);
-  else void rereadInGameSlots(queryClient, characterId);
-  return { cleared, failure };
+}
+
+export const clearInGameSlots = (request: SlotEdits) => editSlots(request);
+
+export function customizeInGameSlot(queryClient: QueryClient, characterId: string, choice: InGameSlotChoice) {
+  const { loadoutIndex, ...labels } = choice;
+  return editSlots({ queryClient, characterId, indexes: [loadoutIndex] }, labels);
 }
 
 /**
@@ -435,7 +506,11 @@ export async function settleSnapshot(
   choice: InGameSlotChoice,
   queryClient: QueryClient,
 ): Promise<SlotActionResult> {
-  if (outcome.snapshot) return outcome.snapshot;
+  if (outcome.snapshot) {
+    // Even a refused streamed snapshot counts toward Bungie's action gap.
+    editGap.mark();
+    return outcome.snapshot;
+  }
   if (outcome.cancelRequested || outcome.cancelled || outcome.verificationError || outcome.unknown) {
     return { ok: false, error: outcome.verificationError ?? "Save stopped", reauth: false };
   }

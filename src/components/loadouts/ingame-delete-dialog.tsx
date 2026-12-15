@@ -2,12 +2,10 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Loading03Icon } from "@hugeicons/core-free-icons";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
-import { clearInGameSlots } from "@/lib/loadouts/ingame-save";
+import { clearInGameSlots, useSlotEdits } from "@/lib/loadouts/ingame-save";
 import { inGameImportName } from "@/lib/loadouts/ingame-import";
 import { toast } from "@/lib/toast";
 import {
@@ -44,50 +42,48 @@ export function InGameDeleteDialog({
 }) {
   const queryClient = useQueryClient();
   const picker = useInGameSlotPicker(characters, open);
-  const { character, query, chosen, picked, setPick } = picker;
+  const { character, query, picked, setPick } = picker;
+  const reserved = useSlotEdits().get(character?.id ?? "");
+  const filled = picker.filled.filter((slot) => !reserved?.has(slot.index));
+  const chosen = filled.filter((slot) => picked.has(slot.index));
   // The second step: the picks are locked and the footer asks to confirm them.
   const [confirming, setConfirming] = useState(false);
-  // Slots deleted so far in a running batch; null when idle.
-  const [progress, setProgress] = useState<number | null>(null);
-  const busy = progress !== null;
   const n = chosen.length;
   const what = n === 1 ? "1 in-game loadout" : `${n} in-game loadouts`;
   const className = character ? (CLASS_NAMES[character.classType] ?? "character") : "";
 
   const run = async () => {
     const data = query.data;
-    if (!data || !character || query.isFetching || busy || n === 0) return;
+    if (!data || !character || query.isFetching || n === 0) return;
     const targets = chosen;
     const nameOf = (index: number) =>
       inGameImportName(targets.find((s) => s.index === index)!, data.identifiers.names);
-    setProgress(0);
+    onOpenChange(false);
+    const pending = toast.loading(`Deleting ${what}`);
     const { cleared, failure } = await clearInGameSlots({
       characterId: character.id,
       indexes: targets.map((s) => s.index),
       queryClient,
-      onProgress: setProgress,
+      onProgress: (count) => pending.progress(`Deleted ${count} of ${n}`),
     });
-    setProgress(null);
-    setConfirming(false);
     if (failure) {
-      // Emptied slots have already left the list; the rest stay ticked to retry.
-      toast.error(
+      pending.error(
         cleared === 0
           ? `Couldn't delete ${nameOf(failure.index)}`
           : `Deleted ${cleared} of ${targets.length}`,
-        failure.error,
+        targets.length > 1
+          ? `${failure.error}. Check ${className} slots ${targets.slice(cleared).map((s) => s.index + 1).join(", ")} before retrying.`
+          : failure.error,
       );
-      if (failure.reauth) onOpenChange(false);
       return;
     }
-    toast.success(
+    pending.success(
       cleared === 1 ? `Deleted ${nameOf(targets[0].index)}` : `Deleted ${cleared} in-game loadouts`,
     );
-    onOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader className="pr-8">
           <DialogTitle>Delete in-game loadouts</DialogTitle>
@@ -98,8 +94,13 @@ export function InGameDeleteDialog({
         </DialogHeader>
 
         <InGameSlotPicker
-          picker={picker}
-          disabled={confirming || busy}
+          picker={{
+            ...picker,
+            filled,
+            chosen,
+            setAll: (on) => filled.forEach((slot) => setPick(slot.index, on)),
+          }}
+          disabled={confirming}
           renderRow={(slot, identifiers) => (
             <InGameSlotRow
               key={slot.index}
@@ -108,7 +109,7 @@ export function InGameDeleteDialog({
               manifest={manifest}
               picked={picked.has(slot.index)}
               onPick={(on) => setPick(slot.index, on)}
-              disabled={confirming || busy}
+              disabled={confirming}
               pickedClassName="bg-destructive/10"
               label={
                 <span className="flex min-w-0 flex-col">
@@ -128,22 +129,15 @@ export function InGameDeleteDialog({
               <p role="alert" className="text-destructive text-sm sm:mr-auto">
                 Delete {what} from your {className}? This can&apos;t be undone.
               </p>
-              <Button variant="outline" onClick={() => setConfirming(false)} disabled={busy}>
+              <Button variant="outline" onClick={() => setConfirming(false)}>
                 Back
               </Button>
               <Button
                 variant="destructive"
                 onClick={() => void run()}
-                disabled={n === 0 || query.isFetching || busy}
+                disabled={n === 0 || query.isFetching}
               >
-                {busy ? (
-                  <>
-                    <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
-                    Deleting {Math.min(progress + 1, n)} of {n}
-                  </>
-                ) : (
-                  `Delete ${what}`
-                )}
+                Delete {what}
               </Button>
             </>
           ) : (

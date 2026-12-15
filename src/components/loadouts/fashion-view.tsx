@@ -31,7 +31,8 @@ import { copyShareLink } from "@/lib/loadouts/share-client";
 import { uniqueLoadoutName } from "@/lib/loadouts/equipped-gear";
 import type { SavedLoadout, SavedLoadoutData } from "@/lib/loadouts/types";
 import { ANY_CLASS } from "@/lib/inventory/buckets";
-import { useLoadoutMutations, useOutfits, withLoadoutToast } from "@/lib/loadouts/use-loadouts";
+import { isFashionOnly } from "@/lib/loadouts/fashion";
+import { createWithPreview, useCreatingLoadouts, useLoadoutMutations, useOutfits, withLoadoutToast } from "@/lib/loadouts/use-loadouts";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
@@ -87,11 +88,13 @@ export function FashionView({
   incoming?: SavedLoadoutData | null;
 }) {
   const queryClient = useQueryClient();
-  const loadouts = useOutfits();
+  const loadouts = useOutfits(true);
   const { create, update, remove } = useLoadoutMutations();
+  const creating = useCreatingLoadouts();
   const outfits = useMemo(
-    () => [...(loadouts.data ?? [])].sort((a, b) => a.loadout.name.localeCompare(b.loadout.name)),
-    [loadouts.data],
+    () => [...creating.filter((l) => isFashionOnly(l.loadout)), ...(loadouts.data ?? [])]
+      .sort((a, b) => a.loadout.name.localeCompare(b.loadout.name)),
+    [creating, loadouts.data],
   );
 
   // The character picker at the top (as on the In-game tab) picks the class whose outfits
@@ -273,7 +276,7 @@ export function FashionView({
     (data: SavedLoadoutData) => {
       const name = uniqueLoadoutName(data.loadout.name, outfitsRef.current.map((o) => o.loadout.name));
       const copy: SavedLoadoutData = { ...data, loadout: { ...data.loadout, id: crypto.randomUUID(), name } };
-      void withLoadoutToast("Duplicating outfit", () => createOutfit(copy), () => "Outfit duplicated");
+      void withLoadoutToast("Duplicating outfit", () => createWithPreview(createOutfit, copy), () => "Outfit duplicated");
     },
     [createOutfit, outfitsRef],
   );
@@ -290,10 +293,8 @@ export function FashionView({
   const confirmDelete = () => {
     const target = deleting;
     if (!target) return;
-    void withLoadoutToast("Deleting outfit", () => remove.mutateAsync(target.id), () => {
-      setDeleting(null);
-      return "Outfit deleted";
-    });
+    setDeleting(null);
+    void withLoadoutToast("Deleting outfit", () => remove.mutateAsync(target.id), () => "Outfit deleted");
   };
 
   // The class's outfits, those built around an exotic first (by exotic, so a legacy and an
@@ -458,7 +459,6 @@ export function FashionView({
           title="Delete outfit?"
           description={deleting ? `“${deleting.loadout.name}” will be removed. Loadouts it was copied into keep their fashion.` : undefined}
           confirmLabel="Delete"
-          busy={remove.isPending}
           onConfirm={confirmDelete}
         />
       </div>

@@ -7,6 +7,7 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -35,7 +36,10 @@ import {
 } from "@/lib/builder/selection-storage";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  LOADOUTS_QUERY_KEY,
+  createWithPreview,
+  loadoutNames,
+  isCreating,
+  useCreatingLoadouts,
   reportLoadoutError,
   useLoadoutMutations,
   useLoadouts,
@@ -141,9 +145,11 @@ export function LoadoutsList({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const loadouts = useLoadouts();
-  const { create, update, remove, removeMany, setTag } = useLoadoutMutations();
+  const creating = useCreatingLoadouts();
+  const loadouts = useLoadouts(true);
+  const { create, update, remove, setTag } = useLoadoutMutations();
   const setRun = useGearJob("set-run");
+  const savingSlot = useGearJob("equip")?.savingSlot;
   const busyLabel = useGearBlocked();
 
   const [query, setQuery] = useState("");
@@ -234,7 +240,11 @@ export function LoadoutsList({
     [armory.characters],
   );
 
-  const all = useMemo(() => loadouts.data ?? [], [loadouts.data]);
+  const savedRows = useMemo(() => loadouts.data ?? [], [loadouts.data]);
+  const all = useMemo(
+    () => selecting ? savedRows : [...creating.filter((l) => !isFashionOnly(l.loadout)), ...savedRows],
+    [creating, savedRows, selecting],
+  );
   // Outfits live on the Fashion tab; the editor's Choose outfit lists them.
   const outfits = useOutfits().data;
   // Captured once per mount: relative "edited … ago" labels don't need to tick.
@@ -286,14 +296,18 @@ export function LoadoutsList({
   // Row callbacks take the loadout as an argument and are memoized so the rows
   // (React.memo) only re-render when their own data changes.
 
-  /** Open Edit; the mod picker is available when every piece is still in the armory. */
+  // A failed submission can be resumed even if another card is already open.
+  const submissions = useRef(new Map<string, SavedLoadout>());
   const openEdit = useCallback(
-    (saved: SavedLoadout) =>
+    (saved: SavedLoadout) => {
+      const loadout = submissions.current.get(saved.id) ?? saved;
+      submissions.current.delete(saved.id);
       setDialog({
         kind: "edit",
-        loadout: saved,
-        mods: editorModsFor(saved, pieceMap, weaponMap, manifest, armory.insertablePlugs),
-      }),
+        loadout,
+        mods: editorModsFor(loadout, pieceMap, weaponMap, manifest, armory.insertablePlugs),
+      });
+    },
     [pieceMap, weaponMap, manifest, armory.insertablePlugs],
   );
   const equipped = useEquippedGear({
@@ -312,40 +326,49 @@ export function LoadoutsList({
   const editLoadout = (values: LoadoutDetailsValues) => {
     if (dialog.kind !== "edit") return;
     const data = commitEditedLoadout(dialog.loadout, values, manifest, dialog.mods);
+    const { id, createdAt, updatedAt } = dialog.loadout;
+    const submitted = { ...data, id, createdAt, updatedAt };
+    submissions.current.set(id, submitted);
+    const closed = { kind: "none" } as const;
+    setDialog(closed);
     void withLoadoutToast(
       "Saving loadout",
-      () => update.mutateAsync({ id: dialog.loadout.id, data }),
-      () => {
-        setDialog({ kind: "none" });
-        return "Loadout updated";
-      },
-    );
+      () => update.mutateAsync({ id, data }),
+      () => "Loadout updated",
+    ).then((ok) => {
+      if (submissions.current.get(id) !== submitted) return;
+      if (ok) {
+        submissions.current.delete(id);
+        return;
+      }
+      // Don't replace a newer dialog or open a drawer over another tab.
+      if (new URLSearchParams(window.location.search).get("view")) return;
+      const mods = editorModsFor(submitted, pieceMap, weaponMap, manifest, armory.insertablePlugs);
+      setDialog((current) => current === closed ? { kind: "edit", loadout: submitted, mods } : current);
+    });
   };
 
   const deleteLoadout = () => {
     if (dialog.kind !== "delete") return;
+    setDialog({ kind: "none" });
     void withLoadoutToast(
       "Deleting loadout",
       () => remove.mutateAsync(dialog.loadout.id),
-      () => {
-        setDialog({ kind: "none" });
-        return "Loadout deleted";
-      },
+      () => "Loadout deleted",
     );
   };
 
   const deleteMany = () => {
     if (dialog.kind !== "delete-many" && dialog.kind !== "delete-all") return;
     const everything = dialog.kind === "delete-all";
-    void withLoadoutToast(
-      everything ? "Deleting all loadouts" : "Deleting loadouts",
-      () => removeMany.mutateAsync(everything ? all.map((l) => l.id) : dialog.ids),
-      (deleted) => {
-        setDialog({ kind: "none" });
-        stopSelecting();
-        return `${deleted.length} ${deleted.length === 1 ? "loadout" : "loadouts"} deleted`;
-      },
-    );
+    const ids = everything ? savedRows.map((l) => l.id) : dialog.ids;
+    setDialog({ kind: "none" });
+    stopSelecting();
+    const pending = toast.loading(everything ? "Deleting all loadouts" : "Deleting loadouts");
+    void remove.mutateAsync(ids).then((deleted) => {
+      if (deleted.length !== ids.length) pending.warning(`Deleted ${deleted.length} of ${ids.length} loadouts`);
+      else pending.success(`${deleted.length} ${deleted.length === 1 ? "loadout" : "loadouts"} deleted`);
+    }, reportLoadoutError(pending));
   };
 
   const createAsync = create.mutateAsync;
@@ -353,9 +376,7 @@ export function LoadoutsList({
     (saved: SavedLoadout) => {
       // Read the names at click time (not via a dependency) so this callback — and with
       // it every memoized row — doesn't change identity after each mutation.
-      const existingNames = (
-        queryClient.getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY) ?? []
-      ).map((l) => l.loadout.name);
+      const existingNames = loadoutNames(queryClient);
       const data: SavedLoadoutData = {
         version: LOADOUT_SCHEMA_VERSION,
         loadout: {
@@ -366,7 +387,7 @@ export function LoadoutsList({
         ...(saved.builder ? { builder: saved.builder } : {}),
         ...(saved.modPlacement ? { modPlacement: saved.modPlacement } : {}),
       };
-      void withLoadoutToast("Duplicating loadout", () => createAsync(data), () => "Loadout duplicated");
+      void withLoadoutToast("Duplicating loadout", () => createWithPreview(createAsync, data), () => "Loadout duplicated");
     },
     [createAsync, queryClient],
   );
@@ -685,7 +706,7 @@ export function LoadoutsList({
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setSelecting(true)}
-                disabled={selecting || all.length === 0}
+                disabled={selecting || savedRows.length === 0}
               >
                 <HugeiconsIcon icon={CheckListIcon} aria-hidden />
                 Select loadouts
@@ -694,7 +715,7 @@ export function LoadoutsList({
               {/* Not while an activity set saves: it would race the clears for the same slots. */}
               <DropdownMenuItem
                 onClick={() => setDialog({ kind: "delete-ingame" })}
-                disabled={provisional || setRun !== null}
+                disabled={provisional || !!savingSlot || setRun !== null}
               >
                 <HugeiconsIcon icon={Delete02Icon} aria-hidden />
                 Delete in-game loadout
@@ -703,7 +724,7 @@ export function LoadoutsList({
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() => setDialog({ kind: "delete-all" })}
-                disabled={all.length === 0}
+                disabled={savedRows.length === 0}
               >
                 <HugeiconsIcon icon={Delete02Icon} aria-hidden />
                 Delete all loadouts
@@ -767,7 +788,12 @@ export function LoadoutsList({
 
       <LoadoutEditorDrawer
         open={dialog.kind === "edit"}
-        onOpenChange={(open) => !open && setDialog({ kind: "none" })}
+        onOpenChange={(open) => {
+          if (!open && dialog.kind === "edit") {
+            submissions.current.delete(dialog.loadout.id);
+            setDialog({ kind: "none" });
+          }
+        }}
         formKey={dialog.kind === "edit" ? dialog.loadout.id : undefined}
         title="Edit loadout"
         description={
@@ -785,7 +811,6 @@ export function LoadoutsList({
         weapons={editorWeapons}
         artifact={editorArtifact}
         fashion={editorFashion && editorMods ? { ...editorFashion, outfits } : undefined}
-        busy={update.isPending}
         onSubmit={editLoadout}
       />
       <ConfirmDialog
@@ -798,7 +823,6 @@ export function LoadoutsList({
             : undefined
         }
         confirmLabel="Delete"
-        busy={remove.isPending}
         onConfirm={deleteLoadout}
       />
       <ConfirmDialog
@@ -806,7 +830,7 @@ export function LoadoutsList({
         onOpenChange={(open) => !open && setDialog({ kind: "none" })}
         title={
           dialog.kind === "delete-all"
-            ? `Delete all ${all.length} loadouts?`
+            ? `Delete all ${savedRows.length} loadouts?`
             : dialog.kind === "delete-many"
               ? `Delete ${dialog.ids.length} ${dialog.ids.length === 1 ? "loadout" : "loadouts"}?`
               : ""
@@ -817,7 +841,6 @@ export function LoadoutsList({
             : "The selected loadouts will be removed. This can't be undone."
         }
         confirmLabel={dialog.kind === "delete-all" ? "Delete all" : "Delete"}
-        busy={removeMany.isPending}
         onConfirm={deleteMany}
       />
       {dialog.kind === "import-ingame" && (
@@ -959,6 +982,7 @@ function LoadoutsScrollBody({
                     key={item.key}
                     ref={virtualizer.measureElement}
                     data-index={item.index}
+                    inert={isCreating(saved)}
                     className="absolute top-0 left-0 w-full"
                     style={{ transform: `translateY(${item.start}px)` }}
                   >

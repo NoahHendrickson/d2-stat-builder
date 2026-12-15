@@ -14,7 +14,7 @@ import {
   type InGameLoadoutSlot,
   type SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
-import type { InGameSlotChoice } from "@/lib/loadouts/ingame-save";
+import { useSlotEdits, type InGameSlotChoice } from "@/lib/loadouts/ingame-save";
 import { useInGameLoadouts } from "@/lib/loadouts/use-ingame-loadouts";
 import { slotItemOrder } from "@/lib/loadouts/ingame-import";
 import { ArmorThumb, type ArmorThumbSize } from "@/components/armor-thumb";
@@ -350,6 +350,7 @@ export function InGameSaveDialog({
   onConfirm: (choice: InGameSlotChoice) => void;
 }) {
   const { data, error, isFetching, refetch } = useInGameLoadouts(character.id, open);
+  const edits = useSlotEdits();
   const [slotIndex, setSlotIndex] = useState(initialSlotIndex);
   // The user's own picks; anything not picked follows the selected slot's defaults.
   const [picks, setPicks] = useState<Partial<SlotIdentifiers>>({});
@@ -431,7 +432,7 @@ export function InGameSaveDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={confirm} disabled={!slot || !chosen}>
+          <Button onClick={confirm} disabled={!slot || !chosen || edits.size > 0}>
             {replacing ? "Equip and replace" : "Equip and save"}
           </Button>
         </DialogFooter>
