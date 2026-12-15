@@ -1,7 +1,7 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { BUCKETS } from "./buckets";
 import type { InventoryItem, ManagerInventory } from "./build";
-import { applyLocks, settledLocks, type LockOp } from "./lock-queue";
+import { applyLocks, lockOps, requestLock, settledLocks, type LockOp } from "./lock-queue";
 
 const item = (key: string, locked = false): InventoryItem => ({
   key,
@@ -73,4 +73,23 @@ test("settledLocks drops done ops the profile shows, gone items, and stale ones"
     op(5, "inv", true, { at: -10 * 60_000 }),
   ];
   expect([...settledLocks(base, ops, 0)].sort()).toEqual([1, 4, 5]);
+});
+
+vi.mock("@/lib/toast", () => ({ toast: { loading: () => ({ success: vi.fn() }) } }));
+vi.mock("./move-queue", () => ({ scheduleProfileRefetch: vi.fn() }));
+
+test("a confirmed unlock retires the earlier lock before the profile catches up", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
+  try {
+    const inventory = inv();
+    const ctx = { membershipId: "1", queryClient: {} as never };
+    requestLock(inventory, [item("inv")], true, ctx);
+    requestLock(inventory, [item("inv", true)], false, ctx);
+    await vi.waitFor(() => expect(lockOps.get()).toMatchObject([
+      { instanceId: "inv", locked: false, status: "done" },
+    ]));
+  } finally {
+    lockOps.set([]);
+    vi.unstubAllGlobals();
+  }
 });

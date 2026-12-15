@@ -188,9 +188,16 @@ function checkNotice(view: SetCheckView): ReactNode {
         </span>
       );
     case "unsure":
-      return view.reason === "slots"
-        ? "Couldn’t verify your latest slots. Apply will update all available slots."
-        : "Couldn’t verify your current inventory. Apply will retry and update all available slots.";
+      return <>
+        {view.reason === "slots"
+          ? "Couldn’t verify your latest slots. Apply will update all available slots."
+          : "Couldn’t verify your current inventory. Apply will retry and update all available slots."}
+        {view.applyBlocker && (
+          <span className="d2-scroll text-warning block max-h-20 overflow-y-auto whitespace-pre-line">
+            The last check found a problem. {view.applyBlocker}
+          </span>
+        )}
+      </>;
     case "checked":
       return view.applyBlocker
         ? <span className="d2-scroll text-warning block max-h-20 overflow-y-auto whitespace-pre-line">{view.applyBlocker}</span>

@@ -90,7 +90,8 @@ interface Checked {
 
 export type SetCheck =
   | { kind: "error"; error: string; reauth: boolean }
-  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string; room: SetStaging["room"]; rotation?: SetStaging["rotation"] }
+  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string;
+      room: SetStaging["room"]; rotation?: SetStaging["rotation"]; left?: SetStaging["left"] }
   | Checked;
 
 /** A run can reuse an unchanged preview. Otherwise both reads and staging are refreshed. */
@@ -168,8 +169,9 @@ export async function checkActivitySet(
   const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
   const staging = planSetStaging(plans, set.characterId, queryClient, armory.weapons);
   if (!current && mode !== "update-unsure") {
-    // Preview displacements without reporting matches or missing items from old data.
-    return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input, room: staging.room, rotation: staging.rotation };
+    // A stale read can warn about space, but can't settle the decision.
+    return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input,
+      room: staging.room, rotation: staging.rotation, left: staging.left };
   }
   const resaveStaging = !forceAll && (staging.rotation || staging.left.length) &&
     plans.some(p => p.kind === "exact" || p.kind === "relabel-only")
@@ -235,6 +237,9 @@ export function setCheckView({ checking, again, result, failed }: SetCheckState,
     return failed
       ? { kind: "error", error: "Couldn't check with Bungie", reauth: false, checkAgain: true }
       : { kind: "idle", checkAgain: false };
+  }
+  if (result.kind === "unsure" && result.left?.length) {
+    return { ...result, checkAgain: true, applyBlocker: result.left.map(describeLeft).join("\n") };
   }
   if (result.kind === "checked") {
     if (forceAll && result.resaveStaging) result = { ...result, staging: result.resaveStaging };

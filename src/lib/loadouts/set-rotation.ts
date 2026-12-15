@@ -28,11 +28,16 @@ export function planRotation(
       continue;
     }
     const desired = plan.resolved.weapons.flatMap(w => w.weapon ?? []);
-    const swap = planWeaponSwap(desired, owned, character);
+    // A skipped final keeps its in-game weapons, including positions Conflux left
+    // unspecified. Reserve them before picking an automatic exotic replacement.
+    const inherited = plan.kind === "apply" ? [] : owned.filter(w =>
+      plan.slot.items.some(item => item.itemInstanceId === w.instanceId) &&
+      !desired.some(item => item.slot === w.slot));
+    const swap = planWeaponSwap([...desired, ...inherited], owned, character);
     if (swap.blocked) return blocked([{ reason: `Slot ${plan.index + 1} — ${swap.blocked}` }]);
     const gear = [...plan.compiled.equipArmor, ...swap.equip];
     for (const item of gear) lastUse.set(item.instanceId, position);
-    schedule.push({ index: plan.index, position, gear });
+    schedule.push({ index: plan.index, position, gear, inherited });
     owned = owned.map(w => {
       const next = swap.equip.find(item => item.slot === w.slot);
       if (!next) return w;
@@ -50,13 +55,14 @@ export function planRotation(
   const rotation: RotationSlot[] = [];
   const room: SetStaging["room"] = [];
   let simulated = inventory;
-  for (const { index, position, gear } of schedule) {
+  for (const { index, position, gear, inherited } of schedule) {
     const pinned = new Set(locked);
     for (const [id, last] of lastUse) if (!finished.has(id) || last >= position) pinned.add(id);
     const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished });
     if (left.length) return blocked(left.map(item => ({ ...item, reason: `Slot ${index + 1} — ${item.reason}` })));
     const gearIds = gear.map(item => item.instanceId);
-    rotation.push({ index, gearIds, moves });
+    const restoreWeapons = inherited.map(w => ({ id: w.instanceId, hash: w.itemHash }));
+    rotation.push({ index, gearIds, moves, restoreWeapons });
     room.push(...roomMoves(moves).map(step => ({ ...step, beforeSlot: index })));
     const staged = applySteps(simulated, moves.flatMap(move => move.steps));
     simulated = applyMoves(staged, gearIds.map(itemKey => ({

@@ -338,6 +338,12 @@ describe("setCheckView: the Apply dialog's check", () => {
     });
   });
 
+  test("an Unsure preview warns about a potential staging failure and still offers a recheck", () => {
+    expect(view({ result: { ...stale, left: [{ name: "Helmet", reason: "No room" }] } })).toMatchObject({
+      kind: "unsure", applyBlocker: "Helmet — No room", checkAgain: true,
+    });
+  });
+
   test("Check again keeps the offer until a fresh check succeeds", async () => {
     expect(view({ result: stale })).toEqual({ ...stale, checkAgain: true });
     expect(view({ checking: true, again: true })).toEqual({ kind: "checking", checkAgain: true });

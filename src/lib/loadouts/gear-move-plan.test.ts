@@ -308,6 +308,24 @@ describe("staging large sets in slot order", () => {
     }
   });
 
+  test.each(["exact", "relabel-only"])("protects weapons recorded only in the %s final slot", kind => {
+    const carried = guns("gun", 9);
+    const inventory = inv([character("H", 1, { inventory: kinetic(carried) })], [gun("new")]);
+    const [incoming, saved] = ["new", "gun0"].map(instanceId => ({
+      instanceId, itemHash: 1, slot: "kinetic", isExotic: false,
+    }) as LoadoutWeapon);
+    const rows = [
+      { index: 0, kind: "apply", resolved: { weapons: [{ weapon: incoming }] }, compiled: { equipArmor: [] } },
+      { index: 1, kind, slot: { items: [{ itemInstanceId: saved.instanceId }] },
+        resolved: { weapons: [] }, compiled: { equipArmor: [] } },
+    ] as unknown as SetSlotPlan[];
+    const result = planRotation(rows, inventory, "H", [incoming, saved], { annotations: {} });
+    expect(result.room.map(step => step.item.key)).toEqual(["gun1"]);
+    expect(result.rotation?.at(-1)).toMatchObject({
+      gearIds: ["gun0"], restoreWeapons: [{ id: "gun0", hash: 1 }],
+    });
+  });
+
   test("an exotic introduced mid-run needs a legendary in the next slot's omitted position", () => {
     const w = (instanceId: string, slot: string, isExotic = true) =>
       ({ instanceId, slot, isExotic, location: "inventory", characterId: "H" }) as LoadoutWeapon;

@@ -15,6 +15,8 @@ import type { SetSlotPlan } from "./slot-match";
 export interface RotationSlot {
   index: number;
   gearIds: string[];
+  /** Weapons saved in the matched final slot but omitted by its Conflux loadout. */
+  restoreWeapons?: { id: string; hash: number }[];
   moves: GearMovePlan["moves"];
 }
 
