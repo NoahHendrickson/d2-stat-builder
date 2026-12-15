@@ -71,7 +71,9 @@ export function InGameDeleteDialog({
         cleared === 0
           ? `Couldn't delete ${nameOf(failure.index)}`
           : `Deleted ${cleared} of ${targets.length}`,
-        failure.error,
+        targets.length > 1
+          ? `${failure.error}. Check ${className} slots ${targets.slice(cleared).map((s) => s.index + 1).join(", ")} before retrying.`
+          : failure.error,
       );
       return;
     }

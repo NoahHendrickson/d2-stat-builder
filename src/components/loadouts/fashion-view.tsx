@@ -88,7 +88,7 @@ export function FashionView({
   incoming?: SavedLoadoutData | null;
 }) {
   const queryClient = useQueryClient();
-  const loadouts = useOutfits();
+  const loadouts = useOutfits(true);
   const { create, update, remove } = useLoadoutMutations();
   const creating = useCreatingLoadouts();
   const outfits = useMemo(

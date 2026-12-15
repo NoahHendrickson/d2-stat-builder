@@ -97,8 +97,8 @@ export function useLoadouts(previewChanges = false) {
 }
 
 /** The signed-in player's outfits: loadouts with only fashion (the Fashion tab). */
-export function useOutfits() {
-  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true, outfitsOnly);
+export function useOutfits(previewChanges = false) {
+  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true, outfitsOnly, previewChanges);
 }
 
 /**
@@ -115,7 +115,7 @@ function useLoadoutRows(
   path: string,
   enabled: boolean,
   select: (rows: SavedLoadout[]) => SavedLoadout[],
-  previewChanges = true,
+  previewChanges = false,
 ) {
   const session = useSession();
   const changes = useStore(pending, noChanges);
@@ -175,17 +175,17 @@ function patchLists(client: QueryClient, patch: Patch) {
   for (const queryKey of [LOADOUTS_QUERY_KEY, WITH_SET_COPIES_KEY]) {
     const state = client.getQueryState(queryKey);
     if (!state) continue;
-    if (state.fetchStatus === "fetching") {
-      const filter = { queryKey, exact: true };
-      void client.cancelQueries(filter);
-      // Only restart an interrupted initial load. An existing list can be patched directly.
-      if (!state.data) void client.refetchQueries(filter);
-    }
+    const interrupted = state.fetchStatus === "fetching";
+    const filter = { queryKey, exact: true };
+    if (interrupted) void client.cancelQueries(filter);
     client.setQueryData<SavedLoadout[]>(queryKey, (list) => {
       if (!list) return;
       const next = patch(list);
       return queryKey === LOADOUTS_QUERY_KEY ? next.filter((l) => !l.setOnly) : next;
     });
+    // Resume an interrupted sync so another device's changes aren't missed.
+    // An inactive list can wait for its next mount.
+    if (interrupted) void client.invalidateQueries(filter);
   }
 }
 
@@ -318,6 +318,12 @@ const noPreviews: readonly SavedLoadout[] = [];
 const previews = createStore(noPreviews);
 export function useCreatingLoadouts() {
   return useStore(previews, noPreviews);
+}
+
+/** Reserve names through pending creates, renames and deletes, including a delete that rolls back. */
+export function loadoutNames(client: QueryClient) {
+  const rows = client.getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY) ?? [];
+  return [...rows, ...projectLoadouts(rows), ...previews.get()].map((row) => row.loadout.name);
 }
 
 export const isCreating = (row: SavedLoadout) => row.id.startsWith("creating-");

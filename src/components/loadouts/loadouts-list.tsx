@@ -7,6 +7,7 @@ import {
   useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -33,9 +34,10 @@ import {
   loadSelections,
   replaceSelections,
 } from "@/lib/builder/selection-storage";
-import { useLatest } from "@/lib/use-latest";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createWithPreview,
+  loadoutNames,
   isCreating,
   useCreatingLoadouts,
   reportLoadoutError,
@@ -142,6 +144,7 @@ export function LoadoutsList({
   onFashionImport?: (data: SavedLoadoutData) => void;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const creating = useCreatingLoadouts();
   const loadouts = useLoadouts(true);
   const { create, update, remove, setTag } = useLoadoutMutations();
@@ -242,7 +245,6 @@ export function LoadoutsList({
     () => selecting ? savedRows : [...creating.filter((l) => !isFashionOnly(l.loadout)), ...savedRows],
     [creating, savedRows, selecting],
   );
-  const allRef = useLatest(all);
   // Outfits live on the Fashion tab; the editor's Choose outfit lists them.
   const outfits = useOutfits().data;
   // Captured once per mount: relative "edited … ago" labels don't need to tick.
@@ -294,14 +296,18 @@ export function LoadoutsList({
   // Row callbacks take the loadout as an argument and are memoized so the rows
   // (React.memo) only re-render when their own data changes.
 
-  /** Open Edit; the mod picker is available when every piece is still in the armory. */
+  // A failed submission can be resumed even if another card is already open.
+  const submissions = useRef(new Map<string, SavedLoadout>());
   const openEdit = useCallback(
-    (saved: SavedLoadout) =>
+    (saved: SavedLoadout) => {
+      const loadout = submissions.current.get(saved.id) ?? saved;
+      submissions.current.delete(saved.id);
       setDialog({
         kind: "edit",
-        loadout: saved,
-        mods: editorModsFor(saved, pieceMap, weaponMap, manifest, armory.insertablePlugs),
-      }),
+        loadout,
+        mods: editorModsFor(loadout, pieceMap, weaponMap, manifest, armory.insertablePlugs),
+      });
+    },
     [pieceMap, weaponMap, manifest, armory.insertablePlugs],
   );
   const equipped = useEquippedGear({
@@ -320,12 +326,26 @@ export function LoadoutsList({
   const editLoadout = (values: LoadoutDetailsValues) => {
     if (dialog.kind !== "edit") return;
     const data = commitEditedLoadout(dialog.loadout, values, manifest, dialog.mods);
-    setDialog({ kind: "none" });
+    const { id, createdAt, updatedAt } = dialog.loadout;
+    const submitted = { ...data, id, createdAt, updatedAt };
+    submissions.current.set(id, submitted);
+    const closed = { kind: "none" } as const;
+    setDialog(closed);
     void withLoadoutToast(
       "Saving loadout",
-      () => update.mutateAsync({ id: dialog.loadout.id, data }),
+      () => update.mutateAsync({ id, data }),
       () => "Loadout updated",
-    );
+    ).then((ok) => {
+      if (submissions.current.get(id) !== submitted) return;
+      if (ok) {
+        submissions.current.delete(id);
+        return;
+      }
+      // Don't replace a newer dialog or open a drawer over another tab.
+      if (new URLSearchParams(window.location.search).get("view")) return;
+      const mods = editorModsFor(submitted, pieceMap, weaponMap, manifest, armory.insertablePlugs);
+      setDialog((current) => current === closed ? { kind: "edit", loadout: submitted, mods } : current);
+    });
   };
 
   const deleteLoadout = () => {
@@ -356,7 +376,7 @@ export function LoadoutsList({
     (saved: SavedLoadout) => {
       // Read the names at click time (not via a dependency) so this callback — and with
       // it every memoized row — doesn't change identity after each mutation.
-      const existingNames = allRef.current.map((l) => l.loadout.name);
+      const existingNames = loadoutNames(queryClient);
       const data: SavedLoadoutData = {
         version: LOADOUT_SCHEMA_VERSION,
         loadout: {
@@ -369,7 +389,7 @@ export function LoadoutsList({
       };
       void withLoadoutToast("Duplicating loadout", () => createWithPreview(createAsync, data), () => "Loadout duplicated");
     },
-    [createAsync, allRef],
+    [createAsync, queryClient],
   );
 
   // One request per loadout, last slot first: the list shows the newest on top, so the
@@ -768,7 +788,12 @@ export function LoadoutsList({
 
       <LoadoutEditorDrawer
         open={dialog.kind === "edit"}
-        onOpenChange={(open) => !open && setDialog({ kind: "none" })}
+        onOpenChange={(open) => {
+          if (!open && dialog.kind === "edit") {
+            submissions.current.delete(dialog.loadout.id);
+            setDialog({ kind: "none" });
+          }
+        }}
         formKey={dialog.kind === "edit" ? dialog.loadout.id : undefined}
         title="Edit loadout"
         description={

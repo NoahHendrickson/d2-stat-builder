@@ -16,7 +16,7 @@ import {
   type SavedLoadout,
   type SavedLoadoutData,
 } from "@/lib/loadouts/types";
-import { createWithPreview, reportLoadoutError, useLoadoutMutations, withLoadoutToast } from "@/lib/loadouts/use-loadouts";
+import { reportLoadoutError, useLoadoutMutations } from "@/lib/loadouts/use-loadouts";
 import { toast } from "@/lib/toast";
 import type { LoadoutDetailsValues } from "@/components/loadouts/loadout-editor-drawer";
 import {
@@ -98,8 +98,8 @@ export function useSlotEditor({
 }) {
   const { create, update } = useLoadoutMutations();
   const [editing, setEditing] = useState<Editing | null>(null);
-  // Only dependent saves keep the drawer open. A later step needs the same draft
-  // or must equip the saved loadout on the selected character.
+  // Which save is in flight. The drawer can't be closed until it lands, so its result
+  // can't arrive after the player has moved on.
   const [saving, setSaving] = useState<EditTarget | null>(null);
   const { pieceMap, weaponMap, inGame, selectedSlot } = sets;
   const sections = useLoadoutEditorSections(editing?.data, armory, pieceMap, manifest);
@@ -152,19 +152,13 @@ export function useSlotEditor({
   const submit = (values: LoadoutDetailsValues, target: EditTarget) => {
     if (!editing) return;
     const data = commitEditedLoadout(editing.data, values, manifest, editing.mods);
-    if (editing.kind === "to-conflux" || (editing.kind === "slot" && target === "conflux")) {
-      setEditing(null);
-      void withLoadoutToast(
-        "Saving loadout",
-        () => createWithPreview(create.mutateAsync, data),
-        () => "Loadout saved to Conflux",
-      );
-      return;
-    }
     switch (editing.kind) {
       case "private-copy":
         sets.giveSlotOwnCopy(editing.slotIndex, data);
         setEditing(null);
+        return;
+      case "to-conflux":
+        createLoadout(data, target);
         return;
       case "set-slot": {
         const { slotIndex, savedId, data: before } = editing;
@@ -173,19 +167,10 @@ export function useSlotEditor({
           setEditing(null);
           return;
         }
-        if (target === "both") {
-          setEditing(null);
-          void withLoadoutToast(
-            "Saving loadout",
-            () => update.mutateAsync({ id: savedId, data }),
-            () => "Loadout updated",
-          );
-          return;
-        }
         // The slot points at this loadout, so updating it updates the slot too, unless
         // the slot is handed what it held before.
         updateLoadout(savedId, data, target, () => {
-          sets.giveSlotOwnCopy(slotIndex, before);
+          if (target === "conflux") sets.giveSlotOwnCopy(slotIndex, before);
         });
         return;
       }
@@ -203,7 +188,7 @@ export function useSlotEditor({
           return;
         }
         // The slot waits for Conflux, so a failed save leaves the game as it was.
-        createLoadout(data, target, writeSlot);
+        createLoadout(data, target, target === "both" ? writeSlot : undefined);
         return;
       }
     }
