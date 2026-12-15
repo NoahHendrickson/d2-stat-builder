@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-14",
+    changes: [
+      "Delete loadouts and outfits one after another without waiting for each change to save.",
+    ],
+  },
+  {
     date: "2026-12-12",
     changes: [
       "Apply in-game can now make room for an activity set when a locked spare fills the last inventory slot.",

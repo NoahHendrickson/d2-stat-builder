@@ -17,6 +17,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import { loadoutFashion, withSlotFashion } from "@/lib/loadouts/fashion";
 import { fashionOptionsForSlot } from "@/lib/loadouts/fashion-options";
 import { outfitData, outfitSlotPieces, type OutfitDraft, type OutfitExotic } from "@/lib/loadouts/outfits";
+import { isCreating } from "@/lib/loadouts/use-loadouts";
 import type { SavedLoadout, SavedLoadoutData } from "@/lib/loadouts/types";
 import { ANY_CLASS } from "@/lib/inventory/buckets";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,9 @@ export function OutfitCard({
   actions,
   menu,
   note,
+  creating,
 }: {
+  creating?: boolean;
   draft: OutfitDraft;
   onChange: (next: OutfitDraft) => void;
   /** The exotic it's built around, resolved for display. */
@@ -94,7 +97,7 @@ export function OutfitCard({
   };
 
   return (
-    <div role="group" aria-label={name} className="d2-card-frame flex min-w-0 flex-col gap-2 p-1.5">
+    <div inert={creating} role="group" aria-label={name} className="d2-card-frame flex min-w-0 flex-col gap-2 p-1.5">
       <div className="flex min-w-0 items-center gap-1 pt-1 pr-1 pl-1">
         {classType !== ANY_CLASS && (
           <OutfitExoticPicker
@@ -231,6 +234,7 @@ export const SavedOutfitCard = memo(function SavedOutfitCard({
   const data = outfitData(draft);
   return (
     <OutfitCard
+      creating={isCreating(outfit)}
       draft={draft}
       onChange={(next) => onCommit(outfit.id, next)}
       exotic={exotic}

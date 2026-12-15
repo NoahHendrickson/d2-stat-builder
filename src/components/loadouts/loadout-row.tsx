@@ -162,7 +162,7 @@ export const LoadoutRow = memo(function LoadoutRow({
         manifest,
         queryClient,
       };
-      const outcome = await runGearJob({ kind: "equip" }, () =>
+      const outcome = await runGearJob({ kind: "equip", savingSlot: !!choice }, () =>
         choice ? saveLoadoutInGame({ ...request, choice }) : applySavedLoadout(request),
       );
       if (outcome) onArmoryChanged();

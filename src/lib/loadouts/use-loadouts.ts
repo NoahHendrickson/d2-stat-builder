@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createStore, useStore } from "@/lib/create-store";
 import { useSession } from "@/lib/auth/use-session";
 import { toast, type Notifier } from "@/lib/toast";
 import {
@@ -49,15 +50,27 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-/**
- * In-flight tag writes, per loadout id: the promise the next write chains behind,
- * and how many are still queued. Module-level on purpose — `LoadoutsList` unmounts
- * whenever the mobile drawer closes or the sidebar breakpoint flips, and a chain
- * that resets there would let two PUTs for the same row interleave. Entries are
- * dropped once a row's queue drains.
- */
-const tagChain = new Map<string, Promise<void>>();
-const tagPending = new Map<string, number>();
+type Patch = (rows: SavedLoadout[]) => SavedLoadout[];
+const noChanges: readonly Patch[] = [];
+const pending = createStore(noChanges);
+
+// Keep the server rows intact under pending changes. Removing one patch on failure
+// reveals just that row, even after another write or a focus refetch has landed.
+export function projectLoadouts(rows: SavedLoadout[], changes = pending.get()) {
+  return changes.reduce((list, change) => change(list), rows);
+}
+
+async function optimistic<T>(patch: Patch, send: () => Promise<T>) {
+  pending.set([...pending.get(), patch]);
+  try {
+    return await send();
+  } finally {
+    pending.set(pending.get().filter((p) => p !== patch));
+  }
+}
+
+// Edits and tags to the same row must reach storage in order, even across remounts.
+const writes = new Map<string, Promise<void>>();
 
 function writeData(saved: SavedLoadout, loadout = saved.loadout): SavedLoadoutData {
   return {
@@ -77,8 +90,10 @@ const gearOnly = (rows: SavedLoadout[]) => rows.filter((l) => !isFashionOnly(l.l
 const outfitsOnly = (rows: SavedLoadout[]) => rows.filter((l) => isFashionOnly(l.loadout));
 
 /** The signed-in player's saved loadouts (not outfits), newest-edited first. */
-export function useLoadouts() {
-  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true, gearOnly);
+export function useLoadouts(previewChanges = false) {
+  // The optimizer drops its saved link when a row disappears. Only the card
+  // list should treat a pending deletion as final.
+  return useLoadoutRows(LOADOUTS_QUERY_KEY, "/api/loadouts", true, gearOnly, previewChanges);
 }
 
 /** The signed-in player's outfits: loadouts with only fashion (the Fashion tab). */
@@ -100,11 +115,17 @@ function useLoadoutRows(
   path: string,
   enabled: boolean,
   select: (rows: SavedLoadout[]) => SavedLoadout[],
+  previewChanges = true,
 ) {
   const session = useSession();
+  const changes = useStore(pending, noChanges);
+  const visible = useCallback(
+    (rows: SavedLoadout[]) => select(projectLoadouts(rows, changes)),
+    [select, changes],
+  );
   return useQuery<SavedLoadout[], LoadoutsApiError, SavedLoadout[]>({
     queryKey,
-    select,
+    select: previewChanges ? visible : select,
     enabled: enabled && session.data?.authenticated === true,
     staleTime: 60_000,
     // A 503 (not configured) or 401 can't be fixed by retrying.
@@ -149,25 +170,92 @@ export async function withLoadoutToast<T>(
   return true;
 }
 
-/**
- * Create / update / delete. Each writes the server's response straight into the cached
- * list instead of invalidating it: the row that came back is authoritative, and a
- * refetch of the whole list (which grows with every save) after every edit would be a
- * full-list re-render for nothing.
- */
+/** Patch both lists. A GET started before this write mustn't put the old row back. */
+function patchLists(client: QueryClient, patch: Patch) {
+  for (const queryKey of [LOADOUTS_QUERY_KEY, WITH_SET_COPIES_KEY]) {
+    const state = client.getQueryState(queryKey);
+    if (!state) continue;
+    if (state.fetchStatus === "fetching") {
+      const filter = { queryKey, exact: true };
+      void client.cancelQueries(filter);
+      // Only restart an interrupted initial load. An existing list can be patched directly.
+      if (!state.data) void client.refetchQueries(filter);
+    }
+    client.setQueryData<SavedLoadout[]>(queryKey, (list) => {
+      if (!list) return;
+      const next = patch(list);
+      return queryKey === LOADOUTS_QUERY_KEY ? next.filter((l) => !l.setOnly) : next;
+    });
+  }
+}
+
+type Edit = { id: string; data: SavedLoadoutData } | { id: string; tag: string; present: boolean };
+
+function editedData(row: SavedLoadout, edit: Edit) {
+  return "data" in edit ? edit.data : writeData(row, withLoadoutTag(row.loadout, edit.tag, edit.present));
+}
+
+export function saveEdit(client: QueryClient, edit: Edit) {
+  const { id } = edit;
+  const updatedAt = Date.now();
+  const preview: Patch = (rows) => rows.map((row) => row.id !== id ? row : {
+    ...editedData(row, edit), id, createdAt: row.createdAt, updatedAt,
+  });
+  return optimistic(preview, async () => {
+    const send = async () => {
+      // Rebase a tag on the last successful edit, never on a later pending one.
+      const current = client.getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY)?.find((l) => l.id === id);
+      const data = "data" in edit ? edit.data : current && editedData(current, edit);
+      if (!data) throw new LoadoutsApiError(404, "Loadout no longer available");
+      const { loadout } = await api<{ loadout: unknown }>(`/api/loadouts/${id}`, {
+        method: "PUT",
+        body: JSON.stringify(data),
+      });
+      const saved = parseSavedLoadout(loadout);
+      if (!saved) throw new LoadoutsApiError(500, "Server returned an unreadable loadout");
+      patchLists(client, (list) => list.map((l) => l.id === id ? newerSavedLoadout(l, saved) : l));
+      return saved;
+    };
+    const result = (writes.get(id) ?? Promise.resolve()).then(send);
+    const done = result.then(() => {}, () => {});
+    writes.set(id, done);
+    try {
+      return await result;
+    } finally {
+      if (writes.get(id) === done) writes.delete(id);
+    }
+  });
+}
+
+const without = (ids: readonly string[]): Patch => {
+  const gone = new Set(ids);
+  return (list) => list.filter((l) => !gone.has(l.id));
+};
+
+export function deleteLoadouts(client: QueryClient, target: string | readonly string[]) {
+  const ids = typeof target === "string" ? [target] : target;
+  return optimistic(without(ids), async () => {
+    await Promise.all(ids.map((id) => writes.get(id)));
+    let deleted: readonly string[];
+    if (typeof target === "string") {
+      await api(`/api/loadouts/${target}`, { method: "DELETE" });
+      deleted = ids;
+    } else {
+      ({ deleted } = await api<{ deleted: string[] }>("/api/loadouts", {
+        method: "DELETE",
+        body: JSON.stringify({ ids }),
+      }));
+    }
+    patchLists(client, without(deleted));
+    return deleted;
+  });
+}
+
 export function useLoadoutMutations() {
   const queryClient = useQueryClient();
-  /** Write a change into both cached lists; the player's own never holds a set's copies. */
-  const patchList = (fn: (list: SavedLoadout[]) => SavedLoadout[]) => {
-    queryClient.setQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY, (list) =>
-      list ? fn(list).filter((l) => !l.setOnly) : list,
-    );
-    queryClient.setQueryData<SavedLoadout[]>(WITH_SET_COPIES_KEY, (list) =>
-      list ? fn(list) : list,
-    );
-  };
-
+  const patchList = (fn: Patch) => patchLists(queryClient, fn);
   const create = useMutation<SavedLoadout, LoadoutsApiError, SavedLoadoutData>({
+    networkMode: "always",
     mutationFn: async (data) => {
       const { loadout } = await api<{ loadout: unknown }>("/api/loadouts", {
         method: "POST",
@@ -177,11 +265,12 @@ export function useLoadoutMutations() {
       if (!parsed) throw new LoadoutsApiError(500, "Server returned an unreadable loadout");
       return parsed;
     },
-    onSuccess: (saved) => patchList((list) => [saved, ...list]),
+    onSuccess: (saved) => patchList((list) => [saved, ...list.filter((l) => l.id !== saved.id)]),
   });
 
   /** Stores all of them or none, returned in the order given. */
   const createMany = useMutation<SavedLoadout[], LoadoutsApiError, readonly SavedLoadoutData[]>({
+    networkMode: "always",
     mutationFn: async (data) => {
       const { loadouts } = await api<{ loadouts: unknown[] }>("/api/loadouts", {
         method: "POST",
@@ -196,125 +285,53 @@ export function useLoadoutMutations() {
     onSuccess: (saved) => patchList((list) => [...saved, ...list]),
   });
 
-  const update = useMutation<
-    SavedLoadout,
-    LoadoutsApiError,
-    { id: string; data: SavedLoadoutData; skipCache?: boolean }
-  >({
-    mutationFn: async ({ id, data }) => {
-      const { loadout } = await api<{ loadout: unknown }>(`/api/loadouts/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(data),
-      });
-      const parsed = parseSavedLoadout(loadout);
-      if (!parsed) throw new LoadoutsApiError(500, "Server returned an unreadable loadout");
-      return parsed;
-    },
-    onSuccess: (saved, { skipCache }) => {
-      if (skipCache) return;
-      patchList((list) =>
-        list.map((l) => (l.id === saved.id ? newerSavedLoadout(l, saved) : l)),
-      );
-    },
+  const update = useMutation<SavedLoadout, LoadoutsApiError, Edit>({
+    networkMode: "always",
+    mutationFn: (edit) => saveEdit(queryClient, edit),
+  });
+  const remove = useMutation({
+    networkMode: "always",
+    mutationFn: (target: string | readonly string[]) => deleteLoadouts(queryClient, target),
   });
 
-  const remove = useMutation<void, LoadoutsApiError, string>({
-    mutationFn: async (id) => {
-      await api(`/api/loadouts/${id}`, { method: "DELETE" });
-    },
-    onSuccess: (_, id) => patchList((list) => list.filter((l) => l.id !== id)),
-  });
-
-  /** Bulk delete by id. */
-  const removeMany = useMutation<string[], LoadoutsApiError, readonly string[]>({
-    mutationFn: async (ids) => {
-      const { deleted } = await api<{ deleted: string[] }>("/api/loadouts", {
-        method: "DELETE",
-        body: JSON.stringify({ ids }),
-      });
-      return deleted;
-    },
-    onSuccess: (deleted) => {
-      const gone = new Set(deleted);
-      patchList((list) => list.filter((l) => !gone.has(l.id)));
-    },
-  });
-
-  const updateMutateAsync = update.mutateAsync;
-
-  /**
-   * Toggle a hashtag on one loadout. Applies the edit to the cached row immediately,
-   * then serializes PUTs per id — each request is rebuilt from the cache at send time
-   * so an earlier tag response cannot drop tags that landed while it was in flight.
-   * Ordinary `update.mutate` can still run concurrently; a response never replaces a
-   * cached row with a later `updatedAt`. Refusals are synchronous; the caller toasts.
-   */
+  const updateAsync = update.mutateAsync;
   const setTag = useCallback(
     (id: string, tag: string, present: boolean): TagEditResult => {
-      const current = queryClient
-        .getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY)
-        ?.find((l) => l.id === id);
+      const rows = queryClient.getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY);
+      const current = rows && projectLoadouts(rows).find((l) => l.id === id);
       if (!current) return { status: "unchanged" };
       const result = editLoadoutTag(current.loadout, tag, present);
-      if (result.status !== "applied") return result;
-
-      queryClient.setQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY, (list) =>
-        list?.map((l) => (l.id === id ? { ...l, loadout: result.loadout } : l)),
-      );
-      tagPending.set(id, (tagPending.get(id) ?? 0) + 1);
-
-      const run = async () => {
-        let saved: SavedLoadout | undefined;
-        let failed = false;
-        try {
-          const latest = queryClient
-            .getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY)
-            ?.find((l) => l.id === id);
-          if (latest) {
-            const loadout = withLoadoutTag(latest.loadout, tag, present);
-            saved = await updateMutateAsync({
-              id,
-              data: writeData(latest, loadout),
-              skipCache: true,
-            });
-          }
-        } catch (err) {
-          failed = true;
-          const apiErr = err as LoadoutsApiError;
-          toast.error(
-            apiErr.notConfigured
-              ? "Loadout storage isn't configured — set DATABASE_URL"
-              : apiErr.message,
-          );
-        } finally {
-          // Every exit decrements, including the one where the row went away —
-          // a counter stuck above zero would silence the reconcile below for good.
-          const left = (tagPending.get(id) ?? 1) - 1;
-          if (left > 0) tagPending.set(id, left);
-          else tagPending.delete(id);
-          // Only the last queued write reconciles: an earlier response would
-          // otherwise undo tags that landed while it was in flight.
-          if (left <= 0) {
-            if (saved) {
-              const done = saved;
-              queryClient.setQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY, (list) =>
-                list?.map((l) => (l.id === done.id ? newerSavedLoadout(l, done) : l)),
-              );
-            } else if (failed) {
-              await queryClient.invalidateQueries({ queryKey: LOADOUTS_QUERY_KEY });
-            }
-          }
-        }
-      };
-      const settle = () => {
-        if ((tagPending.get(id) ?? 0) <= 0) tagChain.delete(id);
-      };
-      const prev = tagChain.get(id) ?? Promise.resolve();
-      tagChain.set(id, prev.then(run, run).then(settle, settle));
+      if (result.status === "applied") {
+        void updateAsync({ id, tag, present }).catch(reportLoadoutError(toast));
+      }
       return result;
     },
-    [queryClient, updateMutateAsync],
+    [queryClient, updateAsync],
   );
 
-  return { create, createMany, update, remove, removeMany, setTag };
+  return { create, createMany, update, remove, setTag };
+}
+
+// A duplicate can appear before the server assigns its row id. Only the card lists
+// show these previews, never set assignments, the optimizer or bulk selection.
+const noPreviews: readonly SavedLoadout[] = [];
+const previews = createStore(noPreviews);
+export function useCreatingLoadouts() {
+  return useStore(previews, noPreviews);
+}
+
+export const isCreating = (row: SavedLoadout) => row.id.startsWith("creating-");
+
+export async function createWithPreview(
+  create: (data: SavedLoadoutData) => Promise<SavedLoadout>,
+  data: SavedLoadoutData,
+) {
+  const now = Date.now();
+  const preview = { ...data, id: `creating-${crypto.randomUUID()}`, createdAt: now, updatedAt: now };
+  previews.set([preview, ...previews.get()]);
+  try {
+    return await create(data);
+  } finally {
+    previews.set(previews.get().filter((p) => p !== preview));
+  }
 }

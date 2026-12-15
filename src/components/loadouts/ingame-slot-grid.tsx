@@ -40,6 +40,7 @@ export function InGameSlotGrid({
   labelsFor,
   peek = false,
   onToggleSlot,
+  copyDisabled,
   onMoveSlot,
 }: {
   label?: string;
@@ -54,6 +55,7 @@ export function InGameSlotGrid({
   /** The name, icon and colour the set chose for a slot, if any. */
   labelsFor?: (index: number) => SlotIdentifiers | undefined;
   peek?: boolean;
+  copyDisabled?: (index: number) => boolean;
   /** Add or remove a slot; absent while the set can't be edited. */
   onToggleSlot?: (slot: InGameLoadoutSlot) => void;
   /** Move a slot's loadout to another slot; absent while the set can't be edited. */
@@ -85,7 +87,7 @@ export function InGameSlotGrid({
           ? `: ${assigned ?? (inSet ? "a deleted loadout" : "not assigned")}`
           : "";
         // Nothing to add from a slot that's empty in the game; clicking it picks a loadout.
-        const canToggle = !!onToggleSlot && (inSet || !slot.empty);
+        const canToggle = !!onToggleSlot && (inSet || (!copyDisabled?.(slot.index) && !slot.empty));
         const dropTarget = drag?.over === slot.index;
         return (
           <div key={slot.index} data-slot-index={slot.index} className="group/tile relative min-w-0">

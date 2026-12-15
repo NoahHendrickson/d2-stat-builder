@@ -57,7 +57,7 @@ export function ActivitySetCards({
         const open = entry.id === activeSet?.id;
         const set = open ? activeSet : entry;
         const running = run?.setId === set.id;
-        const locked = running || saving;
+        const locked = running || (open && saving);
         return (
           <SetCard
             key={set.id}

@@ -12,7 +12,7 @@ import { runGearJob } from "@/lib/loadouts/gear-job";
 import { inGameImportName } from "@/lib/loadouts/ingame-import";
 import {
   clearInGameSlots,
-  relabelInGameSlot,
+  customizeInGameSlot,
   rereadInGameSlots,
   saveLoadoutInGame,
   type InGameSlotChoice,
@@ -48,7 +48,7 @@ export function useSlotActions({
     if (!character || provisional) return;
     const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
     try {
-      const outcome = await runGearJob({ kind: "equip" }, () =>
+      const outcome = await runGearJob({ kind: "equip", savingSlot: true }, () =>
         saveLoadoutInGame({
           saved,
           resolved,
@@ -70,29 +70,25 @@ export function useSlotActions({
   const customizeSlot = async (slot: InGameLoadoutSlot, labels: SlotIdentifiers) => {
     if (!character) return;
     const pending = toast.loading(`Updating slot ${slot.index + 1}`);
-    const result = await relabelInGameSlot({
-      characterId: character.id,
-      choice: { loadoutIndex: slot.index, ...labels },
-      queryClient,
+    const { failure } = await customizeInGameSlot(queryClient, character.id, {
+      loadoutIndex: slot.index,
+      ...labels,
     });
-    if (result.ok) {
-      pending.success(`Slot ${slot.index + 1} updated`);
-      rereadInGameSlots(queryClient, character.id);
-    } else {
-      pending.error(`Couldn't update slot ${slot.index + 1}`, result.error);
-    }
+    if (failure) pending.error(`Couldn't update slot ${slot.index + 1}`, failure.error);
+    else pending.success(`Slot ${slot.index + 1} updated`);
   };
 
   const deleteSlot = async (slot: InGameLoadoutSlot) => {
     if (!character || !identifiers) return;
     const name = inGameImportName(slot, identifiers.names);
+    const pending = toast.loading(`Deleting ${name}`);
     const { failure } = await clearInGameSlots({
       characterId: character.id,
       indexes: [slot.index],
       queryClient,
     });
-    if (failure) toast.error(`Couldn't delete ${name}`, failure.error);
-    else toast.success(`Deleted ${name}`);
+    if (failure) pending.error(`Couldn't delete ${name}`, failure.error);
+    else pending.success(`Deleted ${name}`);
   };
 
   return { saveToSlot, customizeSlot, deleteSlot };

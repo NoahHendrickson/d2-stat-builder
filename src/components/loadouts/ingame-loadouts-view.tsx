@@ -14,6 +14,7 @@ import { moveGear } from "@/lib/loadouts/gear-move";
 import { wantedGear } from "@/lib/loadouts/gear-move-plan";
 import {
   storeSlotsRead,
+  useSlotEdits,
   useSlotsSettling,
 } from "@/lib/loadouts/ingame-save";
 import { checkActivitySet, withCheckDeadline, type SetCheck } from "@/lib/loadouts/set-check";
@@ -58,6 +59,7 @@ export function InGameLoadoutsView({
 }) {
   const queryClient = useQueryClient();
   const setRun = useGearJob("set-run");
+  const savingSlot = useGearJob("equip")?.savingSlot;
   const gearBusy = useGearBlocked() !== undefined;
   // Nothing is fetched until the tab is first opened; after that it stays up to date.
   const [opened, setOpened] = useState(active);
@@ -66,6 +68,8 @@ export function InGameLoadoutsView({
   const { character, activeSet, activeSetCharacter, inGame, slots, filled, selectedSlot } = sets;
   const { isFetching, refetch } = sets.slotsQuery;
   // A write is waiting on Bungie, so the slots shown may still be the old ones.
+  const edits = useSlotEdits();
+  const editing = edits.get(character?.id ?? "");
   const settling = useSlotsSettling(character?.id);
 
   const slotActions = useSlotActions({
@@ -85,7 +89,7 @@ export function InGameLoadoutsView({
 
   const gearLocked = provisional || gearBusy;
   /** Copying a slot now could store gear it no longer holds, or lose its mods. */
-  const copyLocked = provisional || settling;
+  const copyLocked = (index: number) => provisional || !!savingSlot || settling || !!editing?.has(index);
   const atSetLimit = sets.allSets.length >= MAX_ACTIVITY_SETS;
   // Which slots the open set fills. A name of null means its loadout has been deleted,
   // which can only be said once the loadouts are in.
@@ -189,9 +193,8 @@ export function InGameLoadoutsView({
         {...gridProps}
         onSelect={sets.selectSlot}
         onMoveSlot={activeSet && !setLocked ? sets.moveSlot : undefined}
-        onToggleSlot={
-          activeSet && activeSetCharacter && !setLocked && !copyLocked ? sets.toggleSlot : undefined
-        }
+        copyDisabled={copyLocked}
+        onToggleSlot={activeSet && activeSetCharacter && !setLocked ? sets.toggleSlot : undefined}
       />
     );
 
@@ -222,7 +225,7 @@ export function InGameLoadoutsView({
                   tooltip="Reload from the game"
                   label="Reload from the game"
                   icon={RefreshIcon}
-                  iconClassName={cn((isFetching || settling) && "animate-spin")}
+                  iconClassName={cn((isFetching || settling || !!editing) && "animate-spin")}
                   onClick={() => void refetch()}
                   disabled={isFetching || !character}
                 />
@@ -236,7 +239,7 @@ export function InGameLoadoutsView({
                   variant="emphatic"
                   className="w-full gap-1.5"
                   onClick={sets.startSetFromSlots}
-                  disabled={filled.length === 0 || atSetLimit || isFetching || copyLocked}
+                  disabled={filled.length === 0 || atSetLimit || isFetching || provisional || !!savingSlot || settling || !!editing}
                 >
                   <HugeiconsIcon icon={FloppyDiskIcon} aria-hidden />
                   Save as set
@@ -264,7 +267,7 @@ export function InGameLoadoutsView({
             sets={sets}
             slotGrid={slotGrid}
             run={setRun}
-            canRun={!gearLocked && sets.loadoutsLoaded}
+            canRun={!gearLocked && !edits.size && sets.loadoutsLoaded}
             onRun={runSet}
             onMoveGear={moveSetGear}
             onCheck={checkSet}
@@ -295,7 +298,7 @@ export function InGameLoadoutsView({
                   weaponMap={sets.weaponMap}
                   manifest={manifest}
                   disabled={setLocked}
-                  copyDisabled={copyLocked}
+                  copyDisabled={copyLocked(selectedSlot.index)}
                   onAssign={(loadoutId) => sets.assignSlot(selectedSlot.index, loadoutId)}
                   moveAction={
                     <MoveSlotPopover
@@ -318,7 +321,9 @@ export function InGameLoadoutsView({
                   pieceMap={sets.pieceMap}
                   weaponMap={sets.weaponMap}
                   manifest={manifest}
-                  disabled={gearLocked || settling}
+                  disabled={gearLocked || settling || edits.size > 0}
+                  copyDisabled={copyLocked(selectedSlot.index)}
+                  editDisabled={provisional || !!savingSlot || !!setRun || !!editing?.has(selectedSlot.index)}
                   onEdit={() => editor.editSlot(selectedSlot)}
                   onCustomize={() => setDialog({ kind: "customize", slot: selectedSlot })}
                   onReplace={() => setDialog({ kind: "pick", slot: selectedSlot })}

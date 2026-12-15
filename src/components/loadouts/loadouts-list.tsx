@@ -33,9 +33,11 @@ import {
   loadSelections,
   replaceSelections,
 } from "@/lib/builder/selection-storage";
-import { useQueryClient } from "@tanstack/react-query";
+import { useLatest } from "@/lib/use-latest";
 import {
-  LOADOUTS_QUERY_KEY,
+  createWithPreview,
+  isCreating,
+  useCreatingLoadouts,
   reportLoadoutError,
   useLoadoutMutations,
   useLoadouts,
@@ -140,10 +142,11 @@ export function LoadoutsList({
   onFashionImport?: (data: SavedLoadoutData) => void;
 }) {
   const router = useRouter();
-  const queryClient = useQueryClient();
-  const loadouts = useLoadouts();
-  const { create, update, remove, removeMany, setTag } = useLoadoutMutations();
+  const creating = useCreatingLoadouts();
+  const loadouts = useLoadouts(true);
+  const { create, update, remove, setTag } = useLoadoutMutations();
   const setRun = useGearJob("set-run");
+  const savingSlot = useGearJob("equip")?.savingSlot;
   const busyLabel = useGearBlocked();
 
   const [query, setQuery] = useState("");
@@ -234,7 +237,12 @@ export function LoadoutsList({
     [armory.characters],
   );
 
-  const all = useMemo(() => loadouts.data ?? [], [loadouts.data]);
+  const savedRows = useMemo(() => loadouts.data ?? [], [loadouts.data]);
+  const all = useMemo(
+    () => selecting ? savedRows : [...creating.filter((l) => !isFashionOnly(l.loadout)), ...savedRows],
+    [creating, savedRows, selecting],
+  );
+  const allRef = useLatest(all);
   // Outfits live on the Fashion tab; the editor's Choose outfit lists them.
   const outfits = useOutfits().data;
   // Captured once per mount: relative "edited … ago" labels don't need to tick.
@@ -312,40 +320,35 @@ export function LoadoutsList({
   const editLoadout = (values: LoadoutDetailsValues) => {
     if (dialog.kind !== "edit") return;
     const data = commitEditedLoadout(dialog.loadout, values, manifest, dialog.mods);
+    setDialog({ kind: "none" });
     void withLoadoutToast(
       "Saving loadout",
       () => update.mutateAsync({ id: dialog.loadout.id, data }),
-      () => {
-        setDialog({ kind: "none" });
-        return "Loadout updated";
-      },
+      () => "Loadout updated",
     );
   };
 
   const deleteLoadout = () => {
     if (dialog.kind !== "delete") return;
+    setDialog({ kind: "none" });
     void withLoadoutToast(
       "Deleting loadout",
       () => remove.mutateAsync(dialog.loadout.id),
-      () => {
-        setDialog({ kind: "none" });
-        return "Loadout deleted";
-      },
+      () => "Loadout deleted",
     );
   };
 
   const deleteMany = () => {
     if (dialog.kind !== "delete-many" && dialog.kind !== "delete-all") return;
     const everything = dialog.kind === "delete-all";
-    void withLoadoutToast(
-      everything ? "Deleting all loadouts" : "Deleting loadouts",
-      () => removeMany.mutateAsync(everything ? all.map((l) => l.id) : dialog.ids),
-      (deleted) => {
-        setDialog({ kind: "none" });
-        stopSelecting();
-        return `${deleted.length} ${deleted.length === 1 ? "loadout" : "loadouts"} deleted`;
-      },
-    );
+    const ids = everything ? savedRows.map((l) => l.id) : dialog.ids;
+    setDialog({ kind: "none" });
+    stopSelecting();
+    const pending = toast.loading(everything ? "Deleting all loadouts" : "Deleting loadouts");
+    void remove.mutateAsync(ids).then((deleted) => {
+      if (deleted.length !== ids.length) pending.warning(`Deleted ${deleted.length} of ${ids.length} loadouts`);
+      else pending.success(`${deleted.length} ${deleted.length === 1 ? "loadout" : "loadouts"} deleted`);
+    }, reportLoadoutError(pending));
   };
 
   const createAsync = create.mutateAsync;
@@ -353,9 +356,7 @@ export function LoadoutsList({
     (saved: SavedLoadout) => {
       // Read the names at click time (not via a dependency) so this callback — and with
       // it every memoized row — doesn't change identity after each mutation.
-      const existingNames = (
-        queryClient.getQueryData<SavedLoadout[]>(LOADOUTS_QUERY_KEY) ?? []
-      ).map((l) => l.loadout.name);
+      const existingNames = allRef.current.map((l) => l.loadout.name);
       const data: SavedLoadoutData = {
         version: LOADOUT_SCHEMA_VERSION,
         loadout: {
@@ -366,9 +367,9 @@ export function LoadoutsList({
         ...(saved.builder ? { builder: saved.builder } : {}),
         ...(saved.modPlacement ? { modPlacement: saved.modPlacement } : {}),
       };
-      void withLoadoutToast("Duplicating loadout", () => createAsync(data), () => "Loadout duplicated");
+      void withLoadoutToast("Duplicating loadout", () => createWithPreview(createAsync, data), () => "Loadout duplicated");
     },
-    [createAsync, queryClient],
+    [createAsync, allRef],
   );
 
   // One request per loadout, last slot first: the list shows the newest on top, so the
@@ -685,7 +686,7 @@ export function LoadoutsList({
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => setSelecting(true)}
-                disabled={selecting || all.length === 0}
+                disabled={selecting || savedRows.length === 0}
               >
                 <HugeiconsIcon icon={CheckListIcon} aria-hidden />
                 Select loadouts
@@ -694,7 +695,7 @@ export function LoadoutsList({
               {/* Not while an activity set saves: it would race the clears for the same slots. */}
               <DropdownMenuItem
                 onClick={() => setDialog({ kind: "delete-ingame" })}
-                disabled={provisional || setRun !== null}
+                disabled={provisional || !!savingSlot || setRun !== null}
               >
                 <HugeiconsIcon icon={Delete02Icon} aria-hidden />
                 Delete in-game loadout
@@ -703,7 +704,7 @@ export function LoadoutsList({
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() => setDialog({ kind: "delete-all" })}
-                disabled={all.length === 0}
+                disabled={savedRows.length === 0}
               >
                 <HugeiconsIcon icon={Delete02Icon} aria-hidden />
                 Delete all loadouts
@@ -785,7 +786,6 @@ export function LoadoutsList({
         weapons={editorWeapons}
         artifact={editorArtifact}
         fashion={editorFashion && editorMods ? { ...editorFashion, outfits } : undefined}
-        busy={update.isPending}
         onSubmit={editLoadout}
       />
       <ConfirmDialog
@@ -798,7 +798,6 @@ export function LoadoutsList({
             : undefined
         }
         confirmLabel="Delete"
-        busy={remove.isPending}
         onConfirm={deleteLoadout}
       />
       <ConfirmDialog
@@ -806,7 +805,7 @@ export function LoadoutsList({
         onOpenChange={(open) => !open && setDialog({ kind: "none" })}
         title={
           dialog.kind === "delete-all"
-            ? `Delete all ${all.length} loadouts?`
+            ? `Delete all ${savedRows.length} loadouts?`
             : dialog.kind === "delete-many"
               ? `Delete ${dialog.ids.length} ${dialog.ids.length === 1 ? "loadout" : "loadouts"}?`
               : ""
@@ -817,7 +816,6 @@ export function LoadoutsList({
             : "The selected loadouts will be removed. This can't be undone."
         }
         confirmLabel={dialog.kind === "delete-all" ? "Delete all" : "Delete"}
-        busy={removeMany.isPending}
         onConfirm={deleteMany}
       />
       {dialog.kind === "import-ingame" && (
@@ -959,6 +957,7 @@ function LoadoutsScrollBody({
                     key={item.key}
                     ref={virtualizer.measureElement}
                     data-index={item.index}
+                    inert={isCreating(saved)}
                     className="absolute top-0 left-0 w-full"
                     style={{ transform: `translateY(${item.start}px)` }}
                   >

@@ -118,6 +118,8 @@ export function CurrentSlotDetail({
   identifiers,
   classType,
   disabled,
+  editDisabled,
+  copyDisabled,
   onEdit,
   onCustomize,
   onReplace,
@@ -132,6 +134,8 @@ export function CurrentSlotDetail({
   classType: number;
   /** Gear is provisional, or something is already equipping. */
   disabled: boolean;
+  editDisabled: boolean;
+  copyDisabled: boolean;
   onEdit: () => void;
   onCustomize: () => void;
   onReplace: () => void;
@@ -180,7 +184,7 @@ export function CurrentSlotDetail({
             className="size-6 shrink-0"
             aria-label={`Customize ${name}`}
             onClick={onCustomize}
-            disabled={disabled}
+            disabled={editDisabled}
           >
             <HugeiconsIcon icon={PencilEdit02Icon} className="size-3.5" aria-hidden />
           </Button>
@@ -196,7 +200,7 @@ export function CurrentSlotDetail({
             <HugeiconsIcon icon={ArrowDataTransferHorizontalIcon} aria-hidden />
             Replace
           </Button>
-          <Button className={ACTION_CLASS} size="xs" onClick={onCopy} disabled={disabled}>
+          <Button className={ACTION_CLASS} size="xs" onClick={onCopy} disabled={copyDisabled}>
             <HugeiconsIcon icon={Copy01Icon} aria-hidden />
             Copy to Conflux
           </Button>
@@ -213,7 +217,7 @@ export function CurrentSlotDetail({
               size="icon"
               aria-label={`Delete ${name} from the game`}
               onClick={onDelete}
-              disabled={disabled}
+              disabled={editDisabled}
             >
               <HugeiconsIcon icon={Delete02Icon} aria-hidden />
             </Button>
