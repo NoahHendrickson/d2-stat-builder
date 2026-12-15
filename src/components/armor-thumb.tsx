@@ -10,6 +10,19 @@ import {
   CRAFT_GLYPHS,
 } from "@/components/craft-glyph-paths";
 import { BungieImg } from "@/components/bungie-img";
+import {
+  CRAFT_GLYPH_SIZE,
+  CRAFT_GLYPH_X,
+  CRAFT_GLYPH_Y,
+  PIP_FIRST_Y,
+  PIP_SIDE,
+  PIP_STEP,
+  PIP_X,
+  useBakedCraftOverlay,
+  useBakedTierPips,
+  useBakedWatermark,
+  type CraftKind,
+} from "@/lib/tile-overlays";
 
 const SIZE_CLASS = {
   20: "size-5",
@@ -42,6 +55,19 @@ const ITEM_GLYPH_SHIFT = "-translate-x-[1.5625%] -translate-y-[1.5625%]";
  * glyph and the tier pips centred on its x 12.5 axis.
  */
 export function ItemWatermark({ watermark }: { watermark: string }) {
+  const url = `${BUNGIE_IMAGE_BASE}${watermark}`;
+  const baked = useBakedWatermark(url);
+  if (baked) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element -- Pre-baked data URL overlay cached per unique watermark. */
+      <img
+        src={baked}
+        alt=""
+        aria-hidden
+        className="pointer-events-none absolute inset-0 size-full max-w-none"
+      />
+    );
+  }
   return (
     <>
       <span
@@ -52,7 +78,7 @@ export function ItemWatermark({ watermark }: { watermark: string }) {
         aria-hidden
         className={cn("pointer-events-none absolute inset-0 bg-white", ITEM_GLYPH_SHIFT)}
         style={{
-          maskImage: `url(${BUNGIE_IMAGE_BASE}${watermark})`,
+          maskImage: `url(${url})`,
           maskMode: "luminance",
           maskSize: "100% 100%",
         }}
@@ -61,16 +87,7 @@ export function ItemWatermark({ watermark }: { watermark: string }) {
   );
 }
 
-export type CraftKind = keyof typeof CRAFT_GLYPHS;
-
-/**
- * Each glyph's box on the 96-unit grid (Bungie's are 18). The enhanced diamond is a
- * touch larger: its points leave more empty space in the box than the square does.
- */
-const CRAFT_GLYPH_SIZE = { crafted: 14.7, enhanced: 17 } as const;
-/** The glyph's centre: the strip's x 12.5 / y 80.5 mirrored into the bottom-right corner. */
-const CRAFT_GLYPH_X = 96 - 12.5;
-const CRAFT_GLYPH_Y = 80.5;
+export type { CraftKind };
 
 /**
  * A crafted or enhanced glyph, as vectors (the user's own designs, craft-glyph-paths.ts):
@@ -103,6 +120,18 @@ export function CraftGlyphIcon({
 
 /** The crafted (shaped) or enhanced glyph in a tile's bottom-right corner, fitted to its box over a red glow fading out from the corner. */
 export function CraftedGlyph({ kind }: { kind: CraftKind }) {
+  const baked = useBakedCraftOverlay(kind);
+  if (baked) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element -- Pre-baked data URL overlay cached once per craft kind. */
+      <img
+        src={baked}
+        alt=""
+        aria-hidden
+        className="pointer-events-none absolute inset-0 size-full max-w-none"
+      />
+    );
+  }
   const glyph = CRAFT_GLYPHS[kind];
   const scale = CRAFT_GLYPH_SIZE[kind] / Math.max(glyph.width, glyph.height);
   const w = glyph.width * scale;
@@ -121,15 +150,6 @@ export function CraftedGlyph({ kind }: { kind: CraftKind }) {
   );
 }
 
-/**
- * Tier pip geometry on the watermark's 96-unit grid (Figma 173:311): rounded squares
- * turned 45° (7.64 a side, so 10.8 across), centred on the strip's x 12.5 axis, 13.3
- * apart from y 32.8.
- */
-const PIP_X = 12.5;
-const PIP_SIDE = 7.64;
-const PIP_FIRST_Y = 32.8;
-const PIP_STEP = 13.3;
 const pct = (units: number) => `${(units / 96) * 100}%`;
 
 /**
@@ -150,7 +170,19 @@ const PIP_FILL = {
  * rather than SVG, which has no conic gradient.
  */
 export function TierPips({ tier, className }: { tier: number; className?: string }) {
+  const baked = useBakedTierPips(tier);
   if (tier < 2 || tier > 5) return null;
+  if (baked) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element -- Pre-baked data URL overlay cached once per gear tier. */
+      <img
+        src={baked}
+        alt=""
+        aria-hidden
+        className={cn("pointer-events-none absolute inset-0 size-full max-w-none", className)}
+      />
+    );
+  }
   const fill = tier === 5 ? PIP_FILL.gold : tier === 4 ? PIP_FILL.purple : PIP_FILL.white;
   return (
     <span aria-hidden className={cn("pointer-events-none absolute inset-0", className)}>

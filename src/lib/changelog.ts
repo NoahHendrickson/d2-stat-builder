@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-15",
+    changes: [
+      "Items: smoother scrolling across the vault and character grids.",
+    ],
+  },
+  {
     date: "2026-12-14",
     changes: [
       "Delete loadouts and outfits one after another without waiting for each change to save.",
