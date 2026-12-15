@@ -1,5 +1,15 @@
 // Making way for a loadout's exotic, for weapons and armor alike.
 
+import type { LoadoutWeapon } from "../armory/weapons";
+
+export function planWeaponSwap(
+  weapons: readonly LoadoutWeapon[], owned: readonly LoadoutWeapon[], character: { id: string; classType: number },
+) {
+  return planExoticSwap(weapons, owned.filter(w =>
+    (w.classType === undefined || w.classType === character.classType) &&
+    (w.characterId === character.id || w.transferable !== false)), character.id);
+}
+
 /** The bit of a weapon or armor piece the swap reads. */
 export interface ExoticSwapItem {
   instanceId: string;

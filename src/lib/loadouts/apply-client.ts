@@ -12,7 +12,7 @@ import { armorPipTier, type ArmorPiece } from "@/lib/armory/normalize";
 import type { LoadoutWeapon } from "@/lib/armory/weapons";
 import type { Manifest } from "@/lib/manifest/load";
 import { vaultedNote } from "@/lib/bungie/equip-client";
-import { planSpares, type EquipItemState, type SpareItems } from "@/lib/bungie/equip-plan";
+import { planTransfers, planSpares, type EquipItemState, type SpareItems } from "@/lib/bungie/equip-plan";
 import type {
   ItemResult,
   PlugRequest,
@@ -97,6 +97,7 @@ export async function applySavedLoadout({
   policy = SINGLE_APPLY,
   snapshot,
   known,
+  stagedGear,
 }: {
   saved: SavedLoadout;
   resolved: ResolvedLoadout;
@@ -120,6 +121,8 @@ export async function applySavedLoadout({
    * GetItem read that may not show those slots' mods yet.
    */
   known?: ReadonlyMap<string, LiveItem>;
+  /** During rotation every gear transfer must already have happened in the previewed order. */
+  stagedGear?: readonly string[];
 }): Promise<ApplyOutcome | null> {
   if (snapshot && !resolved.actionable) {
     if (!quiet) toast.warning("Not saved in-game", `${saved.loadout.name} has armor that isn't in your inventory`);
@@ -134,7 +137,8 @@ export async function applySavedLoadout({
     resolved,
     character,
     owned,
-    weapons: ownedWeapons,
+    weapons: stagedGear ? ownedWeapons.filter(w =>
+      w.location === "equipped" || stagedGear.includes(w.instanceId)) : ownedWeapons,
     fashionUnlocks,
     manifest,
   });
@@ -142,7 +146,11 @@ export async function applySavedLoadout({
   const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
   const problem = compiled.problem;
   if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
-  const spares = planSpares([...owned, ...ownedWeapons], items, character.id, policy.intent?.reserved);
+  if (stagedGear && (planTransfers(items, character.id).length ||
+      [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
+    return { plan, equip: [], plugs: [], inPlace: [], verificationError: "Gear changed. Check the set again." };
+  }
+  const spares = stagedGear ? {} : planSpares([...owned, ...ownedWeapons], items, character.id, policy.intent?.reserved);
   const pieceName = (id: string) =>
     owned.find((p) => p.instanceId === id)?.name ??
     ownedWeapons.find((w) => w.instanceId === id)?.name ??

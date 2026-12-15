@@ -15,6 +15,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-14",
     changes: [
       "Delete loadouts and outfits one after another without waiting for each change to save.",
+      "Apply in-game can fit larger activity sets by vaulting gear from saved slots as space runs out.",
     ],
   },
   {

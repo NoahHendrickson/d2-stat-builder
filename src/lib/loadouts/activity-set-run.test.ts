@@ -1,5 +1,7 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { BUCKETS } from "../inventory/buckets";
+import type { ManagerInventory } from "../inventory/build";
 import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
@@ -67,8 +69,10 @@ vi.mock("@/lib/auth/sign-out", () => ({
   handleSessionExpired: (...args: unknown[]) => handleSessionExpired(...args),
 }));
 
+const manager = await import("../inventory/use-inventory");
+const queue = await import("../inventory/move-queue");
 const { runActivitySet } = await import("./activity-set-run");
-const { checkActivitySet } = await import("./set-check");
+const { checkActivitySet, previewStillHolds, setCheckView } = await import("./set-check");
 const { wearing } = await import("./set-verification");
 
 const CHAR = "c1";
@@ -412,6 +416,107 @@ describe("runActivitySet", () => {
   const runArgs = () => ({
     set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(), forceAll: false,
     refreshArmory: async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }),
+  });
+
+  describe("vault rotation", () => {
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    function crowded(kinds: SlotMatchKind[] = ["apply", "apply", "exact"]) {
+      const pieces = ["first", "next", "final"].map((instanceId, i) => ({
+        ...lagging.pieces[0], instanceId, name: instanceId, characterId: i < 2 ? CHAR : undefined,
+        location: (["equipped", "inventory", "vault"] as const)[i],
+      }));
+      const armory = { ...lagging, pieces };
+      const set3 = { ...set, slots: [...set.slots, { index: 2, loadoutId: "c" }] };
+      const plans = planFor(kinds, set3);
+      plans.forEach((plan, i) => {
+        if (plan.kind === "blocked") throw Error();
+        plan.gear = [pieces[i]];
+        plan.compiled.equipArmor = [pieces[i]];
+      });
+      planSetSlots.mockReturnValue(plans);
+      const item = (key: string, locked = false) => ({
+        key, instanceId: key, name: key, locked, bucketHash: BUCKETS.legs, classType: 0, tierType: 5, transferStatus: 0,
+      });
+      const first = item("first");
+      const inventory = {
+        characters: [{ id: CHAR, classType: 0, equipped: { [BUCKETS.legs]: first }, postmaster: [],
+          inventory: { [BUCKETS.legs]: [item("next"), ...Array.from({ length: 8 }, (_, i) => item(String(i), true))] } }],
+        vault: { [BUCKETS.legs]: [item("final")] }, vaultCount: 1, vaultCapacity: 700, account: {},
+      } as unknown as ManagerInventory;
+      vi.spyOn(manager, "peekInventory").mockReturnValue({ inventory, membershipId: "1" });
+      const moves = vi.spyOn(queue, "requestMoves").mockResolvedValue({ ok: true });
+      applySavedLoadout.mockImplementation(async ({ stagedGear }) => ({
+        equip: [{ itemInstanceId: stagedGear[0], ok: true }], plugs: [], snapshot: { ok: true },
+      }));
+      const mintedAt = Date.now();
+      const args = { ...runArgs(), set: set3, armory,
+        refreshArmory: async () => ({ data: armory, mintedAt, isSuccess: true, error: null }) };
+      return { args, moves, inventory };
+    }
+
+    test("waits for successful snapshots, moves the finished copy, then equips the matched final", async () => {
+      const { args, moves } = crowded();
+      canSafelyReorder.mockReturnValue(true);
+      await runActivitySet({ ...args, preview: await checkActivitySet(args) });
+      expect(orderSlots).not.toHaveBeenCalled();
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);
+      expect(moves.mock.calls.map(([steps]) => steps[0].item.key)).toEqual(["first", "final"]);
+      expect(moves.mock.invocationCallOrder[0]).toBeGreaterThan(slotSnapshotLanded.mock.invocationCallOrder[1]);
+      expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 2);
+      expect(toastMock.success).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Sent to vault: first"));
+    });
+
+    test.each([{ snapshot: { ok: false, error: "failed" } }, { cancelled: true }, { unknown: true }, {}])(
+      "stops before any release after an unconfirmed save %j", async result => {
+        const { args, moves } = crowded();
+        applySavedLoadout.mockResolvedValueOnce({ equip: [{ itemInstanceId: "first", ok: true }], plugs: [], ...result });
+        await runActivitySet({ ...args, preview: await checkActivitySet(args) });
+        expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+        expect(moves).not.toHaveBeenCalled();
+        expect(equipInGameSlot).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each(["first", "relief"])("a fresh lock on %s stops the chain before vault relief", async locked => {
+      const { args, moves, inventory } = crowded();
+      const owner = inventory.characters[0];
+      inventory.characters.push({ ...owner, id: "other", equipped: {}, inventory: {} });
+      inventory.vault[BUCKETS.legs].push({ ...owner.equipped[BUCKETS.legs], key: "relief", instanceId: "relief" });
+      inventory.vaultCapacity = inventory.vaultCount = 2;
+      const preview = await checkActivitySet(args);
+      if (preview.kind !== "checked") throw Error();
+      expect(preview.staging.room.map(step => step.item.key)).toEqual(["relief", "first"]);
+      const refreshArmory = async () => {
+        const updated = structuredClone(inventory);
+        if (locked === "first") updated.characters[0].equipped[BUCKETS.legs].locked = true;
+        else updated.vault[BUCKETS.legs][1].locked = true;
+        vi.mocked(manager.peekInventory).mockReturnValue({ inventory: updated, membershipId: "1" });
+        return args.refreshArmory();
+      };
+      await runActivitySet({ ...args, preview, refreshArmory });
+      expect(slotSnapshotLanded).toHaveBeenCalledTimes(2);
+      expect(moves).not.toHaveBeenCalled();
+      expect(equipInGameSlot).not.toHaveBeenCalled();
+      expect(toastMock.warning).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Check the set again"));
+    });
+
+    test("Re-save all previews a different plan and rejects a changed schedule", async () => {
+      const { args, moves } = crowded(["exact", "exact", "exact"]);
+      const result = await checkActivitySet(args);
+      if (result.kind !== "checked") throw Error();
+      const state = { result, checking: false, again: false, failed: false };
+      expect(setCheckView(state).applyBlocker).toContain("Slot 3");
+      expect(setCheckView(state, true).applyBlocker).toBeUndefined();
+      const staging = result.resaveStaging!;
+      expect(staging.room[0].beforeSlot).toBe(2);
+      expect(previewStillHolds(result, { ...result, forced: true, staging: {
+        ...staging, rotation: staging.rotation!.slice(1),
+      } })).toBe(false);
+      await runActivitySet({ ...args, preview: result, forceAll: true });
+      expect(moves).toHaveBeenCalledTimes(2);
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1, 2]);
+    });
   });
 
   test.each(["slots", "inventory", "recovered"])("confirming Unsure updates every available slot (%s)", async reason => {

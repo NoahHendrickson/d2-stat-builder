@@ -21,7 +21,7 @@ import {
   type ItemTarget,
 } from "./apply-targets";
 import { planArtifactApply, type ArtifactApplyPlan } from "./artifact-apply";
-import { planExoticSwap } from "./exotic-swap";
+import { planExoticSwap, planWeaponSwap } from "./exotic-swap";
 import { withSlotFashion, type ModsByBucket } from "./fashion";
 import { planFashionApply } from "./fashion-apply";
 import { planPiecesFromArmor } from "./plan-pieces";
@@ -105,9 +105,7 @@ export function compileLoadout({
   // exotic would otherwise collide with the one already equipped.
   const liveWeapons = resolved.weapons.flatMap((w) => (w.weapon ? [w.weapon] : []));
   for (const w of liveWeapons) gearIds.add(w.instanceId);
-  const weaponSwap = planExoticSwap(liveWeapons, ownedWeapons.filter(w =>
-    (w.classType === undefined || w.classType === character.classType) &&
-    (w.characterId === character.id || w.transferable !== false)), character.id);
+  const weaponSwap = planWeaponSwap(liveWeapons, ownedWeapons, character);
   const items: EquipItemState[] = [...armorSwap.equip, ...weaponSwap.equip].map(equipItemRef);
 
   // Subclass: equip the loadout's subclass item if it isn't already, and plan fragments.
