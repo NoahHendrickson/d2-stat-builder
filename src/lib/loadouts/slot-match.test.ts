@@ -519,6 +519,16 @@ describe("activity set preflight and readback", () => {
     return plan;
   };
 
+  test("partial armor is blocked before rotation can require a legendary replacement", () => {
+    const saved = makeLoadout();
+    saved.loadout.equipped = saved.loadout.equipped.filter(item => item.id !== "armor-helmet");
+    const armor = pieces.map(p => ({ ...p, isExotic: p.slot === "chest" }));
+    expect(planSetSlots({
+      set: { id: "s", name: "Raid", characterId: CHAR, classType: 0, slots: [{ index: 0, loadoutId: saved.id, labels }] },
+      loadouts: [saved], inGame, armory: { pieces: armor, characters: [character] }, character, manifest, forceAll: true,
+    })[0]).toMatchObject({ kind: "blocked", reason: "Choose all five armor pieces first" });
+  });
+
   test("Spire to Default updates 1–8 and preserves 9–14 and 17 with the matching weapon vaulted", () => {
     const saved = makeLoadout({ withWeapon: true });
     const indices = [...Array.from({ length: 14 }, (_, index) => index), 16];

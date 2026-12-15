@@ -95,11 +95,13 @@ export function requestLock(
 }
 
 function updateOp(id: number, patch: Partial<LockOp> | null) {
-  lockOps.set(
-    patch === null
-      ? lockOps.get().filter((o) => o.id !== id)
-      : lockOps.get().map((o) => (o.id === id ? { ...o, ...patch } : o)),
-  );
+  const ops = lockOps.get();
+  if (!patch) return lockOps.set(ops.filter(o => o.id !== id));
+  // Sends run in order. A confirmed unlock supersedes the earlier lock, even
+  // after the profile catches up and drops the unlock from the queue.
+  const instanceId = ops.find(o => o.id === id)?.instanceId;
+  lockOps.set(ops.filter(o => o.instanceId !== instanceId || o.id >= id)
+    .map(o => o.id === id ? { ...o, ...patch } : o));
 }
 
 /** Send one lock change; null when it went through, else why not. */

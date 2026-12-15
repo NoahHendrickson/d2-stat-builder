@@ -75,6 +75,7 @@ interface Checked {
   kind: "checked";
   plans: SetSlotPlan[];
   staging: SetStaging;
+  resaveStaging?: SetStaging;
   forced: boolean;
   inGame: SlotsRead;
   startedAt: number;
@@ -89,7 +90,8 @@ interface Checked {
 
 export type SetCheck =
   | { kind: "error"; error: string; reauth: boolean }
-  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string; room: SetStaging["room"] }
+  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string;
+      room: SetStaging["room"]; rotation?: SetStaging["rotation"]; left?: SetStaging["left"] }
   | Checked;
 
 /** A run can reuse an unchanged preview. Otherwise both reads and staging are refreshed. */
@@ -102,9 +104,9 @@ export async function checkForRun(
     if (preview?.kind === "unsure") return withCheckDeadline(checkActivitySet(request, "update-unsure"));
     return withCheckDeadline(checkActivitySet(request, forceAll ? "resave" : "compare"));
   }
-  const check = forceAll ? forceApply(preview) : preview;
+  const check = forceAll ? { ...preview, forced: true, plans: forceApply(preview.plans) } : preview;
   // The inventory queue may have settled since the preview, even with no new gear job.
-  return { ...check, staging: planSetStaging(check.plans, set.characterId, request.queryClient) };
+  return { ...check, staging: planSetStaging(check.plans, set.characterId, request.queryClient, armory.weapons) };
 }
 
 interface CheckRequest {
@@ -165,32 +167,37 @@ export async function checkActivitySet(
   const current = fresh.inventory && fresh.slots && revision === gearRevision();
   const forceAll = mode !== "compare" || !current;
   const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
-  const staging = planSetStaging(plans, set.characterId, queryClient);
+  const staging = planSetStaging(plans, set.characterId, queryClient, armory.weapons);
   if (!current && mode !== "update-unsure") {
-    // Preview displacements without reporting matches or missing items from old data.
-    return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input, room: staging.room };
+    // A stale read can warn about space, but can't settle the decision.
+    return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input,
+      room: staging.room, rotation: staging.rotation, left: staging.left };
   }
-  return { kind: "checked", ...input, startedAt, revision, manifest, staging, plans, forced: forceAll,
+  const resaveStaging = !forceAll && (staging.rotation || staging.left.length) &&
+    plans.some(p => p.kind === "exact" || p.kind === "relabel-only")
+    ? planSetStaging(forceApply(plans), set.characterId, queryClient, armory.weapons) : undefined;
+  return { kind: "checked", ...input, startedAt, revision, manifest, staging, resaveStaging, plans, forced: forceAll,
     profile: read, inventoryOffset: reads.inventoryOffset, character };
 }
 
-function forceApply(check: Checked): Checked {
-  return { ...check, forced: true, plans: check.plans.map(plan => plan.kind === "blocked"
-    ? plan : { ...plan, kind: "apply", differences: [] }) };
+function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {
+  return plans.map(plan => plan.kind === "blocked" ? plan : { ...plan, kind: "apply", differences: [] });
 }
 
 const work = { exact: 1, "relabel-only": 2, apply: 3 };
-function roomSteps(room: SetStaging["room"]) {
-  return room.map(({ item, to }) =>
-    [item.key, to.kind, to.kind === "character" && to.characterId, to.kind === "character" && !!to.equipped]);
+function moveSignature({ rotation, room }: Pick<SetStaging, "rotation" | "room">) {
+  const steps = (moves: SetStaging["room"]) => moves.map(({ item, place, to }) => [item.key, place, to]);
+  return JSON.stringify([steps(room), rotation?.map(({ index, gearIds, moves }) =>
+    [index, gearIds, moves.map(m => steps(m.steps))])]);
 }
 
 /** A recheck can narrow the work. Extra writes or different displacements need a new preview. */
 export function previewStillHolds(preview: SetCheck | undefined, check: Checked): boolean {
-  if (!preview) return true;
+  if (!preview) return !check.staging.rotation;
   if (preview.kind === "error") return false;
-  const room = preview.kind === "unsure" ? preview.room : preview.staging.room;
-  if (JSON.stringify(roomSteps(check.staging.room)) !== JSON.stringify(roomSteps(room))) return false;
+  const shown = preview.kind === "unsure" ? preview
+    : check.forced && preview.resaveStaging ? preview.resaveStaging : preview.staging;
+  if (moveSignature(check.staging) !== moveSignature(shown)) return false;
   if (preview.kind === "unsure") return check.forced && preview.fingerprint === check.fingerprint;
   if (preview.forced && !check.forced) return false;
   return check.plans.every(plan => {
@@ -224,14 +231,18 @@ export type SetCheckView = { checkAgain: boolean; applyBlocker?: string } & (
   | SetCheck
 );
 
-export function setCheckView({ checking, again, result, failed }: SetCheckState): SetCheckView {
+export function setCheckView({ checking, again, result, failed }: SetCheckState, forceAll = false): SetCheckView {
   if (checking) return { kind: "checking", checkAgain: again };
   if (!result) {
     return failed
       ? { kind: "error", error: "Couldn't check with Bungie", reauth: false, checkAgain: true }
       : { kind: "idle", checkAgain: false };
   }
+  if (result.kind === "unsure" && result.left?.length) {
+    return { ...result, checkAgain: true, applyBlocker: result.left.map(describeLeft).join("\n") };
+  }
   if (result.kind === "checked") {
+    if (forceAll && result.resaveStaging) result = { ...result, staging: result.resaveStaging };
     const { left } = result.staging;
     if (left.length) return { ...result, checkAgain: true, applyBlocker: left.map(describeLeft).join("\n") };
     if (!result.plans.some(p => p.kind !== "blocked")) {

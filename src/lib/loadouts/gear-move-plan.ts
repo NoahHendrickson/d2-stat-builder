@@ -64,13 +64,13 @@ export function planGearMoves(
   inventory: ManagerInventory,
   gear: readonly WantedGear[],
   characterId: string,
-  ctx: Pick<SmartContext, "annotations" | "recent">,
+  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished">,
   { applying = false }: { applying?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map((g) => ({ name: g.name, reason: "Their character is gone" })) };
   const setIds = new Set(gear.flatMap((g) => g.instanceId ?? []));
-  const protectedIds = new Set(setIds);
+  const protectedIds = new Set([...setIds, ...(ctx.pinned ?? [])]);
   if (applying) {
     for (const c of inventory.characters) {
       for (const items of Object.values(c.inventory)) for (const i of items) if (i.locked) protectedIds.add(i.key);
@@ -116,7 +116,9 @@ export function planGearMoves(
       }
     }
     let reason = problem;
-    if (crowdedOut) {
+    if (crowdedOut && ctx.finished) {
+      reason = "No room. No unlocked spare or finished piece can move to the vault.";
+    } else if (crowdedOut) {
       reason = slot.some(i => !setIds.has(i.key))
         ? "No room. Locked gear is taking up space in this slot."
         : `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`;

@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-14",
+    changes: [
+      "Apply in-game can fit larger activity sets by vaulting gear from saved slots as space runs out.",
+    ],
+  },
+  {
     date: "2026-12-12",
     changes: [
       "Apply in-game can now make room for an activity set when a locked spare fills the last inventory slot.",
