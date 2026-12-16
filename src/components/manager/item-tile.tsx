@@ -109,6 +109,7 @@ export const ItemTile = memo(function ItemTile({ item }: { item: InventoryItem }
         className="bg-item-backing size-(--tile-inner)"
         gearTier={item.gearTier}
         craft={item.enhanced ? "enhanced" : item.crafted ? "crafted" : undefined}
+        craftDisplaySize={width - 2}
       >
         {item.masterworked && <MasterworkGlow />}
         {/* The tag as a tab in the frame colour off the top-right corner: the label bar

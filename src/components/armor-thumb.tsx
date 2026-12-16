@@ -10,6 +10,19 @@ import {
   CRAFT_GLYPHS,
 } from "@/components/craft-glyph-paths";
 import { BungieImg } from "@/components/bungie-img";
+import {
+  CRAFT_GLYPH_SIZE,
+  CRAFT_GLYPH_X,
+  CRAFT_GLYPH_Y,
+  PIP_FIRST_Y,
+  PIP_SIDE,
+  PIP_STEP,
+  PIP_X,
+  useBakedCraftOverlay,
+  useBakedTierPips,
+  useBakedWatermark,
+  type CraftKind,
+} from "@/lib/tile-overlays";
 
 const SIZE_CLASS = {
   20: "size-5",
@@ -42,35 +55,38 @@ const ITEM_GLYPH_SHIFT = "-translate-x-[1.5625%] -translate-y-[1.5625%]";
  * glyph and the tier pips centred on its x 12.5 axis.
  */
 export function ItemWatermark({ watermark }: { watermark: string }) {
+  const url = `${BUNGIE_IMAGE_BASE}${watermark}`;
+  const baked = useBakedWatermark(url);
   return (
     <>
       <span
         aria-hidden
         className="pointer-events-none absolute inset-y-0 left-0 w-[26.042%] bg-linear-to-b from-black/75 to-transparent to-95%"
       />
-      <span
-        aria-hidden
-        className={cn("pointer-events-none absolute inset-0 bg-white", ITEM_GLYPH_SHIFT)}
-        style={{
-          maskImage: `url(${BUNGIE_IMAGE_BASE}${watermark})`,
-          maskMode: "luminance",
-          maskSize: "100% 100%",
-        }}
-      />
+      {baked ? (
+        /* eslint-disable-next-line @next/next/no-img-element -- Pre-decoded blob URL overlay cached per unique watermark. */
+        <img
+          src={baked}
+          alt=""
+          aria-hidden
+          className={cn("pointer-events-none absolute inset-0 size-full max-w-none", ITEM_GLYPH_SHIFT)}
+        />
+      ) : (
+        <span
+          aria-hidden
+          className={cn("pointer-events-none absolute inset-0 bg-white", ITEM_GLYPH_SHIFT)}
+          style={{
+            maskImage: `url(${url})`,
+            maskMode: "luminance",
+            maskSize: "100% 100%",
+          }}
+        />
+      )}
     </>
   );
 }
 
-export type CraftKind = keyof typeof CRAFT_GLYPHS;
-
-/**
- * Each glyph's box on the 96-unit grid (Bungie's are 18). The enhanced diamond is a
- * touch larger: its points leave more empty space in the box than the square does.
- */
-const CRAFT_GLYPH_SIZE = { crafted: 14.7, enhanced: 17 } as const;
-/** The glyph's centre: the strip's x 12.5 / y 80.5 mirrored into the bottom-right corner. */
-const CRAFT_GLYPH_X = 96 - 12.5;
-const CRAFT_GLYPH_Y = 80.5;
+export type { CraftKind };
 
 /**
  * A crafted or enhanced glyph, as vectors (the user's own designs, craft-glyph-paths.ts):
@@ -102,7 +118,8 @@ export function CraftGlyphIcon({
 }
 
 /** The crafted (shaped) or enhanced glyph in a tile's bottom-right corner, fitted to its box over a red glow fading out from the corner. */
-export function CraftedGlyph({ kind }: { kind: CraftKind }) {
+export function CraftedGlyph({ kind, displaySize }: { kind: CraftKind; displaySize?: number }) {
+  const baked = useBakedCraftOverlay(kind, displaySize);
   const glyph = CRAFT_GLYPHS[kind];
   const scale = CRAFT_GLYPH_SIZE[kind] / Math.max(glyph.width, glyph.height);
   const w = glyph.width * scale;
@@ -110,26 +127,27 @@ export function CraftedGlyph({ kind }: { kind: CraftKind }) {
   return (
     <>
       <span aria-hidden className={cn("pointer-events-none absolute inset-0", CRAFT_CORNER_GLOW)} />
-      <svg
-        aria-hidden
-        viewBox="0 0 96 96"
-        className={cn("pointer-events-none absolute inset-0 size-full", CRAFT_GLOW)}
-      >
-        <CraftGlyphIcon kind={kind} x={CRAFT_GLYPH_X - w / 2} y={CRAFT_GLYPH_Y - h / 2} width={w} height={h} />
-      </svg>
+      {baked ? (
+        /* eslint-disable-next-line @next/next/no-img-element -- Pre-decoded blob URL overlay baked at displaySize × dpr. */
+        <img
+          src={baked}
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-0 size-full max-w-none"
+        />
+      ) : (
+        <svg
+          aria-hidden
+          viewBox="0 0 96 96"
+          className={cn("pointer-events-none absolute inset-0 size-full", CRAFT_GLOW)}
+        >
+          <CraftGlyphIcon kind={kind} x={CRAFT_GLYPH_X - w / 2} y={CRAFT_GLYPH_Y - h / 2} width={w} height={h} />
+        </svg>
+      )}
     </>
   );
 }
 
-/**
- * Tier pip geometry on the watermark's 96-unit grid (Figma 173:311): rounded squares
- * turned 45° (7.64 a side, so 10.8 across), centred on the strip's x 12.5 axis, 13.3
- * apart from y 32.8.
- */
-const PIP_X = 12.5;
-const PIP_SIDE = 7.64;
-const PIP_FIRST_Y = 32.8;
-const PIP_STEP = 13.3;
 const pct = (units: number) => `${(units / 96) * 100}%`;
 
 /**
@@ -150,7 +168,19 @@ const PIP_FILL = {
  * rather than SVG, which has no conic gradient.
  */
 export function TierPips({ tier, className }: { tier: number; className?: string }) {
+  const baked = useBakedTierPips(tier);
   if (tier < 2 || tier > 5) return null;
+  if (baked) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element -- Pre-baked data URL overlay cached once per gear tier. */
+      <img
+        src={baked}
+        alt=""
+        aria-hidden
+        className={cn("pointer-events-none absolute inset-0 size-full max-w-none", className)}
+      />
+    );
+  }
   const fill = tier === 5 ? PIP_FILL.gold : tier === 4 ? PIP_FILL.purple : PIP_FILL.white;
   return (
     <span aria-hidden className={cn("pointer-events-none absolute inset-0", className)}>
@@ -184,6 +214,7 @@ export function ArmorThumb({
   masterworked = false,
   gearTier,
   craft,
+  craftDisplaySize,
   className,
   children,
 }: {
@@ -196,6 +227,8 @@ export function ArmorThumb({
   gearTier?: number;
   /** A crafted or enhanced weapon: its glyph and a red glow in the bottom-right corner. */
   craft?: CraftKind;
+  /** Rendered icon width in CSS px when `className` overrides `size` (keeps the 2px craft glow constant). */
+  craftDisplaySize?: number;
   className?: string;
   /** Extra overlays (e.g. a tile frame): over the watermark, under the tier pips and masterwork frame. */
   children?: ReactNode;
@@ -220,7 +253,7 @@ export function ArmorThumb({
         <span className="bg-muted block size-full" aria-hidden />
       )}
       {watermark && <ItemWatermark watermark={watermark} />}
-      {craft && <CraftedGlyph kind={craft} />}
+      {craft && <CraftedGlyph kind={craft} displaySize={craftDisplaySize ?? size} />}
       {children}
       {gearTier !== undefined && <TierPips tier={gearTier} />}
       {masterworked && (
