@@ -9,20 +9,26 @@ import type { ManagerInventory } from "@/lib/inventory/build";
 import { farmingPlans } from "@/lib/inventory/farming";
 import { moveOps, recentlyMoved } from "@/lib/inventory/move-queue";
 import { characterName } from "@/lib/inventory/moves";
-import { createValueStore, useStoreValue } from "@/lib/value-store";
+import { createValueStore, useStoreSelector, useStoreValue } from "@/lib/value-store";
 import { useManagerActions } from "./manager-context";
 
 /** The character being farmed on, or null. Lasts for the session (not saved). */
 export const farmingStore = createValueStore<string | null>(null);
+
+export function useIsFarming(characterId: string): boolean {
+  return useStoreSelector(farmingStore, (id) => id === characterId, false);
+}
 
 /**
  * Runs farming mode: after each profile refresh (the manager refetches every 30 seconds
  * while the tab is visible, see useInventory), sends the least wanted items to the vault
  * so every gear slot on the farmed character has room for a drop.
  */
-export function FarmingRunner({ inventory }: { inventory: ManagerInventory }) {
+export function FarmingRunner({ inventory, refreshedAt }: { inventory: ManagerInventory; refreshedAt: number }) {
   const characterId = useStoreValue(farmingStore);
   const actions = useManagerActions();
+  // A successful refresh or the last move finishing can leave inventory unchanged.
+  const moves = useStoreValue(moveOps);
 
   useEffect(() => {
     if (!characterId || !actions) return;
@@ -30,14 +36,14 @@ export function FarmingRunner({ inventory }: { inventory: ManagerInventory }) {
       farmingStore.set(null);
       return;
     }
-    // Wait for moves in flight; the next inventory will show where they landed.
-    if (moveOps.get().some((o) => o.status === "pending")) return;
+    // Check live state too: an earlier effect may already have queued a move.
+    if (moves !== moveOps.get() || moves.some((o) => o.status === "pending")) return;
     const plans = farmingPlans(inventory, characterId, {
       annotations: annotationsStore.get(),
       recent: recentlyMoved(),
     });
     for (const steps of plans) void actions.runSteps(steps);
-  }, [inventory, characterId, actions]);
+  }, [inventory, characterId, actions, moves, refreshedAt]);
 
   return null;
 }

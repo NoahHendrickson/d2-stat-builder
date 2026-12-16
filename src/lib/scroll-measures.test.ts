@@ -64,6 +64,31 @@ describe("createScrollMeasures", () => {
     expect(frames).toHaveLength(1);
   });
 
+  it("skips containment checks on repeat scroll events while a frame is already queued", () => {
+    const { register, scroll, flush, frames } = setup();
+    const scroller = new FakeNode();
+    const el = new FakeNode(scroller);
+    const containsSpy = vi.spyOn(scroller, "contains");
+    const measure = vi.fn();
+    register(el as never, measure);
+
+    scroll(scroller as never);
+    expect(frames).toHaveLength(1);
+    expect(containsSpy).toHaveBeenCalledTimes(1);
+
+    scroll(scroller as never);
+    scroll(scroller as never);
+    expect(frames).toHaveLength(1);
+    expect(containsSpy).toHaveBeenCalledTimes(1);
+
+    flush();
+    expect(measure).toHaveBeenCalledTimes(1);
+
+    // After the frame runs, the next scroll checks containment again.
+    scroll(scroller as never);
+    expect(containsSpy).toHaveBeenCalledTimes(2);
+  });
+
   it("measures on resize and stops listening once the last element leaves", () => {
     const { register, flush, frames, window, scroll, document } = setup();
     const measure = vi.fn();

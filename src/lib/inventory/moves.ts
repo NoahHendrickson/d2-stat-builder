@@ -159,26 +159,25 @@ export function applyMoves(
   ops: readonly Pick<MoveOp, "itemKey" | "to">[],
 ): ManagerInventory {
   if (ops.length === 0) return inv;
+  // remove and place_ replace the affected lists. Share the others so one move
+  // doesn't invalidate every sorted bucket in the vault.
   const next: ManagerInventory = {
     ...inv,
-    characters: inv.characters.map((c) => ({
-      ...c,
-      equipped: { ...c.equipped },
-      inventory: Object.fromEntries(Object.entries(c.inventory).map(([k, v]) => [k, [...v]])),
-      postmaster: [...c.postmaster],
-    })),
-    vault: Object.fromEntries(Object.entries(inv.vault).map(([k, v]) => [k, [...v]])),
-    account: Object.fromEntries(Object.entries(inv.account).map(([k, v]) => [k, [...v]])),
+    characters: [...inv.characters],
+    vault: { ...inv.vault },
+    account: { ...inv.account },
   };
 
+  let changed = false;
   for (const op of ops) {
     const found = locate(next, op.itemKey);
     if (!found || isAt(found.place, op.to)) continue;
     const { item, place } = found;
     remove(next, item, place);
     place_(next, item, place, op.to);
+    changed = true;
   }
-  return next;
+  return changed ? next : inv;
 }
 
 /** The inventory once planned `steps` have run, for planning what comes after them. */
@@ -192,16 +191,25 @@ export function applySteps(
 function remove(inv: ManagerInventory, item: InventoryItem, place: Place) {
   const without = (list: InventoryItem[] | undefined) => list?.filter((i) => i.key !== item.key) ?? [];
   if (place.kind === "vault") {
-    for (const k of Object.keys(inv.vault)) inv.vault[Number(k)] = without(inv.vault[Number(k)]);
+    const row = VAULT_ROW_HASHES.has(item.bucketHash) ? item.bucketHash : OTHER_BUCKET;
+    inv.vault[row] = without(inv.vault[row]);
     inv.vaultCount--;
     return;
   }
   if (place.kind === "account") return;
-  const c = inv.characters.find((ch) => ch.id === place.characterId);
+  const index = inv.characters.findIndex((ch) => ch.id === place.characterId);
+  const c = inv.characters[index];
   if (!c) return;
-  if (place.kind === "postmaster") c.postmaster = without(c.postmaster);
-  else if (place.equipped) delete c.equipped[item.bucketHash];
-  else c.inventory[item.bucketHash] = without(c.inventory[item.bucketHash]);
+  const bucket = item.bucketHash;
+  if (place.kind === "postmaster") {
+    inv.characters[index] = { ...c, postmaster: without(c.postmaster) };
+  } else if (place.equipped) {
+    const equipped = { ...c.equipped };
+    delete equipped[bucket];
+    inv.characters[index] = { ...c, equipped };
+  } else {
+    inv.characters[index] = { ...c, inventory: { ...c.inventory, [bucket]: without(c.inventory[bucket]) } };
+  }
 }
 
 function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Landing) {
@@ -211,7 +219,8 @@ function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Lan
     inv.vaultCount++;
     return;
   }
-  const c = inv.characters.find((ch) => ch.id === to.characterId);
+  const index = inv.characters.findIndex((ch) => ch.id === to.characterId);
+  const c = inv.characters[index];
   if (!c) return;
   // Pulled consumables and mods land in the account-wide inventories.
   if (from.kind === "postmaster" && ACCOUNT_BUCKETS.has(item.bucketHash)) {
@@ -219,14 +228,12 @@ function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Lan
     return;
   }
   const bucket = item.bucketHash;
-  if (to.equipped) {
-    const previous = c.equipped[bucket];
-    if (previous) c.inventory[bucket] = [...(c.inventory[bucket] ?? []), previous];
-    c.equipped[bucket] = item;
-  } else {
-    c.inventory[bucket] = [...(c.inventory[bucket] ?? []), item];
-  }
-  c.inventory[bucket]?.sort(compareItems);
+  const added = to.equipped ? c.equipped[bucket] : item;
+  const equipped = to.equipped ? { ...c.equipped, [bucket]: item } : c.equipped;
+  const inventory = added
+    ? { ...c.inventory, [bucket]: [...(c.inventory[bucket] ?? []), added].sort(compareItems) }
+    : c.inventory;
+  inv.characters[index] = { ...c, equipped, inventory };
 }
 
 /** Already on that character (equipped or not) or in the vault. */

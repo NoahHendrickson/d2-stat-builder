@@ -24,6 +24,25 @@ describe("normalizeWeapons", () => {
     expect(weapon).toMatchObject({ masterworked: true, gearTier: 3, power: 550 });
   });
 
+  test("keeps only plug hashes in the cached weapon columns", () => {
+    const data = profile(0);
+    const withSockets = {
+      ...data,
+      itemComponents: {
+        ...data.itemComponents,
+        sockets: { data: { 1: { sockets: [{ plugHash: 20, isVisible: true }] } } },
+      },
+    } as unknown as DestinyProfileResponse;
+    const definitions = {
+      def: (table: string, hash: number) => hash === 20
+        ? { plug: { plugCategoryIdentifier: "frames" } }
+        : manifest.def("DestinyInventoryItemDefinition", hash),
+    } as unknown as Manifest;
+    expect(normalizeWeapons(withSockets, definitions)[0].perks).toEqual({
+      columns: [{ current: 20, options: [20] }],
+    });
+  });
+
   test("a weapon that isn't masterworked says nothing, and a bogus tier is dropped", () => {
     const [weapon] = normalizeWeapons(profile(1, 0), manifest);
     expect(weapon.masterworked).toBeUndefined();

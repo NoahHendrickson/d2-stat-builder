@@ -54,12 +54,14 @@ let lastLayoutWidth = 0;
  * itemsPagePlan). Drag a tile onto a slot, a character, or the vault to move it; click it
  * for its details and moves.
  */
-export function ManagerView({
+export const ManagerView = memo(function ManagerView({
   inventory,
   membershipId,
+  refreshedAt,
 }: {
   inventory: ManagerInventory;
   membershipId: string | undefined;
+  refreshedAt: number;
 }) {
   const queryClient = useQueryClient();
   const latest = useLatest(inventory);
@@ -102,13 +104,16 @@ export function ManagerView({
   );
   // Touch can't drag a tile, so its details offer the moves as buttons.
   const touch = useTouchFirst();
-  const plan = itemsPagePlan({
-    phone,
-    layout: view.layout,
-    characterColumns: view.characterColumns,
-    width: layoutWidth,
-    tiles: layout.tiles,
-  });
+  const plan = useMemo(
+    () => itemsPagePlan({
+      phone,
+      layout: view.layout,
+      characterColumns: view.characterColumns,
+      width: layoutWidth,
+      tiles: layout.tiles,
+    }),
+    [phone, view.layout, view.characterColumns, layoutWidth, layout.tiles],
+  );
   // Current character: the one character shown (the last played), and the vault's armor
   // cut to its class. Search counts and acts on just that, with the other characters'
   // gear left out too (they stay as places to move matches to).
@@ -203,7 +208,7 @@ export function ManagerView({
 
   return (
     <ManagerActionsContext.Provider value={actions}>
-      <FarmingRunner inventory={inventory} />
+      <FarmingRunner inventory={inventory} refreshedAt={refreshedAt} />
       <div className="flex flex-col gap-4">
         {/* Pinned over the page as it scrolls (the page's top padding counts toward a sticky
             offset, hence -top-6); filled once there's something under it. */}
@@ -249,7 +254,7 @@ export function ManagerView({
       />
     </ManagerActionsContext.Provider>
   );
-}
+});
 
 /** The characters and the vault, as `plan` lays them out. */
 const PlannedLayout = memo(function PlannedLayout({

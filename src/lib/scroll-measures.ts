@@ -24,10 +24,19 @@ export function createScrollMeasures(
     if (frame === 0) frame = env.requestAnimationFrame(run);
   };
   const onScroll = (e: Event) => {
+    // Already measuring on the next frame: skip target-containment walks on repeat events.
+    if (frame !== 0) return;
     const target = e.target as Node | null;
-    const page = target === (env.document as unknown) || target === (env.window as unknown);
-    if (page || [...measures.keys()].some((el) => target?.contains(el) || el.contains(target))) {
+    if (target === (env.document as unknown) || target === (env.window as unknown)) {
       schedule();
+      return;
+    }
+    if (!target) return;
+    for (const el of measures.keys()) {
+      if (target.contains(el) || el.contains(target)) {
+        schedule();
+        return;
+      }
     }
   };
 

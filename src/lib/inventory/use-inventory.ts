@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
-import type { QueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query";
 import type { DestinyProfileResponse } from "bungie-api-ts/destiny2";
 import { profileKey } from "@/lib/armory/keys";
 import { sessionMembershipId, useProfile } from "@/lib/armory/use-profile";
@@ -10,9 +10,9 @@ import type { Manifest } from "@/lib/manifest/load";
 import { MANIFEST_KEY, manifestStatusOf, useManifestQuery } from "@/lib/manifest/use-manifest";
 import { useStoreValue } from "@/lib/value-store";
 import { deriveInventory, type ManagerInventory } from "./build";
-import { applyLocks, lockOps, settledLocks } from "./lock-queue";
+import { applyLocks, lockOps, settledLocks, type LockOp } from "./lock-queue";
 import { moveOps } from "./move-queue";
-import { applyMoves, settledOps } from "./moves";
+import { applyMoves, settledOps, type MoveOp } from "./moves";
 
 /**
  * How often the manager refetches the profile while it's on screen: items picked up or
@@ -55,6 +55,17 @@ export function peekInventory(
   return account && { inventory: applyMoves(account.base, moveOps.get()), membershipId: account.membershipId };
 }
 
+/** Share unchanged rows after applying the queues. Queue status and timestamps
+ * don't appear in the result, so acknowledgements keep the same view. */
+export function inventoryView(
+  input: { base: ManagerInventory | undefined; moves: readonly MoveOp[]; locks: readonly LockOp[] },
+  previous?: ManagerInventory,
+) {
+  const { base, moves, locks } = input;
+  const next = base && applyLocks(applyMoves(base, moves), locks);
+  return { input, data: replaceEqualDeep(previous, next) };
+}
+
 /**
  * The whole account laid out for the manager: characters, vault, postmaster, and
  * account-wide inventories, with the moves and lock changes still in flight (or not yet
@@ -81,11 +92,11 @@ export function useInventory() {
     if (locks.size > 0) lockOps.set(lockOps.get().filter((o) => !locks.has(o.id)));
   }, [base]);
 
-  const ops = useStoreValue(moveOps);
+  const moves = useStoreValue(moveOps);
   const locks = useStoreValue(lockOps);
-  const data = useMemo(
-    () => (base ? applyLocks(applyMoves(base, ops), locks) : undefined),
-    [base, ops, locks],
-  );
-  return { data, profile, manifestStatus, membershipId };
+  const input = useMemo(() => ({ base, moves, locks }), [base, moves, locks]);
+  const [view, setView] = useState(() => inventoryView(input));
+  // React retries this render before rendering children with the new snapshot.
+  if (view.input !== input) setView(inventoryView(input, view.data));
+  return { data: view.data, profile, manifestStatus, membershipId };
 }

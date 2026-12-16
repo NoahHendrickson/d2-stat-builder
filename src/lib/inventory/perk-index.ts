@@ -8,7 +8,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import { ITEM_TYPE_WEAPON } from "../bungie/item-state";
 import type { InventoryItem } from "./build";
 import { finderPerkColumns, leftColumn, rightColumn } from "./perk-finder";
-import { weaponRoll } from "./weapon-details";
+import { weaponRollHashes } from "./weapon-details";
 
 const NONE: readonly string[] = [];
 /** A weapon's left and right trait columns, each the lower-case perk names it rolled. */
@@ -35,26 +35,37 @@ export const NO_PERKS: PerkLookup = { perks: () => NONE, origins: () => NONE, tr
 
 export function createPerkLookup(profile: DestinyProfileResponse, manifest: Manifest): PerkLookup {
   const cache = new Map<string, ItemPerks>();
+  const names = new Map<number, string>();
+  const nameOf = (hash: number) => {
+    let name = names.get(hash);
+    if (name === undefined) {
+      const def = manifest.def("DestinyInventoryItemDefinition", hash);
+      name = (def?.displayProperties?.name || "Unknown").toLowerCase();
+      names.set(hash, name);
+    }
+    return name;
+  };
   const lookup = (item: InventoryItem): ItemPerks => {
     const id = item.instanceId;
     if (!id) return EMPTY;
     let entry = cache.get(id);
     if (entry) return entry;
     if (item.itemType === ITEM_TYPE_WEAPON) {
-      const roll = weaponRoll(profile, manifest, id);
+      const roll = weaponRollHashes(profile, manifest, id);
       const columns = finderPerkColumns(roll);
-      const names = (i: number) => columns[i]?.options.map((o) => o.name.toLowerCase()) ?? NONE;
-      entry = {
-        perks: [
-          ...(roll.frame ? [roll.frame.name] : []),
-          ...roll.columns.flatMap((c) => c.options.map((o) => o.name)),
-          ...roll.mods.map((m) => m.name),
-        ].map((n) => n.toLowerCase()),
-        origins: roll.columns
-          .filter((c) => c.origin)
-          .flatMap((c) => c.options.map((o) => o.name.toLowerCase())),
-        traits: [names(leftColumn), names(rightColumn)],
-      };
+      const perks = roll.frame ? [nameOf(roll.frame)] : [];
+      const origins: string[] = [];
+      let left = NONE;
+      let right = NONE;
+      for (const column of roll.columns) {
+        const options = column.options.map(nameOf);
+        perks.push(...options);
+        if (column.origin) origins.push(...options);
+        if (column === columns[leftColumn]) left = options;
+        if (column === columns[rightColumn]) right = options;
+      }
+      for (const mod of roll.mods) perks.push(nameOf(mod.hash));
+      entry = { perks, origins, traits: [left, right] };
     } else {
       const perks = (profile.itemComponents?.sockets?.data?.[id]?.sockets ?? []).flatMap((s) => {
         const name = s.plugHash

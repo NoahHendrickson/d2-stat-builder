@@ -290,6 +290,34 @@ export function linesBetween(lines: readonly VaultLine[], from: number, to: numb
   return [start, lo];
 }
 
+/**
+ * Next visible span `[from, to]` for a list of `lines`, reusing `prev` whenever `from`…`to`
+ * selects the exact same mounted line range as `prev`. That keeps offscreen sections and
+ * sections whose mounted slice didn't change from re-rendering on scroll.
+ */
+export function nextVisibleSpan(
+  lines: readonly VaultLine[],
+  prev: readonly [number, number],
+  from: number,
+  to: number,
+): readonly [number, number] {
+  if (prev[0] === from && prev[1] === to) return prev;
+  const [prevStart, prevEnd] = linesBetween(lines, prev[0], prev[1]);
+  const [nextStart, nextEnd] = linesBetween(lines, from, to);
+  if (prevStart === nextStart && prevEnd === nextEnd) return prev;
+  return [from, to];
+}
+
+/** Keep focus and the drag source mounted in DOM order, even outside the visible range. */
+export function mountedLineIndices(start: number, end: number, focusedLine: number, dragLine: number): number[] {
+  const shown: number[] = [];
+  for (let i = start; i < end; i++) shown.push(i);
+  const outside = (line: number) => line >= 0 && (line < start || line >= end);
+  if (outside(focusedLine)) shown.push(focusedLine);
+  if (dragLine !== focusedLine && outside(dragLine)) shown.push(dragLine);
+  return shown.length === end - start ? shown : shown.sort((a, b) => a - b);
+}
+
 /** Index of the line holding the item, or -1. */
 export function lineOfItem(lines: readonly VaultLine[], itemKey: string): number {
   return lines.findIndex(

@@ -58,7 +58,9 @@ export interface PerkFinderColumn {
  * A copy's perk columns by finder column: barrel, magazine, two traits, nothing for the
  * masterwork (a mod, not a perk column), then the origin trait.
  */
-export function finderPerkColumns(roll: WeaponRoll): (PerkColumn | undefined)[] {
+export function finderPerkColumns<T extends Pick<PerkColumn, "origin" | "category">>(
+  roll: { columns: T[] },
+): (T | undefined)[] {
   const perks = roll.columns.filter((c) => !c.origin);
   const components = perks.filter((c) => c.category !== "frames");
   const traits = perks.filter((c) => c.category === "frames");

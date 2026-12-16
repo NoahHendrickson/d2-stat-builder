@@ -1,6 +1,14 @@
 "use client";
 
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Image from "next/image";
 import { ClassGlyph, classGlyphMaxWidth, hasClassGlyph } from "@/components/class-glyph";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,7 +19,7 @@ import {
   GLIMMER_HASH,
 } from "@/lib/armory/masterwork";
 import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
-import { ACCOUNT_ROWS, SLOT_ROWS, groupsForVaultTab, type SlotRow } from "@/lib/inventory/buckets";
+import { ACCOUNT_ROWS, SLOT_ROWS, groupsForVaultTab, type BucketRow, type SlotRow } from "@/lib/inventory/buckets";
 import {
   ASCENDANT_ALLOY_HASH,
   BRIGHT_DUST_HASH,
@@ -28,7 +36,6 @@ import {
   type GroupKey,
   type ItemGroup,
   type VaultTab,
-  type ViewSettings,
 } from "@/lib/inventory/view-settings";
 import {
   GROUP_GAP_X_PX,
@@ -36,15 +43,17 @@ import {
   layoutVault,
   lineOfItem,
   linesBetween,
+  mountedLineIndices,
+  nextVisibleSpan,
   type TileMetrics,
   type VaultBucket,
   type VaultCaptionLine,
   type VaultSection,
   type VaultTileLine,
 } from "@/lib/inventory/vault-layout";
+import { useStoreSelector } from "@/lib/value-store";
 import { cn } from "@/lib/utils";
 import { weaponTypeIcon } from "@/lib/weapons/weapon-type-icon-paths";
-import { useStoreValue } from "@/lib/value-store";
 import { ItemTile } from "./item-tile";
 import { useItemComparator } from "./view-menu";
 import { PINNED_PLATE, dragStore, usePhoneLayout, useTileMetrics } from "./manager-context";
@@ -102,20 +111,22 @@ function markerWidth(groupBy: GroupKey, { items }: ItemGroup, tiles: TileMetrics
   return groupBy === "type" && item.ammoType !== undefined ? tiles.tile : 0;
 }
 
-/**
- * The vault as sections of sorted, grouped buckets, ready to lay out: the tab's gear
- * (one bucket per character slot, keyed by its hash), then (on All) what has no row of
- * its own and the account-wide inventories. On phones every bucket and group is named in
- * text above its tiles, in place of the markers beside them.
- */
-function vaultSections(
-  { vault, account }: ManagerInventory,
-  compare: (a: InventoryItem, b: InventoryItem) => number,
-  { weaponGroup, armorGroup, vaultTab }: ViewSettings,
-  phone: boolean,
-  tiles: TileMetrics,
-): { gear: VaultSection[]; extra: VaultSection[] } {
-  const bucket = (
+/** The active tab determines which gear rows are visible and how each is grouped. */
+function useVaultContent({ vault, account }: ManagerInventory) {
+  const { weaponGroup, armorGroup, vaultTab } = useViewSettings();
+  const compare = useItemComparator();
+  const phone = usePhoneLayout();
+  const tiles = useTileMetrics();
+  const groups = useMemo(
+    () =>
+      groupsForVaultTab(vaultTab).map(({ label, rows }) => {
+        const groupBy: GroupKey = label === "Weapons" ? weaponGroup : label === "Armor" ? armorGroup : "none";
+        return { label, rows, groupBy };
+      }),
+    [vaultTab, weaponGroup, armorGroup],
+  );
+
+  const bucket = useCallback((
     key: string,
     label: string | undefined,
     items: readonly InventoryItem[] | undefined,
@@ -126,50 +137,67 @@ function vaultSections(
     groupBy,
     groups: groupItems([...(items ?? [])].sort(compare), groupBy),
     ...(phone
-      ? // Each group on its own lines under its name.
+      ? // Phones name buckets and groups on lines of their own.
         { stacked: true, markerWidth: () => 0, captions: true }
-      : // No text labels: groups sit side by side, except types, which get a line each.
+      : // Desktop groups sit side by side, except types, which get a line each.
         { stacked: groupBy === "type", markerWidth: (group: ItemGroup) => markerWidth(groupBy, group, tiles) }),
-  });
-  // Weapons and armor each follow their own grouping; the rest isn't grouped.
-  const groupFor = (label: string): GroupKey =>
-    label === "Weapons" ? weaponGroup : label === "Armor" ? armorGroup : "none";
-  // The Weapons and Armor tabs show just that section; All shows every one.
-  const shown = groupsForVaultTab(vaultTab);
-  const gear: VaultSection[] = shown.map((group) => ({
-    heading: group.label,
-    buckets: group.rows.map((row) =>
-      bucket(String(row.hash), row.label, vault[row.hash], groupFor(group.label)),
-    ),
-  }));
-  const extra: VaultSection[] = [];
-  if (vaultTab === "all") {
-    const other = vault[OTHER_BUCKET] ?? [];
-    if (other.length > 0) {
-      extra.push({ heading: "Other", buckets: [bucket("other", undefined, other, "none")] });
+  }), [compare, phone, tiles]);
+
+  const other = vault[OTHER_BUCKET];
+  const extra = useMemo<VaultSection[]>(() => {
+    if (vaultTab !== "all") return [];
+    const sections: VaultSection[] = [];
+    if (other?.length) {
+      sections.push({ heading: "Other", buckets: [bucket("other", undefined, other, "none")] });
     }
-    extra.push({
+    sections.push({
       heading: "Account",
-      buckets: ACCOUNT_ROWS.map((row) =>
-        bucket(`account:${row.hash}`, row.label, account[row.hash], "none"),
+      buckets: ACCOUNT_ROWS.map(
+        (row) => bucket(`account:${row.hash}`, row.label, account[row.hash], "none"),
       ),
     });
-  }
-  return { gear, extra };
+    return sections;
+  }, [account, other, bucket, vaultTab]);
+
+  return { groups, bucket, extra };
 }
 
-function useVaultSections(inventory: ManagerInventory) {
-  const view = useViewSettings();
-  const compare = useItemComparator();
-  const phone = usePhoneLayout();
-  const tiles = useTileMetrics();
-  return useMemo(
-    () => vaultSections(inventory, compare, view, phone, tiles),
-    [inventory, compare, view, phone, tiles],
+/** Aligned slots sort and lay out independently. An unrelated move keeps the same
+ * items array, so this slot and all its lines can skip rendering. */
+const VaultSlot = memo(function VaultSlot({
+  row,
+  items,
+  groupBy,
+  bucket,
+}: {
+  row: BucketRow;
+  items: readonly InventoryItem[] | undefined;
+  groupBy: GroupKey | undefined;
+  bucket: ReturnType<typeof useVaultContent>["bucket"];
+}) {
+  const sections = groupBy === undefined ? [] : [{ buckets: [bucket(String(row.hash), row.label, items, groupBy)] }];
+  return <VaultLines sections={sections} pad={SLOT_PAD_PX} />;
+});
+
+/** A single scrolling list. In the aligned Armor tab the character grid supplies the labels. */
+function VaultList({
+  vault,
+  groups,
+  bucket,
+  extra,
+  flow = false,
+}: ReturnType<typeof useVaultContent> & { vault: ManagerInventory["vault"]; flow?: boolean }) {
+  const gear = useMemo(
+    () =>
+      groups.map(({ label, rows, groupBy }) => ({
+        heading: flow ? undefined : label,
+        buckets: rows.map((row) => bucket(String(row.hash), row.label, vault[row.hash], groupBy)),
+      })),
+    [groups, vault, bucket, flow],
   );
+  const sections = useMemo(() => (flow ? gear : [...gear, ...extra]), [gear, extra, flow]);
+  return <VaultLines sections={sections} pad={flow ? SLOT_PAD_PX : undefined} />;
 }
-
-const NO_SECTIONS: readonly VaultSection[] = [];
 
 /**
  * The legacy layout's vault, as the grid's last column (a subgrid on the characters' rows):
@@ -177,7 +205,7 @@ const NO_SECTIONS: readonly VaultSection[] = [];
  * with that slot on the characters, and last what no character slot holds. The whole
  * column is one drop target.
  */
-export function AlignedVault({
+export const AlignedVault = memo(function AlignedVault({
   inventory,
   headerRows,
   rowSpan,
@@ -199,13 +227,7 @@ export function AlignedVault({
   /** A control beside the vault's tabs. */
   action?: ReactNode;
 }) {
-  const { gear, extra } = useVaultSections(inventory);
-  // Each slot's bucket on its own, without a heading: the row it's on names it.
-  const bySlot = useMemo(
-    () => new Map(gear.flatMap((section) => section.buckets).map((b) => [b.key, [{ buckets: [b] }]])),
-    [gear],
-  );
-  const flowing = useMemo(() => gear.map((section) => ({ buckets: section.buckets })), [gear]);
+  const content = useVaultContent(inventory);
 
   return (
     <DropZone
@@ -225,29 +247,34 @@ export function AlignedVault({
       )}
       {flow ? (
         <div className="min-w-0 pt-5 pb-4" style={{ gridRow: `span ${rows.length + 1}` }}>
-          <VaultLines sections={flowing} pad={SLOT_PAD_PX} />
+          <VaultList vault={inventory.vault} {...content} flow />
         </div>
       ) : (
         <>
           {rows.map(({ row, groupStart }) => (
             <div key={row.hash} className={cn("min-w-0 pb-2", groupStart && "pt-5")}>
-              <VaultLines sections={bySlot.get(String(row.hash)) ?? NO_SECTIONS} pad={SLOT_PAD_PX} />
+              <VaultSlot
+                row={row}
+                items={inventory.vault[row.hash]}
+                groupBy={content.groups.find((group) => group.rows.includes(row))?.groupBy}
+                bucket={content.bucket}
+              />
             </div>
           ))}
           <div className="min-w-0 pb-4">
-            <VaultLines sections={extra} />
+            <VaultLines sections={content.extra} />
           </div>
         </>
       )}
     </DropZone>
   );
-}
+});
 
 /**
  * The vault as one list under section headings; one drop target. `placement` says where
  * it sits, which sets how its header pins.
  */
-export function VaultPane({
+export const VaultPane = memo(function VaultPane({
   inventory,
   placement,
   action,
@@ -257,20 +284,19 @@ export function VaultPane({
   /** A control beside the vault's tabs. */
   action?: ReactNode;
 }) {
-  const { gear, extra } = useVaultSections(inventory);
-  const sections = useMemo(() => [...gear, ...extra], [gear, extra]);
+  const content = useVaultContent(inventory);
 
   return (
     <DropZone to={{ kind: "vault" }} className="flex min-w-0 flex-col">
       <section aria-label="Vault" className="flex flex-col">
         <VaultHeader inventory={inventory} placement={placement} action={action} />
         <div className="flex flex-col pb-4">
-          <VaultLines sections={sections} />
+          <VaultList vault={inventory.vault} {...content} />
         </div>
       </section>
     </DropZone>
   );
-}
+});
 
 /**
  * The vault's nameplate with the currencies beside it, then its tabs (and `action`
@@ -353,18 +379,55 @@ const registerVaultLines = createScrollMeasures();
  * height and the scrollbar its size however little of it is drawn. The inventory itself
  * is untouched: search, totals, and bulk actions still see every item.
  */
-function VaultLines({ sections, pad }: { sections: readonly VaultSection[]; pad?: number }) {
+const VaultLines = memo(function VaultLines({
+  sections,
+  pad,
+}: {
+  sections: readonly VaultSection[];
+  pad?: number;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   /** The stretch of the list to keep mounted, as offsets from its top. */
   const [span, setSpan] = useState<readonly [number, number]>([0, 0]);
   const [focused, setFocused] = useState<string | null>(null);
-  const drag = useStoreValue(dragStore);
   const metrics = useTileMetrics();
   const layout = useMemo(
     () => layoutVault(sections, width, metrics, pad),
     [sections, width, pad, metrics],
   );
+  const layoutRef = useRef(layout);
+
+  // Narrow selector: a character drag touches no vault section, and a vault drag only
+  // re-renders the one section holding the dragged item (so its line stays mounted).
+  const dragLine = useStoreSelector(
+    dragStore,
+    (drag) => drag?.place.kind === "vault" ? lineOfItem(layout.lines, drag.item.key) : -1,
+    -1,
+  );
+
+  const measureSpan = useCallback(() => {
+    const el = ref.current;
+    const { lines } = layoutRef.current;
+    // Until width is known all the aligned sections have zero height. Measuring
+    // their tops then would mount tiles from several offscreen slots for one render.
+    // The layout effect below measures again with the final heights before paint.
+    if (!el || !lines.length) return;
+    const rect = el.getBoundingClientRect();
+    // Hidden along with its view (the router keeps recent views mounted): keep what it had.
+    if (rect.width === 0) return;
+    const from = Math.floor((-rect.top - VAULT_OVERSCAN_PX) / VAULT_STEP_PX) * VAULT_STEP_PX;
+    const to =
+      Math.ceil((window.innerHeight - rect.top + VAULT_OVERSCAN_PX) / VAULT_STEP_PX) * VAULT_STEP_PX;
+    setSpan((prev) => nextVisibleSpan(lines, prev, from, to));
+  }, []);
+
+  // Keep layoutRef current and re-sync the mounted span whenever layout changes (e.g. a
+  // previously offscreen or empty section grew into the viewport).
+  useLayoutEffect(() => {
+    layoutRef.current = layout;
+    measureSpan();
+  }, [layout, measureSpan]);
 
   // Measured before paint (so the first frame already has its tiles), then on anything
   // that moves the list against the viewport. Capture, because scroll events don't
@@ -372,37 +435,29 @@ function VaultLines({ sections, pad }: { sections: readonly VaultSection[]; pad?
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const measure = () => {
+    const measureSize = () => {
       // Hidden along with its view (the router keeps recent views mounted): keep what it had.
       if (el.clientWidth === 0) return;
       setWidth(el.clientWidth);
-      const { top } = el.getBoundingClientRect();
-      const from = Math.floor((-top - VAULT_OVERSCAN_PX) / VAULT_STEP_PX) * VAULT_STEP_PX;
-      const to =
-        Math.ceil((window.innerHeight - top + VAULT_OVERSCAN_PX) / VAULT_STEP_PX) * VAULT_STEP_PX;
-      setSpan((prev) => (prev[0] === from && prev[1] === to ? prev : [from, to]));
+      measureSpan();
     };
-    measure();
-    const resize = new ResizeObserver(measure);
+    measureSize();
+    const resize = new ResizeObserver(measureSize);
     resize.observe(el);
-    const unregister = registerVaultLines(el, measure);
+    const unregister = registerVaultLines(el, measureSpan);
     return () => {
       resize.disconnect();
       unregister();
     };
-  }, []);
+  }, [measureSpan]);
 
   const [start, end] = linesBetween(layout.lines, span[0], span[1]);
   // Two lines stay mounted wherever the list is scrolled: the one last focused (a tile
   // that opened the item panel is its anchor, and a focused tile shouldn't lose focus by
   // scrolling) and the one a drag started on (a removed drag source never gets its dragend).
-  const kept = [
-    focused === null ? -1 : layout.lines.findIndex((line) => line.key === focused),
-    drag ? lineOfItem(layout.lines, drag.item.key) : -1,
-  ].filter((i) => i >= 0 && (i < start || i >= end));
-  const shown = [
-    ...new Set([...kept, ...Array.from({ length: end - start }, (_, i) => start + i)]),
-  ].sort((a, b) => a - b);
+  const focusedLine =
+    focused === null ? -1 : layout.lines.findIndex((line) => line.key === focused);
+  const shown = mountedLineIndices(start, end, focusedLine, dragLine);
 
   return (
     <div
@@ -427,13 +482,13 @@ function VaultLines({ sections, pad }: { sections: readonly VaultSection[]; pad?
       })}
     </div>
   );
-}
+});
 
 /**
  * Phones: a slot's name ("Kinetic") or one of its groups' ("Hand Cannon"), with how many
  * items it holds, on the line above its tiles.
  */
-function VaultCaption({ line }: { line: VaultCaptionLine }) {
+const VaultCaption = memo(function VaultCaption({ line }: { line: VaultCaptionLine }) {
   const Tag = line.level === "bucket" ? "h3" : "p";
   return (
     <Tag
@@ -447,7 +502,7 @@ function VaultCaption({ line }: { line: VaultCaptionLine }) {
       <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{line.count}</span>
     </Tag>
   );
-}
+});
 
 /** One line of vault tiles: a group's (or a few small groups'), each after its marker's column. */
 const VaultLineRow = memo(function VaultLineRow({ line, tiles }: { line: VaultTileLine; tiles: TileMetrics }) {

@@ -4,7 +4,7 @@ import type { Manifest } from "@/lib/manifest/load";
 import {
   addInvestment,
   masterworkPlugStat,
-  weaponPerkColumns,
+  weaponRollHashes,
   weaponRoll,
   weaponStats,
 } from "./weapon-details";
@@ -82,7 +82,8 @@ test("splits a weapon's sockets into frame, perk columns, and mods", () => {
     ["ornament", "Default Ornament"],
   ]);
   // Fast hash-only extractor matches weaponRoll's perk columns exactly.
-  expect(weaponPerkColumns(profile, manifest, "w")).toEqual(
+  const { columns } = weaponRollHashes(profile, manifest, "w");
+  expect(columns.map(({ current, options }) => ({ current, options }))).toEqual(
     roll.columns.map((c) => ({
       current: c.current.hash,
       options: c.options.map((o) => o.hash),

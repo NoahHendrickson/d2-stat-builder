@@ -171,7 +171,7 @@ export const ItemTile = memo(function ItemTile({ item }: { item: InventoryItem }
 });
 
 /** An empty cell, drawn as the game's bracket corners over a faint fill, the same size as a tile. */
-export function EmptyTile() {
+export const EmptyTile = memo(function EmptyTile() {
   const width = useTileMetrics().tile;
   return (
     <span
@@ -188,4 +188,4 @@ export function EmptyTile() {
       }
     />
   );
-}
+});

@@ -103,13 +103,14 @@ export const ManagerSearch = memo(function ManagerSearch({
     () => (profile.data && manifest ? createPerkLookup(profile.data, manifest) : NO_PERKS),
     [profile.data, manifest],
   );
-  const dupes = useMemo(() => dupeHashes(inventory), [inventory]);
+  const dupes = useMemo(() => once(() => dupeHashes(inventory)), [inventory]);
+  const searchPerks = parsed?.ok && parsed.usesPerks ? perks : NO_PERKS;
   const matches = useMemo(
     () =>
       parsed?.ok
-        ? matchItems(inventory, parsed.predicate, { annotations, ...perks, dupes })
+        ? matchItems(inventory, parsed.predicate, { annotations, ...searchPerks, dupes: dupes() })
         : null,
-    [inventory, parsed, annotations, perks, dupes],
+    [inventory, parsed, annotations, searchPerks, dupes],
   );
 
   useEffect(() => {
@@ -127,13 +128,16 @@ export const ManagerSearch = memo(function ManagerSearch({
 
   // What the account holds, for suggestions; perk names are read only once asked for.
   const vocab = useMemo<SearchVocab>(() => {
-    const all: InventoryItem[] = [];
-    forEachItem(inventory, (item) => all.push(item));
-    const instanced = once(() => all.filter((i) => i.instanceId));
+    const all = once(() => {
+      const items: InventoryItem[] = [];
+      forEachItem(inventory, (item) => items.push(item));
+      return items;
+    });
+    const instanced = once(() => all().filter((i) => i.instanceId));
     return {
       types: once(() => vocabList(instanced().map((i) => i.typeName).filter(Boolean))),
-      names: once(() => vocabList(all.map((i) => i.name))),
-      stats: once(() => vocabList(all.flatMap((i) => Object.keys(i.stats ?? {})).filter((s) => s !== "total"))),
+      names: once(() => vocabList(all().map((i) => i.name))),
+      stats: once(() => vocabList(all().flatMap((i) => Object.keys(i.stats ?? {})).filter((s) => s !== "total"))),
       perks: once(() => vocabList(instanced().flatMap((i) => perks.perks(i)))),
       origins: once(() => vocabList(instanced().flatMap((i) => perks.origins(i)))),
     };

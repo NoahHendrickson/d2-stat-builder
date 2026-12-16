@@ -67,3 +67,29 @@ test("keeps a weapon's left and right trait columns apart, without barrel, mods,
   ]);
   expect(lookup.traits({ instanceId: "helmet", itemType: 2 } as InventoryItem)).toEqual([[], []]);
 });
+
+test("search includes mods and only visible, known roll options without reading detail artwork", () => {
+  const defs: Record<number, object> = {
+    ...items,
+    40: {
+      displayProperties: {
+        name: "Backup Mag",
+        get icon() { throw new Error("detail only"); },
+      },
+      plug: { plugCategoryIdentifier: "v400.weapon.mod_magazine" },
+    },
+  };
+  const data = {
+    itemComponents: {
+      sockets: { data: { w: { sockets: [
+        { plugHash: 40 }, { plugHash: 20 }, { plugHash: 30, isVisible: false }, { plugHash: 10 },
+      ] } } },
+      reusablePlugs: { data: { w: { plugs: { 1: [{ plugItemHash: 999 }] } } } },
+    },
+  } as unknown as DestinyProfileResponse;
+  const lookup = createPerkLookup(data, { def: (_: string, hash: number) => defs[hash] } as unknown as Manifest);
+  const weapon = { instanceId: "w", itemType: 3 } as InventoryItem;
+  expect(lookup.perks(weapon)).toEqual(["aggressive frame", "kill clip", "backup mag"]);
+  expect(lookup.origins(weapon)).toEqual([]);
+  expect(lookup.traits(weapon)).toEqual([["kill clip"], []]);
+});

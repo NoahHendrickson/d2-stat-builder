@@ -2,7 +2,7 @@
 
 // A character's nameplates and postmaster, shared by both layouts: the narrow plate atop a
 // character column, the strip across a character row, and the postmaster cell under each.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { PlantIcon } from "@hugeicons/core-free-icons";
@@ -28,12 +28,11 @@ import type { Manifest } from "@/lib/manifest/load";
 import { statIconsFromManifest } from "@/lib/manifest/stat-icons";
 import { useManifestQuery } from "@/lib/manifest/use-manifest";
 import { cn } from "@/lib/utils";
-import { useStoreValue } from "@/lib/value-store";
 import { SetBonusChip } from "@/components/loadouts/loadout-row-details";
 import { DetailCard, DetailSection } from "@/components/detail-card";
 import { ChampionStuns, useEquippedSetBonuses } from "./character-readout";
 import { ItemTile } from "./item-tile";
-import { farmingStore } from "./farming";
+import { farmingStore, useIsFarming } from "./farming";
 import { usePhoneLayout, useTileMetrics } from "./manager-context";
 import { useItemComparator } from "./view-menu";
 
@@ -76,7 +75,7 @@ function emblemColorCss(character: ManagerCharacter): string | undefined {
  * under them the champions its weapons stun and its active set bonuses. The emblem opens
  * the character's menu (farming mode).
  */
-export function CharacterNameplate({
+export const CharacterNameplate = memo(function CharacterNameplate({
   character,
   statIcons,
   manifest,
@@ -89,7 +88,7 @@ export function CharacterNameplate({
 }) {
   const bonuses = useEquippedSetBonuses(character.equipped, manifest);
   const [imgFailed, setImgFailed] = useState(false);
-  const farming = useStoreValue(farmingStore) === character.id;
+  const farming = useIsFarming(character.id);
   const name = CLASS_NAMES[character.classType] ?? "Guardian";
   const race = RACE_NAMES[character.raceType];
   const fallbackColor = emblemColorCss(character);
@@ -154,7 +153,7 @@ export function CharacterNameplate({
       </div>
     </div>
   );
-}
+});
 
 /** Cached dominant tint per emblem icon URL so switching layouts/routes doesn't re-decode canvas pixels. */
 const emblemTintCache = new Map<string, string>();
@@ -167,7 +166,7 @@ const emblemTintCache = new Map<string, string>();
  * along the bottom and a white bar closing the end. The icon and name open the character's
  * menu (`readout` can hold its own tooltips, which can't sit inside a button).
  */
-export function CharacterStrip({
+export const CharacterStrip = memo(function CharacterStrip({
   character,
   readout,
 }: {
@@ -176,7 +175,7 @@ export function CharacterStrip({
 }) {
   const [iconFailed, setIconFailed] = useState(false);
   const [tint, setTint] = useState<{ src: string; color: string }>();
-  const farming = useStoreValue(farmingStore) === character.id;
+  const farming = useIsFarming(character.id);
   const name = CLASS_NAMES[character.classType] ?? "Guardian";
   const race = RACE_NAMES[character.raceType];
   const fallbackColor = emblemColorCss(character);
@@ -260,7 +259,7 @@ export function CharacterStrip({
       <span aria-hidden className="h-full w-1 shrink-0 bg-white" />
     </div>
   );
-}
+});
 
 function FarmingMark() {
   return (
@@ -321,7 +320,7 @@ function CharacterStats({
  * legacy columns), it's framed like the weapon details' cards, the count at the header's
  * right and the tiles under its rule.
  */
-export function PostmasterCell({
+export const PostmasterCell = memo(function PostmasterCell({
   items,
   capacity,
   card = false,
@@ -385,4 +384,4 @@ export function PostmasterCell({
       {grid}
     </div>
   );
-}
+});

@@ -7,6 +7,8 @@ import {
   layoutVault,
   lineOfItem,
   linesBetween,
+  mountedLineIndices,
+  nextVisibleSpan,
   DESKTOP_TILE_METRICS,
   phoneTileMetrics,
   type VaultBucket,
@@ -159,6 +161,35 @@ test("linesBetween finds the lines overlapping a stretch of the list", () => {
   expect(linesBetween(lines, -100, 1e6)).toEqual([0, lines.length]);
 });
 
+test("nextVisibleSpan keeps the previous span when the mounted line slice is unchanged", () => {
+  const { lines } = layoutVault([{ heading: "Weapons", buckets: [bucket([group("a", 12)])] }], 332, DESKTOP_TILE_METRICS);
+  // heading 0–40, then 3 tile lines covering 40–304.
+  const below: readonly [number, number] = [-1000, -400];
+  expect(nextVisibleSpan(lines, below, -800, -200)).toBe(below);
+  expect(nextVisibleSpan(lines, below, -600, 0)).toBe(below);
+
+  // Entering the list mounts lines -> returns the new span.
+  const entering = nextVisibleSpan(lines, below, -400, 200);
+  expect(entering).toEqual([-400, 200]);
+
+  // All 4 lines visible across multiple scroll steps -> reuses the exact tuple.
+  const allVisible = nextVisibleSpan(lines, entering, -200, 400);
+  expect(allVisible).toEqual([-200, 400]);
+  expect(nextVisibleSpan(lines, allVisible, -100, 500)).toBe(allVisible);
+  expect(nextVisibleSpan(lines, allVisible, 0, 600)).toBe(allVisible);
+
+  // Scrolled completely past the bottom -> transitions once, then stays stable.
+  const above = nextVisibleSpan(lines, allVisible, 400, 1000);
+  expect(above).toEqual([400, 1000]);
+  expect(nextVisibleSpan(lines, above, 600, 1200)).toBe(above);
+  expect(nextVisibleSpan(lines, above, 1000, 1600)).toBe(above);
+
+  // Wait for real section heights before deciding which tiles to mount.
+  const initial: readonly [number, number] = [0, 0];
+  expect(nextVisibleSpan([], initial, -400, 1200)).toBe(initial);
+  expect(nextVisibleSpan(lines, initial, -400, 1200)).toEqual([-400, 1200]);
+});
+
 test("lineOfItem finds the line an item is on", () => {
   const { lines } = layoutVault([{ heading: "Weapons", buckets: [bucket([group("a", 12)])] }], 332, DESKTOP_TILE_METRICS);
   expect(lineOfItem(lines, "a0")).toBe(1);
@@ -229,4 +260,13 @@ test("on phones, a bucket with nothing to name keeps its padding", () => {
   );
   expect(lines.map((line) => line.kind)).toEqual(["heading", "tiles"]);
   expect((lines[1] as VaultTileLine).padTop).toBe(4);
+});
+
+test("mounted rows keep focus and drag anchors once each, in order, even with no visible rows", () => {
+  expect(mountedLineIndices(3, 6, -1, -1)).toEqual([3, 4, 5]);
+  expect(mountedLineIndices(3, 6, 4, 4)).toEqual([3, 4, 5]);
+  expect(mountedLineIndices(3, 6, 8, 2)).toEqual([2, 3, 4, 5, 8]);
+  expect(mountedLineIndices(3, 6, 1, 1)).toEqual([1, 3, 4, 5]);
+  expect(mountedLineIndices(3, 6, 2, 0)).toEqual([0, 2, 3, 4, 5]);
+  expect(mountedLineIndices(0, 0, 3, 0)).toEqual([0, 3]);
 });

@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { CRAFT_FILL, CRAFT_GLYPHS } from "@/components/craft-glyph-paths";
+import { noopSubscribe } from "@/lib/value-store";
 import { createIdleQueue } from "@/lib/when-idle";
 
 /** Baked raster size for TierPips (2× of the 96-unit Bungie icon grid) for crisp Retina tiles. */
@@ -187,7 +188,6 @@ function createOverlayStore(
   const listeners = new Map<string, Set<() => void>>();
   const subscribers = new Map<string, (onStoreChange: () => void) => () => void>();
   const inFlight = new Set<string>();
-  const noopSubscribe = () => () => {};
   const emptySnapshot = () => undefined;
 
   const notify = (key: string) => {
@@ -218,6 +218,7 @@ function createOverlayStore(
         inFlight.delete(key);
         evictIfNeeded();
         notify(key);
+        if (!maxEntries) subscribers.delete(key);
       });
   };
 
@@ -244,8 +245,11 @@ function createOverlayStore(
 
   return {
     useValue(key: string | null): string | undefined {
+      // Unbounded stores never evict: once baked, the entry is immutable so mounting or
+      // unmounting tiles during scroll needs no listener registration.
+      const settled = key !== null && !maxEntries && cache.has(key);
       return useSyncExternalStore(
-        key === null ? noopSubscribe : getSubscriber(key),
+        key === null || settled ? noopSubscribe : getSubscriber(key),
         () => (key === null ? undefined : (cache.get(key) ?? undefined)),
         emptySnapshot,
       );
