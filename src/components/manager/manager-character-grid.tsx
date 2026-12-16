@@ -3,21 +3,16 @@
 import { memo, useMemo, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CLASS_NAMES, type StatIconMap } from "@/lib/armory/stats";
-import { SLOT_ROWS, slotRowsForVaultTab, type BucketRow, type SlotRow } from "@/lib/inventory/buckets";
+import { SLOT_ROWS, slotRowsForVaultTab, type SlotRow } from "@/lib/inventory/buckets";
 import type { ItemsPagePlan } from "@/lib/inventory/items-page-plan";
 import { useVaultTab } from "@/lib/inventory/view-settings";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "@/lib/inventory/build";
-import { CHARACTER_SLOTS } from "@/lib/inventory/moves";
 import type { Manifest } from "@/lib/manifest/load";
 import { cn } from "@/lib/utils";
-import { EmptyTile, ItemTile } from "./item-tile";
+import { useStoreSelector } from "@/lib/value-store";
+import { SlotCells } from "./slot-cells";
 import { CharacterNameplate, PostmasterCell, useCharacterSetup } from "./character-plate";
-import {
-  dragStore,
-  usePhoneLayout,
-  usePinnedPlateClass,
-  useTileMetrics,
-} from "./manager-context";
+import { dragStore, usePhoneLayout, usePinnedPlateClass } from "./manager-context";
 import { DropZone, useDropTarget } from "./manager-drop-zone";
 import { AlignedVault } from "./manager-vault";
 
@@ -26,10 +21,10 @@ const VAULT_TAB = "vault";
 
 /**
  * Every character side by side (`all`); one at a time under a tab strip, starting on the
- * one played last (`tabs`); or just the one played last, with no tabs (`current`). Hidden
- * characters stay mounted, so a drag that started on one still ends when a tab switches
- * away from it. When `aligned`, the vault
- * is one more column on the same rows, so each of its slots starts level with that slot
+ * one played last (`tabs`); or just the one played last, with no tabs (`current`). Tabs
+ * keep all characters mounted. Current keeps only the active drag source hidden if a
+ * refresh changes the character being shown, so its tile can still receive dragend.
+ * When `aligned`, the vault shares the grid, so each slot starts level with that slot
  * on the characters, and a row is as tall as the taller of the two.
  */
 export function InventoryGrid({
@@ -71,11 +66,18 @@ export function InventoryGrid({
     () => (currentOnly && aligned ? slotRowsForVaultTab(vaultTab) : SLOT_ROWS),
     [currentOnly, aligned, vaultTab],
   );
-  // In "current" mode there are no character tabs, so only the current character is ever reachable.
-  const renderedCharacters = useMemo(
-    () => (currentOnly && shown ? [shown] : characters),
-    [currentOnly, shown, characters],
+  // A drag from the visible character or its postmaster needn't re-render this grid.
+  const hiddenSourceId = useStoreSelector(
+    currentOnly ? dragStore : null,
+    (drag) => {
+      const place = drag?.place;
+      return place && "characterId" in place && place.characterId !== shown?.id ? place.characterId : null;
+    },
+    null,
   );
+  const renderedCharacters = currentOnly
+    ? characters.filter((c) => c === shown || c.id === hiddenSourceId)
+    : characters;
   // The Armor tab beside every slot: the vault's armor runs from the top, past the weapon
   // slots (a drop anywhere on a character sends it there), not down level with the armor.
   const flowVault = aligned && vaultTab === "armor" && !currentOnly;
@@ -221,14 +223,13 @@ const CharacterColumn = memo(function CharacterColumn({
         owner={owner}
       />
       {/* Weapons, armor, general: no headings, just a wider gap before each group. */}
-      {rows.map(({ row, groupStart }) => (
-        <CharacterCell
-          key={row.hash}
+      {rows.map((slot) => (
+        <SlotCells
+          key={slot.row.hash}
           characterId={character.id}
-          equipped={character.equipped[row.hash]}
-          unsorted={character.inventory[row.hash]}
-          row={row}
-          groupStart={groupStart}
+          equipped={character.equipped[slot.row.hash]}
+          unsorted={character.inventory[slot.row.hash]}
+          slot={slot}
           compare={compare}
         />
       ))}
@@ -268,66 +269,3 @@ function CharacterTab({ character, onPick }: { character: ManagerCharacter; onPi
     </TabsTrigger>
   );
 }
-
-/**
- * One slot for one character: the equipped item (drop here to equip), then a 3×3 grid
- * of the rest (drop here to send it to this character).
- */
-const CharacterCell = memo(function CharacterCell({
-  characterId,
-  equipped,
-  unsorted,
-  row,
-  groupStart,
-  compare,
-}: {
-  characterId: string;
-  equipped: InventoryItem | undefined;
-  unsorted: readonly InventoryItem[] | undefined;
-  row: BucketRow;
-  /** First row of weapons / armor / general: set apart from the group above. */
-  groupStart: boolean;
-  compare: (a: InventoryItem, b: InventoryItem) => number;
-}) {
-  const items = useMemo(() => [...(unsorted ?? [])].sort(compare), [unsorted, compare]);
-  const empty = Math.max(0, CHARACTER_SLOTS - items.length);
-  // Phones: the rest of the slot in as many columns as fill the width (two rows, not three),
-  // a double gap after the equipped tile, and no drop padding (touch doesn't drag).
-  const phone = usePhoneLayout();
-  const tiles = useTileMetrics();
-
-  return (
-    // Tiles keep to the top: an aligned row grows with the vault's slot beside it.
-    <div
-      // Wider screens: the 3×3 grid keeps to the column's right edge, level with the
-      // postmaster card's when that widens the column past the slot.
-      className={cn("flex items-start", !phone && "justify-between", groupStart && "pt-5")}
-      style={{ columnGap: phone ? tiles.gap * 2 : tiles.gap, paddingBottom: tiles.gap }}
-      aria-label={row.label}
-    >
-      <DropZone
-        to={{ kind: "character", characterId, equipped: true }}
-        bucket={row.hash}
-        className={cn("self-start p-1", phone && "p-0")}
-      >
-        {equipped ? <ItemTile item={equipped} /> : <EmptyTile />}
-      </DropZone>
-      <DropZone
-        to={{ kind: "character", characterId }}
-        bucket={row.hash}
-        className={cn("grid content-start p-1", phone && "p-0")}
-        style={{
-          gridTemplateColumns: `repeat(${phone ? tiles.cols - 1 : 3}, ${tiles.tile}px)`,
-          gap: tiles.gap,
-        }}
-      >
-        {items.map((item) => (
-          <ItemTile key={item.key} item={item} />
-        ))}
-        {Array.from({ length: empty }, (_, i) => (
-          <EmptyTile key={i} />
-        ))}
-      </DropZone>
-    </div>
-  );
-});

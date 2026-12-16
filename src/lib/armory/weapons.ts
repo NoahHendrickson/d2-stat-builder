@@ -7,7 +7,7 @@ import type { DestinyItemComponent, DestinyProfileResponse } from "bungie-api-ts
 import { POSTMASTER_BUCKET } from "../bungie/constants";
 import { ITEM_STATE_LOCKED, ITEM_STATE_MASTERWORK, NOT_TRANSFERRABLE } from "../bungie/item-state";
 import type { Manifest } from "../manifest/load";
-import { weaponPerkColumns } from "../inventory/weapon-details";
+import { weaponRollHashes } from "../inventory/weapon-details";
 import { itemWatermark, type ArmorLocation } from "./normalize";
 import { TIER_EXOTIC, WEAPON_BUCKETS, type WeaponSlot } from "./stats";
 
@@ -88,9 +88,11 @@ export function normalizeWeapons(
       const power = instance?.primaryStat?.value;
       const gearTier = instance?.gearTier;
       const watermark = itemWatermark(def, item.versionNumber);
-      const columns = weaponPerkColumns(profile, manifest, item.itemInstanceId);
-      const perks: WeaponPerks | undefined =
-        columns.length > 0 ? { columns } : undefined;
+      const { columns } = weaponRollHashes(profile, manifest, item.itemInstanceId);
+      // Persist only plug hashes in the cached armory.
+      const perks: WeaponPerks | undefined = columns.length
+        ? { columns: columns.map(({ current, options }) => ({ current, options })) }
+        : undefined;
       weapons.push({
         instanceId: item.itemInstanceId,
         itemHash: item.itemHash,

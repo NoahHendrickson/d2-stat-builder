@@ -17,7 +17,6 @@ import {
   type BucketRow,
 } from "@/lib/inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "@/lib/inventory/build";
-import { CHARACTER_SLOTS } from "@/lib/inventory/moves";
 import {
   ROW_COLUMN_GAP_PX,
   ROW_INVENTORY_COLUMNS,
@@ -31,7 +30,7 @@ import { ABILITY_LABELS } from "@/lib/dim/subclasses";
 import type { Manifest } from "@/lib/manifest/load";
 import { ManifestIcon, PlugIcon } from "@/components/loadouts/loadout-icons";
 import { ClassGlyph } from "@/components/class-glyph";
-import { EmptyTile, ItemTile } from "./item-tile";
+import { SlotCells, type GridSlot } from "./slot-cells";
 import { CharacterStrip, PostmasterCell, useCharacterSetup } from "./character-plate";
 import { ChampionStuns, useEquippedSetBonuses } from "./character-readout";
 import { DropZone } from "./manager-drop-zone";
@@ -75,7 +74,7 @@ export const CharacterRows = memo(function CharacterRows({ inventory }: { invent
 });
 
 /** Each slot's grid line and side: the game's, with the Sparrow and Ship on a line of their own. */
-const SLOT_PLACES: { row: BucketRow; line: number; side: "left" | "right" }[] = [
+const SLOT_PLACES: GridSlot[] = [
   // The subclass takes the left of line 1.
   ...WEAPON_ROWS.map((row, i) => ({ row, line: i + 2, side: "left" as const })),
   { row: GHOST_ROW, line: WEAPON_ROWS.length + 2, side: "left" },
@@ -148,15 +147,13 @@ const CharacterRow = memo(function CharacterRow({
               classType={character.classType}
               manifest={manifest}
             />
-            {SLOT_PLACES.map(({ row, line, side }) => (
-              <Slot
-                key={row.hash}
+            {SLOT_PLACES.map((slot) => (
+              <SlotCells
+                key={slot.row.hash}
                 characterId={character.id}
-                equipped={character.equipped[row.hash]}
-                unsorted={character.inventory[row.hash]}
-                row={row}
-                line={line}
-                side={side}
+                equipped={character.equipped[slot.row.hash]}
+                unsorted={character.inventory[slot.row.hash]}
+                slot={slot}
                 compare={compare}
               />
             ))}
@@ -314,69 +311,6 @@ const SubclassSlot = memo(function SubclassSlot({
           />
         )}
       </div>
-    </>
-  );
-});
-
-/**
- * One slot on one grid line: the equipped item (drop here to equip) and the rest of the
- * slot (drop here to send it to this character), on the side away from the middle. The
- * left side's items run right to left, so the first one sits next to the equipped item.
- */
-const Slot = memo(function Slot({
-  characterId,
-  equipped,
-  unsorted,
-  row,
-  line,
-  side,
-  compare,
-}: {
-  characterId: string;
-  equipped: InventoryItem | undefined;
-  unsorted: readonly InventoryItem[] | undefined;
-  row: BucketRow;
-  /** The grid line it sits on (1–6). */
-  line: number;
-  side: "left" | "right";
-  compare: (a: InventoryItem, b: InventoryItem) => number;
-}) {
-  const items = useMemo(() => [...(unsorted ?? [])].sort(compare), [unsorted, compare]);
-  const empty = Math.max(0, CHARACTER_SLOTS - items.length);
-  const left = side === "left";
-  const tiles = useTileMetrics();
-
-  return (
-    <>
-      <DropZone
-        to={{ kind: "character", characterId, equipped: true }}
-        bucket={row.hash}
-        label={`${row.label}, equipped`}
-        className="self-start p-1"
-        style={{ gridRow: line, gridColumn: left ? 2 : 4 }}
-      >
-        {equipped ? <ItemTile item={equipped} /> : <EmptyTile />}
-      </DropZone>
-      <DropZone
-        to={{ kind: "character", characterId }}
-        bucket={row.hash}
-        label={row.label}
-        className="grid content-start self-start p-1 *:[direction:ltr]"
-        style={{
-          gridRow: line,
-          gridColumn: left ? 1 : 5,
-          gridTemplateColumns: `repeat(${ROW_INVENTORY_COLUMNS}, ${tiles.tile}px)`,
-          gap: tiles.gap,
-          direction: left ? "rtl" : undefined,
-        }}
-      >
-        {items.map((item) => (
-          <ItemTile key={item.key} item={item} />
-        ))}
-        {Array.from({ length: empty }, (_, i) => (
-          <EmptyTile key={i} />
-        ))}
-      </DropZone>
     </>
   );
 });

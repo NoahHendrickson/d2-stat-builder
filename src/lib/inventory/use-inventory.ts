@@ -10,9 +10,9 @@ import type { Manifest } from "@/lib/manifest/load";
 import { MANIFEST_KEY, manifestStatusOf, useManifestQuery } from "@/lib/manifest/use-manifest";
 import { useStoreValue } from "@/lib/value-store";
 import { deriveInventory, type ManagerInventory } from "./build";
-import { applyLocks, lockOps, sameLockTargets, settledLocks, type LockOp } from "./lock-queue";
+import { applyLocks, lockOps, settledLocks, type LockOp } from "./lock-queue";
 import { moveOps } from "./move-queue";
-import { applyMoves, sameMoveTargets, settledOps, type MoveOp } from "./moves";
+import { applyMoves, settledOps, type MoveOp } from "./moves";
 
 /**
  * How often the manager refetches the profile while it's on screen: items picked up or
@@ -55,42 +55,15 @@ export function peekInventory(
   return account && { inventory: applyMoves(account.base, moveOps.get()), membershipId: account.membershipId };
 }
 
-/**
- * Keep a single snapshot per mounted page. Compare only the small inventory projection
- * on a new profile, so unchanged rows and tiles keep their props. The raw base still
- * drives settlement on every refresh, even if the inventory looks identical.
- */
-export function createInventoryView() {
-  let previous: {
-    raw: ManagerInventory;
-    base: ManagerInventory;
-    moves: readonly MoveOp[];
-    locks: readonly LockOp[];
-    data: ManagerInventory;
-  } | undefined;
-
-  return (raw: ManagerInventory | undefined, moves: readonly MoveOp[], locks: readonly LockOp[]) => {
-    if (!raw) {
-      previous = undefined;
-      return undefined;
-    }
-    const prev = previous;
-    const base = raw === prev?.raw ? prev.base : replaceEqualDeep(prev?.base, raw);
-    // Acknowledging a move or lock only changes its status and timestamp. A move
-    // that landed somewhere else, a rollback, or a new request must still apply.
-    if (
-      prev &&
-      base === prev.base &&
-      sameMoveTargets(moves, prev.moves) &&
-      sameLockTargets(locks, prev.locks)
-    ) {
-      previous = { ...prev, raw, moves, locks };
-      return prev.data;
-    }
-    const data = applyLocks(applyMoves(base, moves), locks);
-    previous = { raw, base, moves, locks, data };
-    return data;
-  };
+/** Share unchanged rows after applying the queues. Queue status and timestamps
+ * don't appear in the result, so acknowledgements keep the same view. */
+export function inventoryView(
+  input: { base: ManagerInventory | undefined; moves: readonly MoveOp[]; locks: readonly LockOp[] },
+  previous?: ManagerInventory,
+) {
+  const { base, moves, locks } = input;
+  const next = base && applyLocks(applyMoves(base, moves), locks);
+  return { input, data: replaceEqualDeep(previous, next) };
 }
 
 /**
@@ -119,9 +92,11 @@ export function useInventory() {
     if (locks.size > 0) lockOps.set(lockOps.get().filter((o) => !locks.has(o.id)));
   }, [base]);
 
-  const ops = useStoreValue(moveOps);
+  const moves = useStoreValue(moveOps);
   const locks = useStoreValue(lockOps);
-  const [selectInventory] = useState(createInventoryView);
-  const data = useMemo(() => selectInventory(base, ops, locks), [selectInventory, base, ops, locks]);
-  return { data, profile, manifestStatus, membershipId };
+  const input = useMemo(() => ({ base, moves, locks }), [base, moves, locks]);
+  const [view, setView] = useState(() => inventoryView(input));
+  // React retries this render before rendering children with the new snapshot.
+  if (view.input !== input) setView(inventoryView(input, view.data));
+  return { data: view.data, profile, manifestStatus, membershipId };
 }

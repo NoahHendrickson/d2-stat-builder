@@ -26,11 +26,6 @@ let nextId = 1;
 let queue: Promise<void> = Promise.resolve();
 let inFlight = 0;
 
-/** Only fields that affect applyLocks matter when a queue entry is acknowledged. */
-export function sameLockTargets(a: readonly LockOp[], b: readonly LockOp[]): boolean {
-  return a.length === b.length && a.every((op, i) => op.instanceId === b[i].instanceId && op.locked === b[i].locked);
-}
-
 /** The inventory with each op's lock state applied (the latest op per item wins). */
 export function applyLocks(inv: ManagerInventory, ops: readonly LockOp[]): ManagerInventory {
   if (ops.length === 0) return inv;

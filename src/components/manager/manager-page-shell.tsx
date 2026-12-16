@@ -29,7 +29,7 @@ export function ManagerPageShell() {
       onScroll={(e) => e.currentTarget.toggleAttribute("data-scrolled", e.currentTarget.scrollTop > 0)}
     >
       {data ? (
-        <ManagerView inventory={data} membershipId={membershipId} />
+        <ManagerView inventory={data} membershipId={membershipId} refreshedAt={profile.dataUpdatedAt} />
       ) : (
         <p className="text-muted-foreground text-sm" aria-busy={!profile.isError}>
           {status}

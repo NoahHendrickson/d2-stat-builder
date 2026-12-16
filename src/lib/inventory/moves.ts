@@ -149,11 +149,6 @@ export function moveProblem(
   return null;
 }
 
-/** Only fields that affect applyMoves matter when a queue entry is acknowledged. */
-export function sameMoveTargets(a: readonly MoveOp[], b: readonly MoveOp[]): boolean {
-  return a.length === b.length && a.every((op, i) => op.itemKey === b[i].itemKey && op.to === b[i].to);
-}
-
 /**
  * The inventory with `ops` applied, in order. Every op is "put this item there", so
  * applying one the profile already reflects changes nothing; ops for items that no
@@ -168,11 +163,7 @@ export function applyMoves(
   // doesn't invalidate every sorted bucket in the vault.
   const next: ManagerInventory = {
     ...inv,
-    characters: inv.characters.map((c) => ({
-      ...c,
-      equipped: { ...c.equipped },
-      inventory: { ...c.inventory },
-    })),
+    characters: [...inv.characters],
     vault: { ...inv.vault },
     account: { ...inv.account },
   };
@@ -206,11 +197,19 @@ function remove(inv: ManagerInventory, item: InventoryItem, place: Place) {
     return;
   }
   if (place.kind === "account") return;
-  const c = inv.characters.find((ch) => ch.id === place.characterId);
+  const index = inv.characters.findIndex((ch) => ch.id === place.characterId);
+  const c = inv.characters[index];
   if (!c) return;
-  if (place.kind === "postmaster") c.postmaster = without(c.postmaster);
-  else if (place.equipped) delete c.equipped[item.bucketHash];
-  else c.inventory[item.bucketHash] = without(c.inventory[item.bucketHash]);
+  const bucket = item.bucketHash;
+  if (place.kind === "postmaster") {
+    inv.characters[index] = { ...c, postmaster: without(c.postmaster) };
+  } else if (place.equipped) {
+    const equipped = { ...c.equipped };
+    delete equipped[bucket];
+    inv.characters[index] = { ...c, equipped };
+  } else {
+    inv.characters[index] = { ...c, inventory: { ...c.inventory, [bucket]: without(c.inventory[bucket]) } };
+  }
 }
 
 function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Landing) {
@@ -220,7 +219,8 @@ function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Lan
     inv.vaultCount++;
     return;
   }
-  const c = inv.characters.find((ch) => ch.id === to.characterId);
+  const index = inv.characters.findIndex((ch) => ch.id === to.characterId);
+  const c = inv.characters[index];
   if (!c) return;
   // Pulled consumables and mods land in the account-wide inventories.
   if (from.kind === "postmaster" && ACCOUNT_BUCKETS.has(item.bucketHash)) {
@@ -229,8 +229,11 @@ function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Lan
   }
   const bucket = item.bucketHash;
   const added = to.equipped ? c.equipped[bucket] : item;
-  if (to.equipped) c.equipped[bucket] = item;
-  if (added) c.inventory[bucket] = [...(c.inventory[bucket] ?? []), added].sort(compareItems);
+  const equipped = to.equipped ? { ...c.equipped, [bucket]: item } : c.equipped;
+  const inventory = added
+    ? { ...c.inventory, [bucket]: [...(c.inventory[bucket] ?? []), added].sort(compareItems) }
+    : c.inventory;
+  inv.characters[index] = { ...c, equipped, inventory };
 }
 
 /** Already on that character (equipped or not) or in the vault. */

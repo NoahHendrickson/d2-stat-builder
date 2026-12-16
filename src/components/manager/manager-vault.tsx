@@ -19,7 +19,7 @@ import {
   GLIMMER_HASH,
 } from "@/lib/armory/masterwork";
 import { BUNGIE_IMAGE_BASE } from "@/lib/bungie/constants";
-import { ACCOUNT_ROWS, SLOT_ROWS, groupsForVaultTab, type SlotRow } from "@/lib/inventory/buckets";
+import { ACCOUNT_ROWS, SLOT_ROWS, groupsForVaultTab, type BucketRow, type SlotRow } from "@/lib/inventory/buckets";
 import {
   ASCENDANT_ALLOY_HASH,
   BRIGHT_DUST_HASH,
@@ -111,116 +111,93 @@ function markerWidth(groupBy: GroupKey, { items }: ItemGroup, tiles: TileMetrics
   return groupBy === "type" && item.ammoType !== undefined ? tiles.tile : 0;
 }
 
-function makeVaultBucket(
-  key: string,
-  label: string | undefined,
-  groupBy: GroupKey,
-  groups: readonly ItemGroup[],
-  phone: boolean,
-  tiles: TileMetrics,
-): VaultBucket {
-  return {
-    key,
-    label,
-    groupBy,
-    groups,
-    ...(phone
-      ? // Each group on its own lines under its name.
-        { stacked: true, markerWidth: () => 0, captions: true }
-      : // No text labels: groups sit side by side, except types, which get a line each.
-        {
-          stacked: groupBy === "type",
-          markerWidth: (group: ItemGroup) => markerWidth(groupBy, group, tiles),
-        }),
-  };
-}
-
-/** One entry per slot for this mounted vault. Unchanged slots keep their section
- * references so their VaultLines skip layout when another item moves. */
-function createVaultBuckets(
-  compare: (a: InventoryItem, b: InventoryItem) => number,
-  phone: boolean,
-  tiles: TileMetrics,
-) {
-  const cache = new Map<string, {
-    items: readonly InventoryItem[] | undefined;
-    bucket: VaultBucket;
-    singleSection: readonly VaultSection[];
-  }>();
-
-  return (key: string, label: string | undefined, items: readonly InventoryItem[] | undefined, groupBy: GroupKey) => {
-    const prev = cache.get(key);
-    if (prev && prev.items === items && prev.bucket.groupBy === groupBy) return prev;
-
-    const groups = groupItems([...(items ?? [])].sort(compare), groupBy);
-    const bucket = makeVaultBucket(key, label, groupBy, groups, phone, tiles);
-    const next = { items, bucket, singleSection: [{ buckets: [bucket] }] };
-    cache.set(key, next);
-    return next;
-  };
-}
-
-/**
- * The vault as sections of sorted, grouped buckets, ready to lay out: the tab's gear
- * (one bucket per character slot, keyed by its hash), then (on All) what has no row of
- * its own and the account-wide inventories. On phones every bucket and group is named in
- * text above its tiles, in place of the markers beside them.
- */
-function useVaultSections(
-  vault: ManagerInventory["vault"],
-  account: ManagerInventory["account"],
-) {
+/** The active tab determines which gear rows are visible and how each is grouped. */
+function useVaultContent({ vault, account }: ManagerInventory) {
   const { weaponGroup, armorGroup, vaultTab } = useViewSettings();
   const compare = useItemComparator();
   const phone = usePhoneLayout();
   const tiles = useTileMetrics();
-  const getBucket = useMemo(() => createVaultBuckets(compare, phone, tiles), [compare, phone, tiles]);
+  const groups = useMemo(
+    () =>
+      groupsForVaultTab(vaultTab).map(({ label, rows }) => {
+        const groupBy: GroupKey = label === "Weapons" ? weaponGroup : label === "Armor" ? armorGroup : "none";
+        return { label, rows, groupBy };
+      }),
+    [vaultTab, weaponGroup, armorGroup],
+  );
+
+  const bucket = useCallback((
+    key: string,
+    label: string | undefined,
+    items: readonly InventoryItem[] | undefined,
+    groupBy: GroupKey,
+  ): VaultBucket => ({
+    key,
+    label,
+    groupBy,
+    groups: groupItems([...(items ?? [])].sort(compare), groupBy),
+    ...(phone
+      ? // Phones name buckets and groups on lines of their own.
+        { stacked: true, markerWidth: () => 0, captions: true }
+      : // Desktop groups sit side by side, except types, which get a line each.
+        { stacked: groupBy === "type", markerWidth: (group: ItemGroup) => markerWidth(groupBy, group, tiles) }),
+  }), [compare, phone, tiles]);
+
   const other = vault[OTHER_BUCKET];
-
-  const { gear, bySlot } = useMemo(() => {
-    // Weapons and armor each follow their own grouping; the rest isn't grouped.
-    const groupFor = (label: string): GroupKey =>
-      label === "Weapons" ? weaponGroup : label === "Armor" ? armorGroup : "none";
-    // The Weapons and Armor tabs show just that section; All shows every one.
-    const shown = groupsForVaultTab(vaultTab);
+  const extra = useMemo<VaultSection[]>(() => {
+    if (vaultTab !== "all") return [];
     const sections: VaultSection[] = [];
-    const slotMap = new Map<string, readonly VaultSection[]>();
-    for (const group of shown) {
-      const groupBy = groupFor(group.label);
-      const buckets: VaultBucket[] = [];
-      for (const row of group.rows) {
-        const key = String(row.hash);
-        const cached = getBucket(key, row.label, vault[row.hash], groupBy);
-        buckets.push(cached.bucket);
-        slotMap.set(key, cached.singleSection);
-      }
-      sections.push({ heading: group.label, buckets });
-    }
-    return { gear: sections, bySlot: slotMap };
-  }, [vault, getBucket, weaponGroup, armorGroup, vaultTab]);
-
-  const extra = useMemo<readonly VaultSection[]>(() => {
-    if (vaultTab !== "all") return NO_SECTIONS;
-    const sections: VaultSection[] = [];
-    if (other && other.length > 0) {
-      sections.push({
-        heading: "Other",
-        buckets: [getBucket("other", undefined, other, "none").bucket],
-      });
+    if (other?.length) {
+      sections.push({ heading: "Other", buckets: [bucket("other", undefined, other, "none")] });
     }
     sections.push({
       heading: "Account",
       buckets: ACCOUNT_ROWS.map(
-        (row) => getBucket(`account:${row.hash}`, row.label, account[row.hash], "none").bucket,
+        (row) => bucket(`account:${row.hash}`, row.label, account[row.hash], "none"),
       ),
     });
     return sections;
-  }, [account, other, getBucket, vaultTab]);
+  }, [account, other, bucket, vaultTab]);
 
-  return { gear, bySlot, extra };
+  return { groups, bucket, extra };
 }
 
-const NO_SECTIONS: readonly VaultSection[] = [];
+/** Aligned slots sort and lay out independently. An unrelated move keeps the same
+ * items array, so this slot and all its lines can skip rendering. */
+const VaultSlot = memo(function VaultSlot({
+  row,
+  items,
+  groupBy,
+  bucket,
+}: {
+  row: BucketRow;
+  items: readonly InventoryItem[] | undefined;
+  groupBy: GroupKey | undefined;
+  bucket: ReturnType<typeof useVaultContent>["bucket"];
+}) {
+  const sections = groupBy === undefined ? [] : [{ buckets: [bucket(String(row.hash), row.label, items, groupBy)] }];
+  return <VaultLines sections={sections} pad={SLOT_PAD_PX} />;
+});
+
+/** A single scrolling list. In the aligned Armor tab the character grid supplies the labels. */
+function VaultList({
+  vault,
+  groups,
+  bucket,
+  extra,
+  flow = false,
+}: ReturnType<typeof useVaultContent> & { vault: ManagerInventory["vault"]; flow?: boolean }) {
+  const gear = useMemo(
+    () =>
+      groups.map(({ label, rows, groupBy }) => ({
+        heading: flow ? undefined : label,
+        buckets: rows.map((row) => bucket(String(row.hash), row.label, vault[row.hash], groupBy)),
+      })),
+    [groups, vault, bucket, flow],
+  );
+  const sections = useMemo(() => (flow ? gear : [...gear, ...extra]), [gear, extra, flow]);
+  return <VaultLines sections={sections} pad={flow ? SLOT_PAD_PX : undefined} />;
+}
 
 /**
  * The legacy layout's vault, as the grid's last column (a subgrid on the characters' rows):
@@ -250,8 +227,7 @@ export const AlignedVault = memo(function AlignedVault({
   /** A control beside the vault's tabs. */
   action?: ReactNode;
 }) {
-  const { gear, bySlot, extra } = useVaultSections(inventory.vault, inventory.account);
-  const flowing = useMemo(() => gear.map((section) => ({ buckets: section.buckets })), [gear]);
+  const content = useVaultContent(inventory);
 
   return (
     <DropZone
@@ -271,17 +247,22 @@ export const AlignedVault = memo(function AlignedVault({
       )}
       {flow ? (
         <div className="min-w-0 pt-5 pb-4" style={{ gridRow: `span ${rows.length + 1}` }}>
-          <VaultLines sections={flowing} pad={SLOT_PAD_PX} />
+          <VaultList vault={inventory.vault} {...content} flow />
         </div>
       ) : (
         <>
           {rows.map(({ row, groupStart }) => (
             <div key={row.hash} className={cn("min-w-0 pb-2", groupStart && "pt-5")}>
-              <VaultLines sections={bySlot.get(String(row.hash)) ?? NO_SECTIONS} pad={SLOT_PAD_PX} />
+              <VaultSlot
+                row={row}
+                items={inventory.vault[row.hash]}
+                groupBy={content.groups.find((group) => group.rows.includes(row))?.groupBy}
+                bucket={content.bucket}
+              />
             </div>
           ))}
           <div className="min-w-0 pb-4">
-            <VaultLines sections={extra} />
+            <VaultLines sections={content.extra} />
           </div>
         </>
       )}
@@ -303,15 +284,14 @@ export const VaultPane = memo(function VaultPane({
   /** A control beside the vault's tabs. */
   action?: ReactNode;
 }) {
-  const { gear, extra } = useVaultSections(inventory.vault, inventory.account);
-  const sections = useMemo(() => [...gear, ...extra], [gear, extra]);
+  const content = useVaultContent(inventory);
 
   return (
     <DropZone to={{ kind: "vault" }} className="flex min-w-0 flex-col">
       <section aria-label="Vault" className="flex flex-col">
         <VaultHeader inventory={inventory} placement={placement} action={action} />
         <div className="flex flex-col pb-4">
-          <VaultLines sections={sections} />
+          <VaultList vault={inventory.vault} {...content} />
         </div>
       </section>
     </DropZone>

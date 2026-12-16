@@ -38,8 +38,8 @@ export function useStoreValue<T>(store: ValueStore<T>): T {
 
 export const noopSubscribe = () => () => {};
 
-/** Subscribe to a stable slice of a store. A null store skips the subscription
- * and returns the same fallback used during server rendering. */
+/** Select a primitive or a stable reference so React can compare snapshots.
+ * A null store skips the subscription and returns the server fallback. */
 export function useStoreSelector<T, S>(
   store: ValueStore<T> | null,
   select: (value: T) => S,

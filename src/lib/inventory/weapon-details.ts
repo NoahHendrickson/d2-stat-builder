@@ -94,18 +94,6 @@ export interface WeaponRollHashes {
   mods: { hash: number; kind: ModKind }[];
 }
 
-/**
- * A weapon's perk columns by hash, for the armory: `weaponRoll`'s columns without
- * building a `DetailPlug` (name, icon, enhanced check) for every option.
- */
-export function weaponPerkColumns(
-  profile: DestinyProfileResponse,
-  manifest: Manifest,
-  instanceId: string,
-): { current: number; options: number[] }[] {
-  return weaponRollHashes(profile, manifest, instanceId).columns.map(({ current, options }) => ({ current, options }));
-}
-
 /** The detail panel, armory and perk index share this socket walk. Only the detail
  * panel needs to resolve icons, descriptions, enhanced perks and masterwork stats. */
 export function weaponRollHashes(

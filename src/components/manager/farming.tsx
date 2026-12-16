@@ -4,7 +4,6 @@ import { useEffect } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { PlantIcon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
-import { useProfile } from "@/lib/armory/use-profile";
 import { annotationsStore } from "@/lib/inventory/annotations";
 import type { ManagerInventory } from "@/lib/inventory/build";
 import { farmingPlans } from "@/lib/inventory/farming";
@@ -25,12 +24,10 @@ export function useIsFarming(characterId: string): boolean {
  * while the tab is visible, see useInventory), sends the least wanted items to the vault
  * so every gear slot on the farmed character has room for a drop.
  */
-export function FarmingRunner({ inventory }: { inventory: ManagerInventory }) {
+export function FarmingRunner({ inventory, refreshedAt }: { inventory: ManagerInventory; refreshedAt: number }) {
   const characterId = useStoreValue(farmingStore);
   const actions = useManagerActions();
-  // createInventoryView can reuse the same object across refreshes and move acknowledgements.
-  // Wake the runner independently so a skipped pass resumes when moves finish.
-  const { dataUpdatedAt } = useProfile().query;
+  // A successful refresh or the last move finishing can leave inventory unchanged.
   const moves = useStoreValue(moveOps);
 
   useEffect(() => {
@@ -40,13 +37,13 @@ export function FarmingRunner({ inventory }: { inventory: ManagerInventory }) {
       return;
     }
     // Check live state too: an earlier effect may already have queued a move.
-    if (moveOps.get().some((o) => o.status === "pending")) return;
+    if (moves !== moveOps.get() || moves.some((o) => o.status === "pending")) return;
     const plans = farmingPlans(inventory, characterId, {
       annotations: annotationsStore.get(),
       recent: recentlyMoved(),
     });
     for (const steps of plans) void actions.runSteps(steps);
-  }, [inventory, characterId, actions, moves, dataUpdatedAt]);
+  }, [inventory, characterId, actions, moves, refreshedAt]);
 
   return null;
 }

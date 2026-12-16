@@ -111,7 +111,11 @@ test("moving one item shares unrelated lists and never sorts a shared list in pl
   expect(next.vault[BUCKETS.kinetic]).toEqual([]);
   expect(base.vault[BUCKETS.kinetic]).toHaveLength(1);
   expect(next.vault[BUCKETS.helmet]).toBe(base.vault[BUCKETS.helmet]);
-  expect(next.characters[1].inventory[BUCKETS.kinetic]).toBe(base.characters[1].inventory[BUCKETS.kinetic]);
+  expect(next.characters[1]).toBe(base.characters[1]);
+  expect(next.characters[0].inventory).toBe(base.characters[0].inventory);
+  const vaulted = applyMoves(base, [op("t-1", { kind: "vault" })]);
+  expect(vaulted.characters[0].equipped).toBe(base.characters[0].equipped);
+  expect(vaulted.characters[1]).toBe(base.characters[1]);
 });
 
 test("pulled stacks land in the account inventory", () => {

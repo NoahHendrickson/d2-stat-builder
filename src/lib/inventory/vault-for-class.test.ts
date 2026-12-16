@@ -31,6 +31,28 @@ test("vaultForClass keeps the class's armor and any class's, and leaves the rest
   expect(inventory.vault[BUCKETS.helmet]).toHaveLength(3);
 });
 
+test("class filtering reuses unchanged armor rows across inventory updates and class switches", () => {
+  const warlock = piece("w", BUCKETS.helmet, 2);
+  const titan = piece("t", BUCKETS.helmet, 0);
+  const arms = [piece("a", BUCKETS.arms, 3)];
+  const inventory: ManagerInventory = {
+    vault: { [BUCKETS.helmet]: [warlock, titan], [BUCKETS.arms]: arms },
+    vaultCount: 3,
+    characters: [],
+    account: {},
+    accountCapacity: {},
+    currencies: [],
+  };
+  const first = vaultForClass(inventory, 2);
+  expect(first.vault[BUCKETS.arms]).toBe(arms);
+  expect(vaultForClass(inventory, 0).vault[BUCKETS.helmet]).toEqual([titan]);
+
+  const updated = { ...inventory, vault: { ...inventory.vault, [BUCKETS.arms]: [] } };
+  expect(vaultForClass(updated, 2).vault[BUCKETS.helmet]).toBe(first.vault[BUCKETS.helmet]);
+  const changed = { ...inventory, vault: { ...inventory.vault, [BUCKETS.helmet]: [titan] } };
+  expect(vaultForClass(changed, 2).vault[BUCKETS.helmet]).toEqual([]);
+});
+
 test("currentCharacterOnly leaves out the other characters' gear but keeps them listed", () => {
   const warlockHelm = piece("w", BUCKETS.helmet, 2);
   const titanHelm = piece("t", BUCKETS.helmet, 0);
