@@ -4,16 +4,21 @@ import { useEffect } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { PlantIcon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
+import { useProfile } from "@/lib/armory/use-profile";
 import { annotationsStore } from "@/lib/inventory/annotations";
 import type { ManagerInventory } from "@/lib/inventory/build";
 import { farmingPlans } from "@/lib/inventory/farming";
 import { moveOps, recentlyMoved } from "@/lib/inventory/move-queue";
 import { characterName } from "@/lib/inventory/moves";
-import { createValueStore, useStoreValue } from "@/lib/value-store";
+import { createValueStore, useStoreSelector, useStoreValue } from "@/lib/value-store";
 import { useManagerActions } from "./manager-context";
 
 /** The character being farmed on, or null. Lasts for the session (not saved). */
 export const farmingStore = createValueStore<string | null>(null);
+
+export function useIsFarming(characterId: string): boolean {
+  return useStoreSelector(farmingStore, (id) => id === characterId, false);
+}
 
 /**
  * Runs farming mode: after each profile refresh (the manager refetches every 30 seconds
@@ -23,6 +28,10 @@ export const farmingStore = createValueStore<string | null>(null);
 export function FarmingRunner({ inventory }: { inventory: ManagerInventory }) {
   const characterId = useStoreValue(farmingStore);
   const actions = useManagerActions();
+  // createInventoryView can reuse the same object across refreshes and move acknowledgements.
+  // Wake the runner independently so a skipped pass resumes when moves finish.
+  const { dataUpdatedAt } = useProfile().query;
+  const moves = useStoreValue(moveOps);
 
   useEffect(() => {
     if (!characterId || !actions) return;
@@ -30,14 +39,14 @@ export function FarmingRunner({ inventory }: { inventory: ManagerInventory }) {
       farmingStore.set(null);
       return;
     }
-    // Wait for moves in flight; the next inventory will show where they landed.
+    // Check live state too: an earlier effect may already have queued a move.
     if (moveOps.get().some((o) => o.status === "pending")) return;
     const plans = farmingPlans(inventory, characterId, {
       annotations: annotationsStore.get(),
       recent: recentlyMoved(),
     });
     for (const steps of plans) void actions.runSteps(steps);
-  }, [inventory, characterId, actions]);
+  }, [inventory, characterId, actions, moves, dataUpdatedAt]);
 
   return null;
 }

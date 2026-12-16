@@ -35,3 +35,19 @@ export function createValueStore<T>(initial: T): ValueStore<T> {
 export function useStoreValue<T>(store: ValueStore<T>): T {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
+
+export const noopSubscribe = () => () => {};
+
+/** Subscribe to a stable slice of a store. A null store skips the subscription
+ * and returns the same fallback used during server rendering. */
+export function useStoreSelector<T, S>(
+  store: ValueStore<T> | null,
+  select: (value: T) => S,
+  fallback: S,
+): S {
+  return useSyncExternalStore(
+    store?.subscribe ?? noopSubscribe,
+    () => store ? select(store.get()) : fallback,
+    () => fallback,
+  );
+}

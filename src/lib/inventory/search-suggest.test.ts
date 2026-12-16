@@ -67,3 +67,13 @@ test("state words offer not: beside is:, other keywords don't", () => {
   expect(texts("handcannon")).not.toContain("not:handcannon");
   expect(texts("-equ")).not.toContain("-not:equipped");
 });
+
+test("full suggestions skip the remaining inventory indexes", () => {
+  const suggestions = suggestSearch("zz", 2, {
+    ...vocab,
+    types: () => Array.from({ length: 8 }, (_, i) => `zz${i}`),
+    perks: () => { throw new Error("unneeded perk scan"); },
+    names: () => { throw new Error("unneeded name scan"); },
+  });
+  expect(suggestions?.items).toHaveLength(8);
+});

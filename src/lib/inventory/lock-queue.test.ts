@@ -93,3 +93,19 @@ test("a confirmed unlock retires the earlier lock before the profile catches up"
     vi.unstubAllGlobals();
   }
 });
+
+test("a bulk lock publishes all pending changes in one update", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true })));
+  const notify = vi.fn();
+  const unsubscribe = lockOps.subscribe(notify);
+  try {
+    requestLock(inv(), [item("inv"), item("v2")], true, { membershipId: "1", queryClient: {} as never });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(lockOps.get().map((o) => o.instanceId)).toEqual(["inv", "v2"]);
+    await vi.waitFor(() => expect(lockOps.get().map((o) => o.status)).toEqual(["done", "done"]));
+  } finally {
+    unsubscribe();
+    lockOps.set([]);
+    vi.unstubAllGlobals();
+  }
+});

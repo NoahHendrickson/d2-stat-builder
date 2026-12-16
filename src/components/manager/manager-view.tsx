@@ -54,7 +54,7 @@ let lastLayoutWidth = 0;
  * itemsPagePlan). Drag a tile onto a slot, a character, or the vault to move it; click it
  * for its details and moves.
  */
-export function ManagerView({
+export const ManagerView = memo(function ManagerView({
   inventory,
   membershipId,
 }: {
@@ -249,7 +249,7 @@ export function ManagerView({
       />
     </ManagerActionsContext.Provider>
   );
-}
+});
 
 /** The characters and the vault, as `plan` lays them out. */
 const PlannedLayout = memo(function PlannedLayout({

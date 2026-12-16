@@ -26,6 +26,11 @@ let nextId = 1;
 let queue: Promise<void> = Promise.resolve();
 let inFlight = 0;
 
+/** Only fields that affect applyLocks matter when a queue entry is acknowledged. */
+export function sameLockTargets(a: readonly LockOp[], b: readonly LockOp[]): boolean {
+  return a.length === b.length && a.every((op, i) => op.instanceId === b[i].instanceId && op.locked === b[i].locked);
+}
+
 /** The inventory with each op's lock state applied (the latest op per item wins). */
 export function applyLocks(inv: ManagerInventory, ops: readonly LockOp[]): ManagerInventory {
   if (ops.length === 0) return inv;
@@ -38,6 +43,7 @@ export function applyLocks(inv: ManagerInventory, ops: readonly LockOp[]): Manag
 
 /** Done ops the profile now shows (or too old to trust). */
 export function settledLocks(base: ManagerInventory, ops: readonly LockOp[], now: number): Set<number> {
+  if (ops.length === 0) return new Set();
   const state = new Map<string, boolean>();
   mapItems(base, (item) => {
     if (item.instanceId) state.set(item.instanceId, item.locked);
@@ -67,10 +73,12 @@ export function requestLock(
   const verb = locked ? "lock" : "unlock";
   const what = todo.length === 1 ? todo[0]!.name : `${todo.length} items`;
   const pending = toast.loading(`${locked ? "Locking" : "Unlocking"} ${what}`);
-  const sends = todo.map((item) => {
-    const id = nextId++;
-    const instanceId = item.instanceId!;
-    lockOps.set([...lockOps.get(), { id, instanceId, locked, status: "pending", at: Date.now() }]);
+  const at = Date.now();
+  const queued = todo.map((item) => ({
+    id: nextId++, instanceId: item.instanceId!, locked, status: "pending" as const, at,
+  }));
+  lockOps.set([...lockOps.get(), ...queued]);
+  const sends = queued.map(({ id, instanceId }) => {
     inFlight++;
     const sent = queue.then(() => send(id, { itemId: instanceId, characterId, locked }, ctx));
     queue = sent

@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import { browserPredates } from "@/lib/browser-since";
-import { createValueStore } from "@/lib/value-store";
+import { createValueStore, useStoreSelector } from "@/lib/value-store";
 import { ANY_CLASS } from "./buckets";
 import type { Annotations, ItemTag } from "./annotations";
 import type { InventoryItem } from "./build";
@@ -219,11 +219,11 @@ export function setViewSettings(next: ViewSettings) {
 
 /** Just the "Show ornaments" setting, so a tile re-renders only when that changes. */
 export function useShowOrnaments(): boolean {
-  return useSyncExternalStore(
-    viewSettings.subscribe,
-    () => viewSettings.get().showOrnaments,
-    () => DEFAULT_VIEW.showOrnaments,
-  );
+  return useStoreSelector(viewSettings, (view) => view.showOrnaments, DEFAULT_VIEW.showOrnaments);
+}
+
+export function useVaultTab(): VaultTab {
+  return useStoreSelector(viewSettings, (view) => view.vaultTab, DEFAULT_VIEW.vaultTab);
 }
 
 export function useViewSettings(): ViewSettings {

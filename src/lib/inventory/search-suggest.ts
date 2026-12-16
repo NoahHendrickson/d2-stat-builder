@@ -151,9 +151,12 @@ export function suggestSearch(query: string, caret: number, vocab: SearchVocab):
       if (!neg && STATE_KEYWORDS.has(v)) add(`not:${v}`, KEY_HINT);
     }
     if (typed.length >= 2) {
-      for (const v of matching(vocab.types(), typed, 1)) add(`type:${quote(v)}`, "Type");
-      for (const v of matching(vocab.perks(), typed, 1)) add(`perk:${quote(v)}`, "Perk");
-      for (const v of matching(vocab.names(), typed, 1)) add(`name:${quote(v)}`, "Item");
+      // Skip expensive vocabulary scans once higher-priority suggestions fill the list.
+      for (const key of ["type", "perk", "name"]) {
+        if (items.length === LIMIT) break;
+        const { hint, values } = OPEN_KEYS[key]!;
+        for (const v of matching(values(vocab), typed, 1)) add(`${key}:${quote(v)}`, hint);
+      }
     }
   }
   // Only the term already typed out in full: nothing to complete.

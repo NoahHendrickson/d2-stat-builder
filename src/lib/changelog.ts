@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-16",
+    changes: [
+      "Items stays more responsive when searching perks, refreshing inventory, and locking several items at once.",
+    ],
+  },
+  {
     date: "2026-12-15",
     changes: [
       "Items: smoother scrolling across the vault and character grids.",

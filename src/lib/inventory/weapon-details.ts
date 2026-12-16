@@ -88,30 +88,10 @@ function masterworkStat(
   return name ? { hash: best.statTypeHash, name } : undefined;
 }
 
-type LiveSocket = NonNullable<
-  NonNullable<NonNullable<DestinyProfileResponse["itemComponents"]>["sockets"]["data"]>[string]["sockets"]
->[number];
-type LivePlugs = { plugItemHash: number }[] | undefined;
-
-/**
- * A perk column's plugs, by hash: the socket's current plug and what it can roll (the
- * reusable plugs the manifest knows), with the current one first when it isn't among
- * them. Undefined for a socket that isn't a visible perk column. The one rule both
- * `weaponRoll` (the details panel) and `weaponPerkColumns` (the armory) read columns by.
- */
-function perkColumnHashes(
-  manifest: Manifest,
-  socket: LiveSocket,
-  rolled: LivePlugs,
-): { current: number; options: number[] } | undefined {
-  const current = socket.plugHash;
-  if (!current || socket.isVisible === false) return undefined;
-  const def = manifest.def("DestinyInventoryItemDefinition", current);
-  if (!def || !PERK_CATEGORIES.has(def.plug?.plugCategoryIdentifier ?? "")) return undefined;
-  const options = (rolled ?? [])
-    .map((p) => p.plugItemHash)
-    .filter((hash) => manifest.def("DestinyInventoryItemDefinition", hash) !== undefined);
-  return { current, options: options.includes(current) ? options : [current, ...options] };
+export interface WeaponRollHashes {
+  frame: number | undefined;
+  columns: { socketIndex: number; category: string; origin: boolean; current: number; options: number[] }[];
+  mods: { hash: number; kind: ModKind }[];
 }
 
 /**
@@ -123,9 +103,44 @@ export function weaponPerkColumns(
   manifest: Manifest,
   instanceId: string,
 ): { current: number; options: number[] }[] {
+  return weaponRollHashes(profile, manifest, instanceId).columns.map(({ current, options }) => ({ current, options }));
+}
+
+/** The detail panel, armory and perk index share this socket walk. Only the detail
+ * panel needs to resolve icons, descriptions, enhanced perks and masterwork stats. */
+export function weaponRollHashes(
+  profile: DestinyProfileResponse,
+  manifest: Manifest,
+  instanceId: string,
+): WeaponRollHashes {
   const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets ?? [];
   const reusable = profile.itemComponents?.reusablePlugs?.data?.[instanceId]?.plugs;
-  return sockets.flatMap((socket, i) => perkColumnHashes(manifest, socket, reusable?.[i]) ?? []);
+  let frame: number | undefined;
+  const columns: WeaponRollHashes["columns"] = [];
+  const mods: WeaponRollHashes["mods"] = [];
+
+  sockets.forEach((socket, socketIndex) => {
+    const hash = socket.plugHash;
+    if (!hash || socket.isVisible === false) return;
+    const category = manifest.def("DestinyInventoryItemDefinition", hash)?.plug?.plugCategoryIdentifier;
+    if (!category) return;
+    if (category === INTRINSIC_CATEGORY) {
+      frame ??= hash;
+      return;
+    }
+    if (PERK_CATEGORIES.has(category)) {
+      // Keep Bungie's order, prepending the current plug only if the roll omits it.
+      const options = (reusable?.[socketIndex] ?? [])
+        .map((p) => p.plugItemHash)
+        .filter((id) => manifest.def("DestinyInventoryItemDefinition", id) !== undefined);
+      if (!options.includes(hash)) options.unshift(hash);
+      columns.push({ socketIndex, category, origin: category === "origins", current: hash, options });
+    } else {
+      const kind = modKind(category);
+      if (kind) mods.push({ hash, kind });
+    }
+  });
+  return { frame, columns, mods };
 }
 
 /** The weapon's frame, perk columns, and mods, from its live sockets. */
@@ -134,35 +149,20 @@ export function weaponRoll(
   manifest: Manifest,
   instanceId: string,
 ): WeaponRoll {
-  const sockets = profile.itemComponents?.sockets?.data?.[instanceId]?.sockets ?? [];
-  const reusable = profile.itemComponents?.reusablePlugs?.data?.[instanceId]?.plugs ?? {};
-  const roll: WeaponRoll = { columns: [], mods: [] };
-
-  sockets.forEach((socket, socketIndex) => {
-    if (!socket.plugHash || socket.isVisible === false) return;
-    const def = manifest.def("DestinyInventoryItemDefinition", socket.plugHash);
-    const category = def?.plug?.plugCategoryIdentifier ?? "";
-    const current = plugInfo(manifest, socket.plugHash);
-    if (!current) return;
-
-    if (category === INTRINSIC_CATEGORY) {
-      roll.frame ??= current;
-      return;
-    }
-    const column = perkColumnHashes(manifest, socket, reusable[socketIndex]);
-    if (column) {
-      const options = column.options.map((hash) => plugInfo(manifest, hash)!);
+  const { frame, columns, mods } = weaponRollHashes(profile, manifest, instanceId);
+  const detail = (hash: number) => plugInfo(manifest, hash)!;
+  return {
+    ...(frame ? { frame: detail(frame) } : {}),
+    columns: columns.map(({ current, options, ...column }) => {
+      const def = manifest.def("DestinyInventoryItemDefinition", current);
       const typeName = (def?.itemTypeDisplayName ?? "").replace(/^enhanced\s+/i, "");
-      roll.columns.push({ socketIndex, current, options, origin: category === "origins", category, typeName });
-      return;
-    }
-    const kind = modKind(category);
-    if (kind === "masterwork") {
-      const stat = masterworkPlugStat(manifest, socket.plugHash);
-      roll.mods.push({ ...current, kind, ...(stat ? { stat } : {}) });
-    } else if (kind) roll.mods.push({ ...current, kind });
-  });
-  return roll;
+      return { ...column, current: detail(current), options: options.map(detail), typeName };
+    }),
+    mods: mods.map(({ hash, kind }) => {
+      const stat = kind === "masterwork" ? masterworkPlugStat(manifest, hash) : undefined;
+      return { ...detail(hash), kind, ...(stat ? { stat } : {}) };
+    }),
+  };
 }
 
 /** The stat a weapon masterwork plug raises, at any tier; undefined for any other plug. */

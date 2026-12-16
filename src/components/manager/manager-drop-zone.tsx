@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import type { Landing } from "@/lib/inventory/moves";
 import { cn } from "@/lib/utils";
-import { createValueStore, useStoreValue } from "@/lib/value-store";
+import { createValueStore, useStoreSelector } from "@/lib/value-store";
 import {
   dragStore,
   useManagerActions,
@@ -17,11 +17,7 @@ import {
  */
 export const characterDropStore = createValueStore<string | null>(null);
 
-/**
- * Whether the dragged item can land at `to`, planned once per drag and landing: every
- * slot row of a character is a zone for the same landing, and they all re-render as the
- * lit character changes.
- */
+/** A character's slots and tab share a landing. Plan it only once per drag. */
 const acceptCache = new WeakMap<DragInfo, Map<string, boolean>>();
 export function canLand(actions: ManagerActions, drag: DragInfo, to: Landing): boolean {
   const key = to.kind === "vault" ? "vault" : `${to.characterId}:${to.equipped ? "e" : ""}`;
@@ -33,6 +29,29 @@ export function canLand(actions: ManagerActions, drag: DragInfo, to: Landing): b
     byLanding.set(key, ok);
   }
   return ok;
+}
+
+/** Tabs and zones share the same acceptance rule and consume the live drag on drop. */
+export function useDropTarget(to: Landing, bucket?: number) {
+  const actions = useManagerActions();
+  const accepts = useStoreSelector(
+    dragStore,
+    (drag) =>
+      drag !== null &&
+      actions !== null &&
+      (bucket === undefined || drag.item.bucketHash === bucket) &&
+      canLand(actions, drag, to),
+    false,
+  );
+
+  function drop(e: DragEvent) {
+    const drag = dragStore.get();
+    if (!accepts || !drag || !actions) return;
+    e.preventDefault();
+    actions.move(drag.item, drag.place, to);
+    actions.dragEnd();
+  }
+  return { accepts, drop };
 }
 
 /**
@@ -60,27 +79,15 @@ export function DropZone({
   style?: CSSProperties;
   children: ReactNode;
 }) {
-  const actions = useManagerActions();
-  const drag = useStoreValue(dragStore);
   const [over, setOver] = useState(false);
-  const accepts =
-    drag !== null &&
-    actions !== null &&
-    (bucket === undefined || drag.item.bucketHash === bucket) &&
-    canLand(actions, drag, to);
+  const { accepts, drop } = useDropTarget(to, bucket);
   const inventoryOf = to.kind === "character" && !to.equipped ? to.characterId : undefined;
-  // Narrow boolean selector: crossing between a slot and a character column only
-  // re-renders the 1–2 affected zones instead of all ~70 DropZones on the page.
-  const columnDroppedHere = useSyncExternalStore(
-    characterDropStore.subscribe,
-    () =>
-      bucket !== undefined &&
-      inventoryOf !== undefined &&
-      characterDropStore.get() === inventoryOf,
-    () => false,
+  // Only the matching inventory slot tracks drops on its character's column.
+  const landing = useStoreSelector(
+    accepts && bucket !== undefined && inventoryOf !== undefined ? characterDropStore : null,
+    (id) => id === inventoryOf,
+    false,
   );
-  // The item's own slot row on the character whose column it's being dropped on.
-  const landing = accepts && columnDroppedHere;
 
   const tint = !accepts
     ? undefined
@@ -111,10 +118,7 @@ export function DropZone({
       }}
       onDrop={(e) => {
         setOver(false);
-        if (!accepts || !actions || e.defaultPrevented) return;
-        e.preventDefault();
-        actions.move(drag.item, drag.place, to);
-        actions.dragEnd();
+        if (!e.defaultPrevented) drop(e);
       }}
     >
       {children}

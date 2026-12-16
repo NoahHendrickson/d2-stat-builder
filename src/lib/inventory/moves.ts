@@ -149,6 +149,11 @@ export function moveProblem(
   return null;
 }
 
+/** Only fields that affect applyMoves matter when a queue entry is acknowledged. */
+export function sameMoveTargets(a: readonly MoveOp[], b: readonly MoveOp[]): boolean {
+  return a.length === b.length && a.every((op, i) => op.itemKey === b[i].itemKey && op.to === b[i].to);
+}
+
 /**
  * The inventory with `ops` applied, in order. Every op is "put this item there", so
  * applying one the profile already reflects changes nothing; ops for items that no
@@ -159,26 +164,29 @@ export function applyMoves(
   ops: readonly Pick<MoveOp, "itemKey" | "to">[],
 ): ManagerInventory {
   if (ops.length === 0) return inv;
+  // remove and place_ replace the affected lists. Share the others so one move
+  // doesn't invalidate every sorted bucket in the vault.
   const next: ManagerInventory = {
     ...inv,
     characters: inv.characters.map((c) => ({
       ...c,
       equipped: { ...c.equipped },
-      inventory: Object.fromEntries(Object.entries(c.inventory).map(([k, v]) => [k, [...v]])),
-      postmaster: [...c.postmaster],
+      inventory: { ...c.inventory },
     })),
-    vault: Object.fromEntries(Object.entries(inv.vault).map(([k, v]) => [k, [...v]])),
-    account: Object.fromEntries(Object.entries(inv.account).map(([k, v]) => [k, [...v]])),
+    vault: { ...inv.vault },
+    account: { ...inv.account },
   };
 
+  let changed = false;
   for (const op of ops) {
     const found = locate(next, op.itemKey);
     if (!found || isAt(found.place, op.to)) continue;
     const { item, place } = found;
     remove(next, item, place);
     place_(next, item, place, op.to);
+    changed = true;
   }
-  return next;
+  return changed ? next : inv;
 }
 
 /** The inventory once planned `steps` have run, for planning what comes after them. */
@@ -192,7 +200,8 @@ export function applySteps(
 function remove(inv: ManagerInventory, item: InventoryItem, place: Place) {
   const without = (list: InventoryItem[] | undefined) => list?.filter((i) => i.key !== item.key) ?? [];
   if (place.kind === "vault") {
-    for (const k of Object.keys(inv.vault)) inv.vault[Number(k)] = without(inv.vault[Number(k)]);
+    const row = VAULT_ROW_HASHES.has(item.bucketHash) ? item.bucketHash : OTHER_BUCKET;
+    inv.vault[row] = without(inv.vault[row]);
     inv.vaultCount--;
     return;
   }
@@ -219,14 +228,9 @@ function place_(inv: ManagerInventory, item: InventoryItem, from: Place, to: Lan
     return;
   }
   const bucket = item.bucketHash;
-  if (to.equipped) {
-    const previous = c.equipped[bucket];
-    if (previous) c.inventory[bucket] = [...(c.inventory[bucket] ?? []), previous];
-    c.equipped[bucket] = item;
-  } else {
-    c.inventory[bucket] = [...(c.inventory[bucket] ?? []), item];
-  }
-  c.inventory[bucket]?.sort(compareItems);
+  const added = to.equipped ? c.equipped[bucket] : item;
+  if (to.equipped) c.equipped[bucket] = item;
+  if (added) c.inventory[bucket] = [...(c.inventory[bucket] ?? []), added].sort(compareItems);
 }
 
 /** Already on that character (equipped or not) or in the vault. */

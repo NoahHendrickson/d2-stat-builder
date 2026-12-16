@@ -96,7 +96,22 @@ test("applying leaves the input untouched and is a no-op once reflected", () => 
   expect(locate(base, "t-1")?.place.kind).toBe("character");
   const once = applyMoves(base, [op("t-1", { kind: "vault" })]);
   const twice = applyMoves(once, [op("t-1", { kind: "vault" })]);
-  expect(twice.vaultCount).toBe(once.vaultCount);
+  expect(twice).toBe(once);
+});
+
+test("moving one item shares unrelated lists and never sorts a shared list in place", () => {
+  const base = inventory();
+  delete base.characters[0].equipped[BUCKETS.kinetic];
+  const held = base.characters[0].inventory[BUCKETS.kinetic];
+  held.push(item("a"));
+  Object.freeze(held);
+  const next = applyMoves(base, [op("v-gun", { kind: "character", characterId: "T", equipped: true })]);
+  expect(next.characters[0].equipped[BUCKETS.kinetic].key).toBe("v-gun");
+  expect(next.characters[0].inventory[BUCKETS.kinetic]).toBe(held);
+  expect(next.vault[BUCKETS.kinetic]).toEqual([]);
+  expect(base.vault[BUCKETS.kinetic]).toHaveLength(1);
+  expect(next.vault[BUCKETS.helmet]).toBe(base.vault[BUCKETS.helmet]);
+  expect(next.characters[1].inventory[BUCKETS.kinetic]).toBe(base.characters[1].inventory[BUCKETS.kinetic]);
 });
 
 test("pulled stacks land in the account inventory", () => {

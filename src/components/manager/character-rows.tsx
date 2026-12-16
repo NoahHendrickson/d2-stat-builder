@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { StatGlyph } from "@/components/stat-glyph";
 import { SetBonusChip } from "@/components/loadouts/loadout-row-details";
 import {
@@ -47,7 +47,7 @@ const [GHOST_ROW, SPARROW_ROW, SHIP_ROW] = GENERAL_ROWS as [BucketRow, BucketRow
  * then the Sparrow and Ship, one each side. Each slot's unequipped items sit in a 3×3 grid
  * on the side away from the middle.
  */
-export function CharacterRows({ inventory }: { inventory: ManagerInventory }) {
+export const CharacterRows = memo(function CharacterRows({ inventory }: { inventory: ManagerInventory }) {
   const { manifest, statIcons, compare, postmasterCapacity } = useCharacterSetup(inventory);
   const tiles = useTileMetrics();
 
@@ -72,7 +72,7 @@ export function CharacterRows({ inventory }: { inventory: ManagerInventory }) {
       ))}
     </section>
   );
-}
+});
 
 /** Each slot's grid line and side: the game's, with the Sparrow and Ship on a line of their own. */
 const SLOT_PLACES: { row: BucketRow; line: number; side: "left" | "right" }[] = [
@@ -84,7 +84,7 @@ const SLOT_PLACES: { row: BucketRow; line: number; side: "left" | "right" }[] = 
   { row: SHIP_ROW, line: ARMOR_ROWS.length + 1, side: "right" },
 ];
 
-function CharacterRow({
+const CharacterRow = memo(function CharacterRow({
   character,
   statIcons,
   manifest,
@@ -106,6 +106,17 @@ function CharacterRow({
     columnGap: tiles.gap,
     rowGap: tiles.gap,
   };
+  const readout = useMemo(
+    () => (
+      <StripReadout
+        stats={character.stats}
+        equipped={character.equipped}
+        statIcons={statIcons}
+        manifest={manifest}
+      />
+    ),
+    [character.stats, character.equipped, statIcons, manifest],
+  );
 
   return (
     // The whole row is one target, so a drop anywhere on a character sends the item there.
@@ -118,10 +129,7 @@ function CharacterRow({
       {/* The strip as a header across the row, carrying the stats, champions, and set
           bonuses; under it the postmaster and the gear, their tops level. */}
       <div className="flex flex-col gap-4">
-        <CharacterStrip
-          character={character}
-          readout={<StripReadout character={character} statIcons={statIcons} manifest={manifest} />}
-        />
+        <CharacterStrip character={character} readout={readout} />
         <div className="flex items-start" style={{ columnGap: ROW_COLUMN_GAP_PX }}>
           {/* pt-1: level with the tiles, which sit inside their drop zones' padding. */}
           <div className="relative shrink-0 self-stretch pt-1" style={{ width: rowInfoWidth(tiles) }}>
@@ -134,11 +142,18 @@ function CharacterRow({
             <PostmasterCell items={character.postmaster} capacity={postmasterCapacity} />
           </div>
           <div className="grid self-start" style={gear}>
-            <SubclassSlot character={character} manifest={manifest} />
+            <SubclassSlot
+              setup={character.subclass}
+              item={character.equipped[BUCKETS.subclass]}
+              classType={character.classType}
+              manifest={manifest}
+            />
             {SLOT_PLACES.map(({ row, line, side }) => (
               <Slot
                 key={row.hash}
-                character={character}
+                characterId={character.id}
+                equipped={character.equipped[row.hash]}
+                unsorted={character.inventory[row.hash]}
                 row={row}
                 line={line}
                 side={side}
@@ -150,23 +165,24 @@ function CharacterRow({
       </div>
     </DropZone>
   );
-}
+});
 
 /**
  * What the nameplate strip carries: the character's six armor stats (value, then icon) in
  * a row, the champions its weapons stun, and a round cell per set bonus its
  * equipped armor has active.
  */
-function StripReadout({
-  character,
+const StripReadout = memo(function StripReadout({
+  stats,
+  equipped,
   statIcons,
   manifest,
 }: {
-  character: ManagerCharacter;
+  stats: ManagerCharacter["stats"];
+  equipped: ManagerCharacter["equipped"];
   statIcons: StatIconMap;
   manifest: Manifest | undefined;
 }) {
-  const { equipped } = character;
   const bonuses = useEquippedSetBonuses(equipped, manifest);
 
   return (
@@ -178,7 +194,7 @@ function StripReadout({
             <dt>
               <StatGlyph src={statIcons[key]} label={STAT_LABELS[key]} className="size-4" />
             </dt>
-            <dd>{character.stats[key] ?? "–"}</dd>
+            <dd>{stats[key] ?? "–"}</dd>
           </div>
         ))}
       </dl>
@@ -186,7 +202,7 @@ function StripReadout({
       <SetBonusChip bonuses={bonuses} small className="gap-1" />
     </div>
   );
-}
+});
 
 /** Room the subclass line leaves spare inside the 3×3 grid, so it never fits to the pixel. */
 const SUBCLASS_LINE_SLACK_PX = 2;
@@ -212,15 +228,17 @@ function subclassIcons(tiles: TileMetrics) {
  * manifest knows the Super), and to its left what it's set up with, like the weapons'
  * 3×3 grids: abilities, then aspects, then fragments, a line each. For show only.
  */
-function SubclassSlot({
-  character,
+const SubclassSlot = memo(function SubclassSlot({
+  setup,
+  item,
+  classType,
   manifest,
 }: {
-  character: ManagerCharacter;
+  setup: ManagerCharacter["subclass"];
+  item: InventoryItem | undefined;
+  classType: number;
   manifest: Manifest | undefined;
 }) {
-  const setup = character.subclass;
-  const item = character.equipped[BUCKETS.subclass];
   const superHash = setup?.abilities.find((a) => a.kind === "super")?.hash;
   const superDef = manifest?.def("DestinyInventoryItemDefinition", superHash);
   const abilities = setup?.abilities.filter((a) => a.kind !== "super") ?? [];
@@ -271,7 +289,7 @@ function SubclassSlot({
                   key={`${hash}-${i}`}
                   hash={hash}
                   suffix="Fragment"
-                  classType={character.classType}
+                  classType={classType}
                   {...tile}
                   size={32}
                   sizeClassName="size-(--fragment)"
@@ -298,29 +316,31 @@ function SubclassSlot({
       </div>
     </>
   );
-}
+});
 
 /**
  * One slot on one grid line: the equipped item (drop here to equip) and the rest of the
  * slot (drop here to send it to this character), on the side away from the middle. The
  * left side's items run right to left, so the first one sits next to the equipped item.
  */
-function Slot({
-  character,
+const Slot = memo(function Slot({
+  characterId,
+  equipped,
+  unsorted,
   row,
   line,
   side,
   compare,
 }: {
-  character: ManagerCharacter;
+  characterId: string;
+  equipped: InventoryItem | undefined;
+  unsorted: readonly InventoryItem[] | undefined;
   row: BucketRow;
   /** The grid line it sits on (1–6). */
   line: number;
   side: "left" | "right";
   compare: (a: InventoryItem, b: InventoryItem) => number;
 }) {
-  const equipped = character.equipped[row.hash];
-  const unsorted = character.inventory[row.hash];
   const items = useMemo(() => [...(unsorted ?? [])].sort(compare), [unsorted, compare]);
   const empty = Math.max(0, CHARACTER_SLOTS - items.length);
   const left = side === "left";
@@ -329,7 +349,7 @@ function Slot({
   return (
     <>
       <DropZone
-        to={{ kind: "character", characterId: character.id, equipped: true }}
+        to={{ kind: "character", characterId, equipped: true }}
         bucket={row.hash}
         label={`${row.label}, equipped`}
         className="self-start p-1"
@@ -338,7 +358,7 @@ function Slot({
         {equipped ? <ItemTile item={equipped} /> : <EmptyTile />}
       </DropZone>
       <DropZone
-        to={{ kind: "character", characterId: character.id }}
+        to={{ kind: "character", characterId }}
         bucket={row.hash}
         label={row.label}
         className="grid content-start self-start p-1 *:[direction:ltr]"
@@ -359,4 +379,4 @@ function Slot({
       </DropZone>
     </>
   );
-}
+});
