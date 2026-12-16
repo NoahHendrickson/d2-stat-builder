@@ -57,32 +57,31 @@ const ITEM_GLYPH_SHIFT = "-translate-x-[1.5625%] -translate-y-[1.5625%]";
 export function ItemWatermark({ watermark }: { watermark: string }) {
   const url = `${BUNGIE_IMAGE_BASE}${watermark}`;
   const baked = useBakedWatermark(url);
-  if (baked) {
-    return (
-      /* eslint-disable-next-line @next/next/no-img-element -- Pre-baked data URL overlay cached per unique watermark. */
-      <img
-        src={baked}
-        alt=""
-        aria-hidden
-        className="pointer-events-none absolute inset-0 size-full max-w-none"
-      />
-    );
-  }
   return (
     <>
       <span
         aria-hidden
         className="pointer-events-none absolute inset-y-0 left-0 w-[26.042%] bg-linear-to-b from-black/75 to-transparent to-95%"
       />
-      <span
-        aria-hidden
-        className={cn("pointer-events-none absolute inset-0 bg-white", ITEM_GLYPH_SHIFT)}
-        style={{
-          maskImage: `url(${url})`,
-          maskMode: "luminance",
-          maskSize: "100% 100%",
-        }}
-      />
+      {baked ? (
+        /* eslint-disable-next-line @next/next/no-img-element -- Pre-decoded blob URL overlay cached per unique watermark. */
+        <img
+          src={baked}
+          alt=""
+          aria-hidden
+          className={cn("pointer-events-none absolute inset-0 size-full max-w-none", ITEM_GLYPH_SHIFT)}
+        />
+      ) : (
+        <span
+          aria-hidden
+          className={cn("pointer-events-none absolute inset-0 bg-white", ITEM_GLYPH_SHIFT)}
+          style={{
+            maskImage: `url(${url})`,
+            maskMode: "luminance",
+            maskSize: "100% 100%",
+          }}
+        />
+      )}
     </>
   );
 }
@@ -119,19 +118,8 @@ export function CraftGlyphIcon({
 }
 
 /** The crafted (shaped) or enhanced glyph in a tile's bottom-right corner, fitted to its box over a red glow fading out from the corner. */
-export function CraftedGlyph({ kind }: { kind: CraftKind }) {
-  const baked = useBakedCraftOverlay(kind);
-  if (baked) {
-    return (
-      /* eslint-disable-next-line @next/next/no-img-element -- Pre-baked data URL overlay cached once per craft kind. */
-      <img
-        src={baked}
-        alt=""
-        aria-hidden
-        className="pointer-events-none absolute inset-0 size-full max-w-none"
-      />
-    );
-  }
+export function CraftedGlyph({ kind, displaySize }: { kind: CraftKind; displaySize?: number }) {
+  const baked = useBakedCraftOverlay(kind, displaySize);
   const glyph = CRAFT_GLYPHS[kind];
   const scale = CRAFT_GLYPH_SIZE[kind] / Math.max(glyph.width, glyph.height);
   const w = glyph.width * scale;
@@ -139,13 +127,23 @@ export function CraftedGlyph({ kind }: { kind: CraftKind }) {
   return (
     <>
       <span aria-hidden className={cn("pointer-events-none absolute inset-0", CRAFT_CORNER_GLOW)} />
-      <svg
-        aria-hidden
-        viewBox="0 0 96 96"
-        className={cn("pointer-events-none absolute inset-0 size-full", CRAFT_GLOW)}
-      >
-        <CraftGlyphIcon kind={kind} x={CRAFT_GLYPH_X - w / 2} y={CRAFT_GLYPH_Y - h / 2} width={w} height={h} />
-      </svg>
+      {baked ? (
+        /* eslint-disable-next-line @next/next/no-img-element -- Pre-decoded blob URL overlay baked at displaySize × dpr. */
+        <img
+          src={baked}
+          alt=""
+          aria-hidden
+          className="pointer-events-none absolute inset-0 size-full max-w-none"
+        />
+      ) : (
+        <svg
+          aria-hidden
+          viewBox="0 0 96 96"
+          className={cn("pointer-events-none absolute inset-0 size-full", CRAFT_GLOW)}
+        >
+          <CraftGlyphIcon kind={kind} x={CRAFT_GLYPH_X - w / 2} y={CRAFT_GLYPH_Y - h / 2} width={w} height={h} />
+        </svg>
+      )}
     </>
   );
 }
@@ -216,6 +214,7 @@ export function ArmorThumb({
   masterworked = false,
   gearTier,
   craft,
+  craftDisplaySize,
   className,
   children,
 }: {
@@ -228,6 +227,8 @@ export function ArmorThumb({
   gearTier?: number;
   /** A crafted or enhanced weapon: its glyph and a red glow in the bottom-right corner. */
   craft?: CraftKind;
+  /** Rendered icon width in CSS px when `className` overrides `size` (keeps the 2px craft glow constant). */
+  craftDisplaySize?: number;
   className?: string;
   /** Extra overlays (e.g. a tile frame): over the watermark, under the tier pips and masterwork frame. */
   children?: ReactNode;
@@ -252,7 +253,7 @@ export function ArmorThumb({
         <span className="bg-muted block size-full" aria-hidden />
       )}
       {watermark && <ItemWatermark watermark={watermark} />}
-      {craft && <CraftedGlyph kind={craft} />}
+      {craft && <CraftedGlyph kind={craft} displaySize={craftDisplaySize ?? size} />}
       {children}
       {gearTier !== undefined && <TierPips tier={gearTier} />}
       {masterworked && (

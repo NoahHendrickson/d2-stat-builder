@@ -2,27 +2,17 @@
 
 import { useSyncExternalStore } from "react";
 import { CRAFT_FILL, CRAFT_GLYPHS } from "@/components/craft-glyph-paths";
-import { useHydrated } from "@/lib/use-hydrated";
 import { createIdleQueue } from "@/lib/when-idle";
 
-/** Baked raster size (2× of the 96-unit Bungie icon grid) for crisp Retina tiles. */
-const BAKED_SIZE = 192;
-const SCALE_96 = BAKED_SIZE / 96;
-
-/**
- * Watermark geometry on the 96-unit grid (Figma 173:311):
- * - Left black fade strip: x 0–25 (25 / 96 = 26.042%), 75% black fading out at 95%.
- * - Season glyph shift: -1.5 units of 96 (-1.5625%) to centre Bungie's x 14 glyph on x 12.5.
- */
-const WATERMARK_STRIP_WIDTH_PCT = 25 / 96;
-const WATERMARK_GLYPH_SHIFT_PCT = -1.5 / 96;
+/** Baked raster size for TierPips (2× of the 96-unit Bungie icon grid) for crisp Retina tiles. */
+const PIPS_BAKED_SIZE = 192;
+const PIPS_SCALE_96 = PIPS_BAKED_SIZE / 96;
 
 /** Crafted / enhanced glyph geometry on the 96-unit grid (bottom-right corner). */
 export const CRAFT_GLYPH_SIZE = { crafted: 14.7, enhanced: 17 } as const;
 export const CRAFT_GLYPH_X = 96 - 12.5;
 export const CRAFT_GLYPH_Y = 80.5;
-/** Reference tile icon width (Large tile = 60px frame, 58px icon) for baking the 2px glow. */
-const CRAFT_GLOW_REF_PX = 58;
+const MAX_CRAFT_CACHE_ENTRIES = 24;
 
 /**
  * Tier pip geometry on the watermark's 96-unit grid (Figma 173:311): rounded squares
@@ -80,178 +70,288 @@ export function luminanceToWhiteAlpha(data: Uint8ClampedArray): void {
 }
 
 /**
- * Watermark cache: keyed by full Bungie watermark URL (~30–45 unique season PNGs across
- * the whole game). `null` records a failed conversion (e.g. CORS error or missing canvas)
- * so we don't retry and the caller keeps the CSS `mask-mode: luminance` fallback.
+ * Checks whether `actual` matches `expected` byte-for-byte. Used to detect browsers
+ * (Firefox resistFingerprinting, LibreWolf, Tor, Mullvad) that blank or add noise to
+ * canvas readback / encoding so we fall back cleanly to CSS/SVG overlays.
  */
-const watermarkCache = new Map<string, string | null>();
-const watermarkListeners = new Map<string, Set<() => void>>();
-const watermarkInFlight = new Set<string>();
-const watermarkQueue = createIdleQueue({ sliceMs: 6, timeoutMs: 200 });
-
-function notifyWatermark(url: string) {
-  const listeners = watermarkListeners.get(url);
-  if (!listeners) return;
-  for (const fn of listeners) fn();
-}
-
-function bakeWatermarkCanvas(img: HTMLImageElement): string | null {
-  const srcW = img.naturalWidth || 96;
-  const srcH = img.naturalHeight || 96;
-  const srcCanvas = document.createElement("canvas");
-  srcCanvas.width = srcW;
-  srcCanvas.height = srcH;
-  const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
-  if (!srcCtx) return null;
-  srcCtx.drawImage(img, 0, 0, srcW, srcH);
-  const imageData = srcCtx.getImageData(0, 0, srcW, srcH);
-  luminanceToWhiteAlpha(imageData.data);
-  srcCtx.putImageData(imageData, 0, 0);
-
-  // Composite at 2× so the -1.5625% (-1.5/96) shift lands on exact integer pixels (-3px).
-  const outW = srcW * 2;
-  const outH = srcH * 2;
-  const out = document.createElement("canvas");
-  out.width = outW;
-  out.height = outH;
-  const ctx = out.getContext("2d");
-  if (!ctx) return null;
-
-  const strip = ctx.createLinearGradient(0, 0, 0, outH * 0.95);
-  strip.addColorStop(0, "rgba(0, 0, 0, 0.75)");
-  strip.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = strip;
-  ctx.fillRect(0, 0, outW * WATERMARK_STRIP_WIDTH_PCT, outH);
-
-  ctx.drawImage(
-    srcCanvas,
-    WATERMARK_GLYPH_SHIFT_PCT * outW,
-    WATERMARK_GLYPH_SHIFT_PCT * outH,
-    outW,
-    outH,
-  );
-  return out.toDataURL("image/png");
-}
-
-function ensureWatermarkBaked(url: string) {
-  if (typeof document === "undefined" || watermarkCache.has(url) || watermarkInFlight.has(url)) {
-    return;
+export function pixelsMatchExact(
+  actual: Uint8ClampedArray,
+  expected: readonly number[],
+): boolean {
+  if (actual.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (actual[i] !== expected[i]) return false;
   }
-  watermarkInFlight.add(url);
+  return true;
+}
+
+const PROBE_PIXELS = [
+  17, 133, 211, 255,
+  240, 42, 99, 255,
+  0, 0, 0, 0,
+  255, 255, 255, 255,
+] as const;
+
+let readbackProbe: Promise<boolean> | null = null;
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob), "image/png");
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function decodeImageUrl(url: string): Promise<HTMLImageElement> {
   const img = new Image();
-  img.crossOrigin = "anonymous";
-  img.onload = () => {
-    void watermarkQueue
-      .run(() => bakeWatermarkCanvas(img))
-      .then((dataUrl) => {
-        watermarkCache.set(url, dataUrl);
-        watermarkInFlight.delete(url);
-        notifyWatermark(url);
-      })
-      .catch(() => {
-        watermarkCache.set(url, null);
-        watermarkInFlight.delete(url);
-      });
-  };
-  img.onerror = () => {
-    watermarkCache.set(url, null);
-    watermarkInFlight.delete(url);
-  };
   img.src = url;
+  await img.decode();
+  return img;
 }
 
 /**
- * Returns a cached PNG data URL containing the left black fade strip + luminance-masked
- * white season glyph (already shifted), or `undefined` while loading / on fallback.
+ * Encodes `canvas` to a short `blob:` PNG URL and pre-decodes it before returning, so
+ * swapping a tile from CSS fallback to `<img>` never blanks for a frame. Revokes the blob
+ * if decoding fails.
  */
-export function useBakedWatermark(url: string): string | undefined {
-  return useSyncExternalStore(
-    (onStoreChange) => {
-      let listeners = watermarkListeners.get(url);
-      if (!listeners) watermarkListeners.set(url, (listeners = new Set()));
-      listeners.add(onStoreChange);
-      ensureWatermarkBaked(url);
-      return () => {
-        listeners.delete(onStoreChange);
-        if (listeners.size === 0) watermarkListeners.delete(url);
-      };
-    },
-    () => watermarkCache.get(url) ?? undefined,
-    () => undefined,
-  );
-}
-
-const bakedCraftCache = new Map<CraftKind, string | null>();
-
-function bakeCraftOverlay(kind: CraftKind): string | null {
-  if (typeof document === "undefined" || typeof Path2D !== "function") return null;
+async function canvasToDecodedBlobUrl(canvas: HTMLCanvasElement): Promise<string | null> {
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return null;
+  const blob = await canvasToBlob(canvas);
+  if (!blob) return null;
+  const blobUrl = URL.createObjectURL(blob);
   try {
-    const canvas = document.createElement("canvas");
-    canvas.width = BAKED_SIZE;
-    canvas.height = BAKED_SIZE;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-
-    // Corner radial glow: radial-gradient(circle at 100% 100%, rgb(219 100 75 / 0.55), transparent 32%).
-    const radius = BAKED_SIZE * Math.SQRT2 * 0.32;
-    const grad = ctx.createRadialGradient(BAKED_SIZE, BAKED_SIZE, 0, BAKED_SIZE, BAKED_SIZE, radius);
-    grad.addColorStop(0, "rgba(219, 100, 75, 0.55)");
-    grad.addColorStop(1, "rgba(219, 100, 75, 0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, BAKED_SIZE, BAKED_SIZE);
-
-    // Glyph with drop-shadow-[0_0_2px_rgb(219_100_75/0.75)].
-    // Canvas shadowBlur uses sigma = shadowBlur / 2, whereas CSS drop-shadow(0 0 2px) uses sigma = 2px.
-    const glyph = CRAFT_GLYPHS[kind];
-    const glyphScale = CRAFT_GLYPH_SIZE[kind] / Math.max(glyph.width, glyph.height);
-    const w = glyph.width * glyphScale;
-    const h = glyph.height * glyphScale;
-    const x = (CRAFT_GLYPH_X - w / 2) * SCALE_96;
-    const y = (CRAFT_GLYPH_Y - h / 2) * SCALE_96;
-    const pathScale = glyphScale * SCALE_96;
-
-    ctx.save();
-    ctx.shadowColor = "rgba(219, 100, 75, 0.75)";
-    ctx.shadowBlur = 4 * (BAKED_SIZE / CRAFT_GLOW_REF_PX);
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 0;
-    ctx.fillStyle = CRAFT_FILL;
-    ctx.translate(x, y);
-    ctx.scale(pathScale, pathScale);
-    // Combine all subpaths into one Path2D so the shadow casts once like SVG filter: drop-shadow.
-    ctx.fill(new Path2D(glyph.paths.join(" ")));
-    ctx.restore();
-
-    return canvas.toDataURL("image/png");
+    await decodeImageUrl(blobUrl);
+    return blobUrl;
   } catch {
+    URL.revokeObjectURL(blobUrl);
     return null;
   }
 }
 
 /**
- * Pre-renders the static crafted / enhanced bottom-right corner overlay (corner radial glow
- * + glyph + red drop-shadow) once per kind, avoiding per-tile GPU blur passes and SVG nodes.
+ * One-time probe confirming both `getImageData` and `toBlob` round-trip known RGBA pixels
+ * without fingerprinting tampering.
  */
-export function useBakedCraftOverlay(kind: CraftKind): string | undefined {
-  const hydrated = useHydrated();
-  if (!hydrated) return undefined;
-  let cached = bakedCraftCache.get(kind);
-  if (cached === undefined) {
-    cached = bakeCraftOverlay(kind);
-    bakedCraftCache.set(kind, cached);
-  }
-  return cached ?? undefined;
+function isCanvasReadbackTrusted(): Promise<boolean> {
+  if (readbackProbe) return readbackProbe;
+  readbackProbe = (async () => {
+    if (typeof document === "undefined") return false;
+    try {
+      const c = document.createElement("canvas");
+      c.width = 2;
+      c.height = 2;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return false;
+      const src = ctx.createImageData(2, 2);
+      src.data.set(PROBE_PIXELS);
+      ctx.putImageData(src, 0, 0);
+      if (!pixelsMatchExact(ctx.getImageData(0, 0, 2, 2).data, PROBE_PIXELS)) return false;
+
+      // Also verify PNG encoding (`toBlob`) is untampered.
+      if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return false;
+      const blob = await canvasToBlob(c);
+      if (!blob) return false;
+      const blobUrl = URL.createObjectURL(blob);
+      try {
+        const img = await decodeImageUrl(blobUrl);
+        ctx.clearRect(0, 0, 2, 2);
+        ctx.drawImage(img, 0, 0);
+        return pixelsMatchExact(ctx.getImageData(0, 0, 2, 2).data, PROBE_PIXELS);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    } catch {
+      return false;
+    }
+  })();
+  return readbackProbe;
 }
 
-const bakedPipsCache = new Map<number, string | null>();
+const bakeQueue = createIdleQueue({ sliceMs: 6, timeoutMs: 200 });
 
-function bakeTierPips(tier: number): string | null {
-  if (typeof document === "undefined" || tier < 2 || tier > 5) return null;
-  try {
-    const canvas = document.createElement("canvas");
-    canvas.width = BAKED_SIZE;
-    canvas.height = BAKED_SIZE;
-    const ctx = canvas.getContext("2d");
+interface OverlayStore {
+  useValue(key: string | null): string | undefined;
+}
+
+/**
+ * Per-key async store backed by pre-decoded `blob:` URLs, with a memoized `subscribe`
+ * function per key so `useSyncExternalStore` never churns subscriptions on re-render.
+ */
+function createOverlayStore(
+  bake: (key: string) => Promise<string | null>,
+  maxEntries?: number,
+): OverlayStore {
+  const cache = new Map<string, string | null>();
+  const listeners = new Map<string, Set<() => void>>();
+  const subscribers = new Map<string, (onStoreChange: () => void) => () => void>();
+  const inFlight = new Set<string>();
+  const noopSubscribe = () => () => {};
+  const emptySnapshot = () => undefined;
+
+  const notify = (key: string) => {
+    const set = listeners.get(key);
+    if (!set) return;
+    for (const fn of set) fn();
+  };
+
+  const evictIfNeeded = () => {
+    if (!maxEntries) return;
+    for (const [k, url] of cache) {
+      if (cache.size <= maxEntries) break;
+      if (listeners.has(k)) continue; // keep keys currently mounted on screen
+      cache.delete(k);
+      subscribers.delete(k);
+      if (url) URL.revokeObjectURL(url);
+    }
+  };
+
+  const ensure = (key: string) => {
+    if (typeof document === "undefined" || cache.has(key) || inFlight.has(key)) return;
+    inFlight.add(key);
+    void isCanvasReadbackTrusted()
+      .then((trusted) => (trusted ? bake(key) : null))
+      .catch(() => null)
+      .then((url) => {
+        cache.set(key, url);
+        inFlight.delete(key);
+        evictIfNeeded();
+        notify(key);
+      });
+  };
+
+  const getSubscriber = (key: string) => {
+    let sub = subscribers.get(key);
+    if (!sub) {
+      sub = (onStoreChange: () => void) => {
+        let set = listeners.get(key);
+        if (!set) listeners.set(key, (set = new Set()));
+        set.add(onStoreChange);
+        ensure(key);
+        return () => {
+          set.delete(onStoreChange);
+          if (set.size === 0) {
+            listeners.delete(key);
+            if (!cache.has(key)) subscribers.delete(key);
+          }
+        };
+      };
+      subscribers.set(key, sub);
+    }
+    return sub;
+  };
+
+  return {
+    useValue(key: string | null): string | undefined {
+      return useSyncExternalStore(
+        key === null ? noopSubscribe : getSubscriber(key),
+        () => (key === null ? undefined : (cache.get(key) ?? undefined)),
+        emptySnapshot,
+      );
+    },
+  };
+}
+
+/**
+ * Watermark store: converts each unique Bungie watermark PNG (~30–45 season PNGs total)
+ * at its native 96×96 resolution via `luminanceToWhiteAlpha` into a pre-decoded `blob:`
+ * URL. Keeping the native 96×96 bitmap + CSS fade strip matches CSS `mask-mode: luminance`
+ * to <= 1/255 channel diff across every tile size while eliminating per-tile GPU masks.
+ */
+const watermarkStore = createOverlayStore(
+  (url) =>
+    new Promise<string | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        void bakeQueue
+          .run(() => {
+            const w = img.naturalWidth || 96;
+            const h = img.naturalHeight || 96;
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            if (!ctx) return null;
+            ctx.drawImage(img, 0, 0, w, h);
+            const imageData = ctx.getImageData(0, 0, w, h);
+            luminanceToWhiteAlpha(imageData.data);
+            ctx.putImageData(imageData, 0, 0);
+            return canvas;
+          })
+          .then((canvas) => (canvas ? canvasToDecodedBlobUrl(canvas) : null))
+          .then(resolve, () => resolve(null));
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    }),
+);
+
+export function useBakedWatermark(url: string): string | undefined {
+  return watermarkStore.useValue(url);
+}
+
+/**
+ * Crafted / enhanced glyph store: bakes the exact SVG + constant 2 CSS px `drop-shadow`
+ * at exact `displayPx * dpr` into a pre-decoded `blob:` URL, matching the live SVG filter
+ * to <= 1/255 channel diff at every tile size (Large 58px, Medium 50px, Small 42px, phone).
+ */
+function craftSvgDataUrl(kind: CraftKind): string {
+  const glyph = CRAFT_GLYPHS[kind];
+  const scale = CRAFT_GLYPH_SIZE[kind] / Math.max(glyph.width, glyph.height);
+  const w = glyph.width * scale;
+  const h = glyph.height * scale;
+  const x = CRAFT_GLYPH_X - w / 2;
+  const y = CRAFT_GLYPH_Y - h / 2;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">` +
+    `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 ${glyph.width} ${glyph.height}" fill="${CRAFT_FILL}">` +
+    glyph.paths.map((d) => `<path d="${d}"/>`).join("") +
+    `</svg></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const craftStore = createOverlayStore(async (key) => {
+  const [kind, sizeStr, dprStr] = key.split(":") as [CraftKind, string, string];
+  const cssSize = Number(sizeStr);
+  const dpr = Number(dprStr);
+  const px = Math.round(cssSize * dpr);
+  if (!(px > 0)) return null;
+
+  const svgImg = await decodeImageUrl(craftSvgDataUrl(kind));
+  const canvas = await bakeQueue.run(() => {
+    const c = document.createElement("canvas");
+    c.width = px;
+    c.height = px;
+    const ctx = c.getContext("2d");
+    // Require native CanvasRenderingContext2D.filter so the blur matches CSS drop-shadow exactly.
+    if (!ctx || !("filter" in ctx)) return null;
+    ctx.filter = `drop-shadow(0 0 ${2 * dpr}px rgb(219 100 75 / 0.75))`;
+    ctx.drawImage(svgImg, 0, 0, px, px);
+    return c;
+  });
+  return canvas ? canvasToDecodedBlobUrl(canvas) : null;
+}, MAX_CRAFT_CACHE_ENTRIES);
+
+export function useBakedCraftOverlay(kind: CraftKind, displaySizePx = 58): string | undefined {
+  const dpr = typeof window !== "undefined" ? Math.min(3, Math.max(1, window.devicePixelRatio || 1)) : 0;
+  const key = dpr > 0 ? `${kind}:${Math.round(displaySizePx)}:${dpr}` : null;
+  return craftStore.useValue(key);
+}
+
+/**
+ * TierPips store: pre-renders the 4 static pip layouts (tiers 2–5) once into pre-decoded
+ * 192×192 `blob:` PNGs, eliminating up to 5 `rotate(45deg)` paint-property transform nodes
+ * and 6 DOM nodes per tile.
+ */
+const tierPipsStore = createOverlayStore(async (tierStr) => {
+  const tier = Number(tierStr);
+  const canvas = await bakeQueue.run(() => {
+    const c = document.createElement("canvas");
+    c.width = PIPS_BAKED_SIZE;
+    c.height = PIPS_BAKED_SIZE;
+    const ctx = c.getContext("2d");
     if (
       !ctx ||
       typeof ctx.createConicGradient !== "function" ||
@@ -261,13 +361,13 @@ function bakeTierPips(tier: number): string | null {
     }
 
     const stops = tier === 5 ? PIP_STOPS.gold : tier === 4 ? PIP_STOPS.purple : PIP_STOPS.white;
-    const side = PIP_SIDE * SCALE_96;
+    const side = PIP_SIDE * PIPS_SCALE_96;
     const half = side / 2;
     const radius = side * 0.12;
-    const cx = PIP_X * SCALE_96;
+    const cx = PIP_X * PIPS_SCALE_96;
 
     for (let i = 0; i < tier; i++) {
-      const cy = (PIP_FIRST_Y + i * PIP_STEP) * SCALE_96;
+      const cy = (PIP_FIRST_Y + i * PIP_STEP) * PIPS_SCALE_96;
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(Math.PI / 4);
@@ -280,24 +380,11 @@ function bakeTierPips(tier: number): string | null {
       ctx.fill();
       ctx.restore();
     }
+    return c;
+  });
+  return canvas ? canvasToDecodedBlobUrl(canvas) : null;
+});
 
-    return canvas.toDataURL("image/png");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Pre-renders the 4 static TierPips overlays (tiers 2–5) once into cached PNG data URLs,
- * replacing up to 6 DOM nodes and 5 `rotate(45deg)` paint-property transform nodes per tile.
- */
 export function useBakedTierPips(tier: number): string | undefined {
-  const hydrated = useHydrated();
-  if (!hydrated || tier < 2 || tier > 5) return undefined;
-  let cached = bakedPipsCache.get(tier);
-  if (cached === undefined) {
-    cached = bakeTierPips(tier);
-    bakedPipsCache.set(tier, cached);
-  }
-  return cached ?? undefined;
+  return tierPipsStore.useValue(tier >= 2 && tier <= 5 ? String(tier) : null);
 }

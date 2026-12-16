@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { luminanceToWhiteAlpha } from "./tile-overlays";
+import { luminanceToWhiteAlpha, pixelsMatchExact } from "./tile-overlays";
 
 describe("luminanceToWhiteAlpha", () => {
   test("turns opaque black strip pixels transparent and white glyph pixels opaque white", () => {
@@ -28,5 +28,16 @@ describe("luminanceToWhiteAlpha", () => {
       255, 255, 255, 72,
       255, 255, 255, 128,
     ]);
+  });
+});
+
+describe("pixelsMatchExact", () => {
+  test("returns true only when every channel matches identically", () => {
+    const expected = [17, 133, 211, 255, 0, 0, 0, 0];
+    expect(pixelsMatchExact(new Uint8ClampedArray(expected), expected)).toBe(true);
+    // Tampered / noisy pixel (e.g. Firefox resistFingerprinting) must fail.
+    expect(pixelsMatchExact(new Uint8ClampedArray([18, 133, 211, 255, 0, 0, 0, 0]), expected)).toBe(false);
+    // All-white blank readback must fail.
+    expect(pixelsMatchExact(new Uint8ClampedArray([255, 255, 255, 255, 255, 255, 255, 255]), expected)).toBe(false);
   });
 });
