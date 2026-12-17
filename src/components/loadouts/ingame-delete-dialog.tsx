@@ -84,12 +84,12 @@ export function InGameDeleteDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-3xl">
         <DialogHeader className="pr-8">
           <DialogTitle>Delete in-game loadouts</DialogTitle>
           <DialogDescription>
-            Pick the slots to empty in the game. This can&apos;t be undone. Loadouts saved
-            here stay as they are.
+            Pick the slots to empty {characters.length === 1 ? `on your ${className}` : "in the game"}.
+            This can&apos;t be undone. Loadouts saved in Conflux stay as they are.
           </DialogDescription>
         </DialogHeader>
 
@@ -126,7 +126,7 @@ export function InGameDeleteDialog({
         <DialogFooter className="sm:items-center">
           {confirming ? (
             <>
-              <p role="alert" className="text-destructive text-sm sm:mr-auto">
+              <p role="alert" className="text-destructive text-sm max-sm:order-last sm:mr-auto">
                 Delete {what} from your {className}? This can&apos;t be undone.
               </p>
               <Button variant="outline" onClick={() => setConfirming(false)}>

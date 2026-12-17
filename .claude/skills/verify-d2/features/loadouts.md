@@ -9,6 +9,7 @@ The Loadouts page has three tabs. Conflux lists the user's saved loadouts as car
 - `lo-equip` makes Equip stream an apply and report it applied.
 - `lo-ingame` makes Save in-game equip the loadout and then snapshot it into the chosen slot.
 - `lo-ingame-delete` empties the in-game slots ticked in "Delete in-game loadouts".
+- `lo-ingame-delete-all` opens Delete loadouts under In the game now on the In-game tab. Select all, review the count and character, then confirm to empty the filled slots (`run loadouts-ingame-delete`).
 - `lo-delete` deletes one loadout after a confirm dialog.
 - `lo-bulk` makes "Delete all loadouts" empty the list.
 - `lo-ingame-tab` shows the character's slots on the In-game tab and survives a reload (journey `loadouts-ingame.mjs`, as are the next two).
