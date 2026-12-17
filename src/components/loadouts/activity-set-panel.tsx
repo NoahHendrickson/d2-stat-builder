@@ -299,6 +299,7 @@ function RunConfirmDialog({
               </li>
             );
           })}
+          {checked?.staging.warning && <li className="text-xs text-warning">{checked.staging.warning}</li>}
           {room.length > 0 && (
             <li className="text-xs">
               <details>

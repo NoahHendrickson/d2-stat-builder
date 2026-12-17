@@ -173,7 +173,7 @@ export async function checkActivitySet(
     return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input,
       room: staging.room, rotation: staging.rotation, left: staging.left };
   }
-  const resaveStaging = !forceAll && (staging.rotation || staging.left.length || staging.restoreWeapons?.length) &&
+  const resaveStaging = !forceAll && (staging.rotation || staging.left.length || staging.restoreWeapons?.length || staging.warning) &&
     plans.some(p => p.kind === "exact" || p.kind === "relabel-only")
     ? planSetStaging(forceApply(plans), set.characterId, queryClient, armory.weapons) : undefined;
   return { kind: "checked", ...input, startedAt, revision, manifest, staging, resaveStaging, plans, forced: forceAll,

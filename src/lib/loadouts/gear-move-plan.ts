@@ -52,11 +52,8 @@ export interface GearMovePlan {
 
 /** Only weapons carried by the original owner qualify, even after vault relief. */
 export function weaponReplacements(inventory: ManagerInventory) {
-  const ids = new Map<string, string>();
-  for (const c of inventory.characters) for (const row of WEAPON_ROWS) {
-    for (const item of c.inventory[row.hash] ?? []) if (!item.locked && item.tierType !== TIER_EXOTIC) ids.set(item.key, c.id);
-  }
-  return ids;
+  return new Map(inventory.characters.flatMap(c => WEAPON_ROWS.flatMap(({ hash }) =>
+    (c.inventory[hash] ?? []).filter(i => !i.locked && i.tierType !== TIER_EXOTIC).map(i => [i.key, c.id] as const))));
 }
 
 /** Exclude every hop of the requested item, including transit through the vault. */

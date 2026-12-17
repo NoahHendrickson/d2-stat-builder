@@ -5,7 +5,7 @@ import type { SetSlotPlan } from "./slot-match";
 import { TIER_EXOTIC } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
-import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear, weaponReplacements } from "./gear-move-plan";
+import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
 
 const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   key,
@@ -108,25 +108,6 @@ describe("planGearMoves", () => {
         "titan helm: Your Hunter can't wear",
       ],
     });
-  });
-
-  test("Apply needs a local spare, a transferable weapon and vault space", () => {
-    const worn = gun("worn");
-    const spare = gun("spare", { locked: true });
-    const i = inv([character("H", 1), character("T", 0, {
-      equipped: { [BUCKETS.kinetic]: worn },
-      inventory: kinetic([spare, gun("exotic", { tierType: TIER_EXOTIC }), gun("wrong class", { classType: 1 })]),
-    })], [gun("vault")]);
-    const attempt = () => planGearMoves(i, [worn], "H", { annotations: {}, replacements: weaponReplacements(i) }, { applying: true });
-    expect(attempt()).toMatchObject({ moves: [], left: [{ name: "worn", reason: expect.stringContaining("Titan") }] });
-    spare.locked = false;
-    expect(attempt().moves[0].steps[0]).toMatchObject({ item: { key: "spare" }, replaces: worn });
-    worn.transferStatus = 2;
-    expect(attempt().left[0].reason).toMatch(/Cannot transfer/);
-    worn.transferStatus = 1;
-    i.vaultCapacity = 1;
-    i.vault[BUCKETS.kinetic][0].transferStatus = 2;
-    expect(attempt()).toMatchObject({ moves: [], left: [{ reason: expect.stringContaining("Vault is full") }] });
   });
 
   test("a full slot sends out its least wanted item, never one of the gear", () => {

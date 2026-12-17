@@ -199,7 +199,18 @@ async function run(
   const { reserved, rotation } = staging;
   if (staging.moves.length) update({ phase: "Moving gear and making room…" });
   const stageStart = Date.now();
-  const staged = await stageSet(staging, queryClient, () => !!state.ended);
+  const stage = async (slot?: RotationSlot, receipts?: KnownSpots) => {
+    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts);
+    if (!result.error || result.reauth || state.ended || !staging.restoreWeapons?.length) return result;
+    // Never continue across a missing dependency. Only optional final weapons may be left.
+    const missing = (slot ?? staging).moves.map(m => m.item.key).filter(id => result.spots.get(id)?.characterId !== set.characterId);
+    if (!missing.length || missing.some(id => !staging.restoreWeapons?.some(w => w.id === id) ||
+        plans.some(p => p.kind !== "blocked" && p.gear.some(i => i.instanceId === id)))) return result;
+    staging.restoreWeapons = staging.restoreWeapons.filter(w => !missing.includes(w.id));
+    staging.warning = `Couldn't move optional weapons for the final slot. ${result.error}`;
+    return { ...result, error: undefined };
+  };
+  const staged = await stage();
   timing.stageMs = Date.now() - stageStart;
   if (staged.error) {
     toast.warning("Stopped before saving slots", staged.error);
@@ -232,7 +243,7 @@ async function run(
       if (!mintedAfterWrite(read.mintedAt, state.equippedAt, check.inventoryOffset, 1)) receipts = known;
     }
     const rotationStart = Date.now();
-    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts)
+    const result = await stage(slot, receipts)
       .finally(() => { timing.stageMs += Date.now() - rotationStart; });
     for (const { item, to } of room) {
       if (to.kind === "vault" && result.spots.get(item.key)?.location === "vault") vaulted.set(item.key, item.name);
@@ -483,7 +494,7 @@ async function run(
   }
 
   if (state.ended === "signed-out") return attemptedWrite;
-  const summary = summarizeRun(set.name, slots, lastEquipFailure);
+  const summary = summarizeRun(set.name, slots, lastEquipFailure ?? staging.warning);
   const inVault = [...vaulted].flatMap(([id, name]) => known.get(id)?.location === "vault" ? [name] : []);
   if (inVault.length) {
     summary.description = [summary.description, `Sent to vault: ${inVault.join(", ")}`].filter(Boolean).join(". ");
@@ -523,7 +534,7 @@ async function restoreLast(
   if (state.equippedAt === undefined && wearing(last, current, characterId, manifest)) return;
   const pieces = new Map(current.pieces.map(p => [p.instanceId, p]));
   const weapons = new Map(current.weapons?.map(w => [w.instanceId, w]));
-  if (!offCharacterItem(last.slot, characterId, pieces, weapons) && safeWholeSlot(last, current, characterId)) {
+  if (!check.staging.warning && !offCharacterItem(last.slot, characterId, pieces, weapons) && safeWholeSlot(last, current, characterId)) {
     update({ phase: `Equipping slot ${last.index + 1}…` });
     await actionGap.wait();
     if (state.ended) return;

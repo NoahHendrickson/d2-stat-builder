@@ -649,7 +649,7 @@ describe("runActivitySet", () => {
     expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 1);
   });
 
-  test("falls back to applySavedLoadout without snapshot if an earlier apply vaulted the last slot's gear", async () => {
+  test.each([CHAR, "other"])("restores only available optional weapons without another snapshot (owner %s)", async characterId => {
     const plans = planFor(["apply", "exact"]);
     const last = plans[1];
     if (last.kind === "blocked") throw Error();
@@ -657,7 +657,7 @@ describe("runActivitySet", () => {
     last.slot.items = [{ itemInstanceId: "gun", itemHash: 1, plugs: {} }];
     planSetSlots.mockReturnValue(plans);
     offCharacterItem.mockReturnValue({ name: "Boots" });
-    const data = { ...lagging, weapons: [{ instanceId: "gun", itemHash: 1, slot: "kinetic", characterId: CHAR }] } as Armory;
+    const data = { ...lagging, weapons: [{ instanceId: "gun", itemHash: 1, slot: "kinetic", characterId }] } as Armory;
     const refreshArmory = vi.fn(async () => ({ data, mintedAt: Date.now(), isSuccess: true, error: null }));
     await runActivitySet({
       set,
@@ -671,7 +671,8 @@ describe("runActivitySet", () => {
     expect(equipInGameSlot).not.toHaveBeenCalled();
     expect(applySavedLoadout).toHaveBeenCalledTimes(2);
     expect((applySavedLoadout.mock.calls[1][0] as { snapshot?: unknown }).snapshot).toBeUndefined();
-    expect(applySavedLoadout.mock.calls[1][0].saved.loadout.equipped).toEqual([{ id: "gun", hash: 1 }]);
+    expect(applySavedLoadout.mock.calls[1][0].saved.loadout.equipped).toEqual(characterId === CHAR ? [{ id: "gun", hash: 1 }] : []);
+    if (characterId !== CHAR) expect(toastMock.warning).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("optional"));
     expect(last.saved.loadout.equipped).toEqual([]);
   });
 

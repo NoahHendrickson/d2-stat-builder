@@ -136,7 +136,7 @@ test("a direct slot save sends the requested look and stops before equipping if 
   });
 });
 
-test.each(["worn", "stale", "full", "refused"])("release a worn weapon before transfer and equip (%s)", async scenario => {
+test.each(["worn", "stale", "full", "refused", "locked", "bound", "no room"])("release a worn weapon before transfer and equip (%s)", async scenario => {
   const ok = scenario !== "refused";
   const full = scenario === "full";
   const manager = await import("../inventory/use-inventory");
@@ -144,17 +144,15 @@ test.each(["worn", "stale", "full", "refused"])("release a worn weapon before tr
   const { runGearJob } = await import("./gear-job");
   const gun = { instanceId: "11", itemHash: 700, name: "Exotic", typeName: "Rifle", isExotic: true,
     characterId: "2", location: scenario === "stale" ? "inventory" as const : "equipped" as const, slot: "kinetic" as const };
-  const item = { ...gun, key: "11", classType: 3, tierType: 6, bucketHash: BUCKETS.kinetic, locked: false, transferStatus: 1 };
-  const spare = { ...item, key: "12", instanceId: "12", name: "Spare", tierType: 5, transferStatus: 0 };
+  const item = { ...gun, key: "11", classType: 3, tierType: 6, bucketHash: BUCKETS.kinetic, locked: false, transferStatus: scenario === "bound" ? 2 : 1 };
+  const spare = { ...item, key: "12", instanceId: "12", name: "Spare", locked: scenario === "locked", tierType: 5, transferStatus: 0 };
   const inventory = { characters: [
     { id: CHAR, classType: 1, equipped: {}, inventory: {}, postmaster: [] },
-    { id: "2", classType: 0, equipped: { [BUCKETS.kinetic]: item }, inventory: { [BUCKETS.kinetic]: [spare] }, postmaster: [] },
-  ], vault: {}, vaultCapacity: 700, vaultCount: 0, account: {} } as unknown as ManagerInventory;
+    { id: "2", classType: 0, equipped: { [BUCKETS.kinetic]: item }, postmaster: [],
+      inventory: { [BUCKETS.kinetic]: [spare, { ...spare, key: "13", instanceId: "13", locked: false, tierType: 6 }] } },
+  ], vault: full ? { [BUCKETS.helmet]: [{ ...spare, key: "1001", instanceId: "1001", bucketHash: BUCKETS.helmet }] } : {},
+    vaultCapacity: scenario === "no room" ? 0 : 1, vaultCount: full ? 1 : 0, account: {} } as unknown as ManagerInventory;
   const armor = full ? [{ ...page.pieces[1], location: "vault" as const, characterId: undefined }] : [];
-  if (full) {
-    inventory.vaultCount = inventory.vaultCapacity = 1;
-    inventory.vault[BUCKETS.helmet] = [{ ...spare, key: "1001", instanceId: "1001", bucketHash: BUCKETS.helmet } as never];
-  }
   const peek = vi.spyOn(manager, "peekInventory").mockReturnValue({ membershipId: "1", inventory });
   const calls: string[] = [];
   vi.mocked(fetch).mockImplementation(async (url, init) => {
@@ -174,7 +172,11 @@ test.each(["worn", "stale", "full", "refused"])("release a worn weapon before tr
       resolved: resolveLoadout(loadout, new Map(armor.map(p => [p.instanceId, p])), manifest, new Map([["11", gun]])),
       character: page.characters[0], armory: armor, weapons: [gun], manifest, queryClient: new QueryClient(),
     }));
-    if (ok) {
+    const blocked = { locked: /Titan/, bound: /Cannot transfer/, "no room": /Vault is full/ }[scenario];
+    if (blocked) {
+      expect(calls).toEqual([]);
+      expect(result?.verificationError).toMatch(blocked);
+    } else if (ok) {
       expect(calls).toEqual([...(full ? [`fromVault/1001/${CHAR}`] : []), "equip/12/2", "toVault/11/2", `fromVault/11/${CHAR}`, "apply"]);
       expect(sentBodies[0]).toMatchObject({ items: loadout.equipped.map(ref => ({
         itemInstanceId: ref.id, location: "inventory", characterId: CHAR,
