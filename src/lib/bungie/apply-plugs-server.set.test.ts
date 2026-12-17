@@ -1,4 +1,4 @@
-import { setSlotPolicy } from "../loadouts/apply-policy";
+import { SINGLE_APPLY, SINGLE_SNAPSHOT, setSlotPolicy } from "../loadouts/apply-policy";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
 import {
@@ -38,8 +38,40 @@ describe("activity set snapshot verification", () => {
     await vi.runAllTimersAsync();
     const result = await pending;
     expect(result.verificationError).toBeUndefined();
-    expect(result.plan.plugs.map(p => p.socketIndex)).toEqual([2, 1]);
+    expect(insertSocketPlugFree.mock.calls.map(([, r]) => r.plug.socketIndex)).toEqual([1, 2, 1]);
     expect(real[HELMET].sockets).toEqual([E_GEN, 80, E_HEAD, 81, 82, 83]);
+  });
+
+  test.each([
+    ["restore after a copy refusal", SINGLE_APPLY, true],
+    ["leave the original alone", SINGLE_SNAPSHOT, false],
+  ] as const)("failed free mod moves %s", async (_, policy, capped) => {
+    const real = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } };
+    fakeBungie(real, { drop: new Map([[HELMET + ":1:80", 2]]), copyLimits: capped ? new Map([[80, 1]]) : undefined });
+    const pending = applyPlugTargets({ ...request, policy, targets: { costs: {}, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [{ index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD }],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).outcomes.some(o => !o.result.ok)).toBe(true);
+    expect(insertSocketPlugFree.mock.calls.map(([, r]) => r.plug.socketIndex)).toEqual(capped ? [1, 2, 1, 1, 2] : [1, 1]);
+    expect(real[HELMET].sockets).toEqual([E_GEN, E_HEAD, 80]);
+  });
+
+  test("a sockets-only clear receipt showing the final swap frees room for a missing mod even if rereading fails", async () => {
+    const a = SUPER_FONT, b = POWERFUL_ATTRACTION;
+    const before = itemResponse({ capacity: 8, sockets: [MAJOR_SUPER, a, b] });
+    const after = itemResponse({ capacity: 8, sockets: [E_GEN, b, a] });
+    getItem.mockResolvedValueOnce({ Response: before }).mockRejectedValue(new Error("offline"));
+    insertSocketPlugFree.mockResolvedValueOnce({ Response: { item: { sockets: after.sockets } } })
+      .mockResolvedValue({ Response: { item: itemResponse({ capacity: 8, sockets: [MAJOR_SUPER, b, a] }) } });
+    const pending = applyPlugTargets({ ...request, targets: { costs: { ...targets.costs, [b]: 2 }, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [
+        { index: 0, plug: MAJOR_SUPER, empty: E_GEN }, { index: 1, plug: b, empty: E_HEAD }, { index: 2, plug: a, empty: E_HEAD },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).verificationError).toBeUndefined();
+    expect(insertSocketPlugFree.mock.calls.map(([, r]) => r.plug.plugItemHash)).toEqual([E_HEAD, MAJOR_SUPER]);
   });
 
   test.each([

@@ -17,6 +17,10 @@ export function baselineEnergy(
   return Math.max(0, energy.used - managed);
 }
 
+export function plugEnergyCost(def?: { plug?: { energyCost?: { energyCost?: number } } }) {
+  return def?.plug?.energyCost?.energyCost ?? 0;
+}
+
 /**
  * Overlaying newer sockets on an older read must also adjust its energy.
  * Otherwise a removed mod still counts as unmanaged energy on the next slot.
@@ -34,7 +38,7 @@ export function energyWithSockets(
     const next = after[index]?.plugHash;
     if (plugHash && next && plugHash !== next) used += cost(next) - cost(plugHash);
   }
-  return { ...energy, used: Math.max(0, used) };
+  return { ...energy, used: Math.max(0, Math.min(energy.capacity, used)) };
 }
 
 /**

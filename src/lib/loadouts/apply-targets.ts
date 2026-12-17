@@ -146,8 +146,8 @@ export interface PlannedPlug extends PlugRequest {
   current?: number;
   /** The insert empties the socket: a leftover mod is removed, or a perk is freed to move. */
   clear?: true;
-  /** Intermediate armor clear. The final write to this socket follows it. */
-  temporary?: true;
+  /** Final hash after an intermediate armor clear. Internal to the planner. */
+  refill?: number;
   /** Fashion for a piece the character no longer wears: reported as skipped, never sent. */
   notWorn?: true;
 }
@@ -171,7 +171,7 @@ export interface LivePlan {
   kept: PlannedPlug[];
 }
 
-/** One item's part of the plan. Everything in `freeing` runs before anything in `using`. */
+/** One item's part of the plan. The `freeing` phase never exceeds starting energy, even when a move spends released energy. */
 interface ItemPlan {
   freeing: PlannedPlug[];
   using: PlannedPlug[];
@@ -220,11 +220,10 @@ function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost, verify: bool
     return { index: s.index, empty: s.empty, current, desired, assigned: s.plug !== undefined, unavailable };
   });
   const changes = diffArmorSockets(states.filter(s => !s.unavailable), cost);
-  const send = (c: SocketChange): PlannedPlug => {
-    const state = states.find(s => s.index === c.index)!;
-    const plug = planned("armor", id, c.index, c.desired, state.current, !!c.temporary || !state.assigned);
-    return c.temporary ? { ...plug, temporary: true } : plug;
-  };
+  const send = (c: SocketChange): PlannedPlug => ({
+    ...planned("armor", id, c.index, c.desired, c.current, !!c.clear),
+    ...(c.refill !== undefined ? { refill: c.refill } : {}),
+  });
   let overEnergy = false;
   if (item.energy) {
     const base = baselineEnergy(item.energy, states.map((s) => s.current), cost);
@@ -317,8 +316,8 @@ function planArtifact(target: ArtifactTarget, item: LiveItem): ItemPlan {
 /**
  * The inserts that bring every target item to its target, from each item's live sockets
  * (`live` returns undefined for an item Bungie didn't return: it is planned from the
- * client's copy instead). Every piece's energy-freeing inserts run before any that use
- * energy, then the rest in item order (armor, subclass, artifact, fashion): the order the
+ * client's copy instead). Each piece first releases energy and completes moves funded
+ * by those releases, then runs the rest in item order (armor, subclass, artifact, fashion): the order the
  * client planner used.
  */
 export function planFromLive(

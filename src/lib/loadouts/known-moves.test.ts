@@ -143,9 +143,9 @@ describe("a loadout planned after another one in the same run", () => {
       ...stale.pieces[0], energy: { capacity: 10, used: 5 },
       armorSockets: [{ index: 1, plugHash: 10 }],
     }] } as Armory;
-    const manifest = { def: (_: string, hash: number) => ({ plug: { energyCost: { energyCost: hash === 10 ? 3 : 0 } } }) };
+    const manifest = { def: (_: string, hash?: number | null) => ({ plugWhitelist: [], reusablePlugItems: [], plug: { energyCost: { energyCost: hash === 10 ? 3 : 0 } } }) };
     const known = socketsAfterApply(new Map(), { "old-helm": { sockets: [{}, { plugHash: 20 }], confirmed: true } });
-    const updated = withKnownSockets(armory, known, manifest as never);
+    const updated = withKnownSockets(armory, known, manifest);
     expect(updated.pieces[0].energy).toEqual({ capacity: 10, used: 2 });
     expect(known.get("old-helm")?.energy).toBeUndefined();
   });

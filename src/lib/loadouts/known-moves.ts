@@ -5,9 +5,8 @@
 // goes, so what it did is more reliable than a lagging profile.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { Landing } from "../inventory/moves";
-import type { Manifest } from "../manifest/load";
-import { energyWithSockets } from "./energy";
-import { artifactPerksFrom } from "../armory/artifact-items";
+import { energyWithSockets, plugEnergyCost } from "./energy";
+import { artifactPerksFrom, type ArtifactDefLookup } from "../armory/artifact-items";
 import { subclassSocketsFrom } from "../armory/equipped-subclass";
 import type { Armory } from "../armory/fetch";
 import type { ArmorLocation } from "../armory/normalize";
@@ -170,7 +169,7 @@ function withPlug<T extends { index: number; plugHash?: number }>(
 export function withKnownSockets(
   armory: Armory,
   known: KnownSockets,
-  manifest: Manifest,
+  manifest: ArtifactDefLookup,
 ): Armory {
   if (known.size === 0) return armory;
   return {
@@ -180,7 +179,7 @@ export function withKnownSockets(
       if (!snap) return piece;
       const armorSockets = piece.armorSockets?.map((s) => withPlug(s, snap.sockets));
       const energy = snap.energy ?? energyWithSockets(piece.energy, piece.armorSockets ?? [], snap.sockets,
-        hash => manifest.def("DestinyInventoryItemDefinition", hash)?.plug?.energyCost?.energyCost ?? 0);
+        hash => plugEnergyCost(manifest.def("DestinyInventoryItemDefinition", hash)));
       const cosmeticSockets = piece.cosmeticSockets && {
         ...(piece.cosmeticSockets.ornament
           ? { ornament: withPlug(piece.cosmeticSockets.ornament, snap.sockets) }

@@ -12,7 +12,7 @@
 // doesn't fill is reset to its empty plug (see `clearsLeftover`), so it neither stays on
 // the armor nor holds the energy the loadout's own mods need — even when some of the
 // loadout's mods can't be placed. The one carve-out: 0-cost plugs (tuning, artifice)
-// stay unless explicitly requested elsewhere on the piece, since they carry stats, not energy. The plan
+// stay when the loadout doesn't list them, since they carry stats, not energy. The plan
 // decides each socket's final plug first; the actions are the diff from what's socketed.
 // Runtime imports are relative so the module runs under vitest.
 import type { ArmorSocketKind } from "../armory/stats";
@@ -431,14 +431,12 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
       }),
       cost,
     );
-    // The diff can release an otherwise retained free mod that moves elsewhere.
-    for (const c of changes.freeing) if (!st.taken.has(c.index)) delete row[c.index];
     const action = (c: SocketChange): PlugAction => ({
       itemInstanceId: instanceId,
       socketIndex: c.index,
       plugItemHash: c.desired,
       label:
-        (c.temporary ? undefined : st.taken.get(c.index)) ??
+        (c.clear ? undefined : st.taken.get(c.index)) ??
         `Remove ${plugInfo(c.current!)?.name ?? `mod #${c.current}`} → ${name}`,
     });
     freeing.push(...changes.freeing.map(action));
@@ -472,79 +470,61 @@ export interface SocketChange {
   index: number;
   current?: number;
   desired: number;
-  /** Release a moving mod before refilling this socket later in the same plan. */
-  temporary?: true;
+  clear?: true;
+  /** A split write first clears this socket, then refills it with this hash. */
+  refill?: number;
 }
 
-/**
- * The inserts that turn one piece's sockets from `current` into `desired`. Inserts that
- * free energy (clears, cheaper swaps) run first. A move can spend that released energy
- * early when it unblocks another swap and there is no other known empty plug.
- * Shared by the client planner and the apply route, which runs it on live sockets.
- */
-export function diffArmorSockets(
-  sockets: readonly SocketState[],
-  cost: (hash: number | undefined) => number,
-): { freeing: SocketChange[]; using: SocketChange[]; inPlace: SocketChange[] } {
-  const freeing: SocketChange[] = [];
-  const using: SocketChange[] = [];
+/** Compare final placements only. Scheduling never changes the requested contents. */
+export function diffArmorSockets(sockets: readonly SocketState[], cost: (hash: number | undefined) => number) {
   const inPlace: SocketChange[] = [];
-  const pending: SocketChange[] = [];
-  const empty = new Map(sockets.map(s => [s.index, s.empty]));
+  const changes: SocketChange[] = [];
   for (const { index, current, desired, assigned } of sockets) {
     if (desired === undefined) continue;
-    // Retain unrequested free plugs (tuning, artifice), but release a copy
-    // specifically moving to another socket even when it costs no energy.
-    const reset = empty.get(index);
-    if (!assigned && current === desired && reset !== undefined && reset !== current &&
-        sockets.some(s => s.assigned && s.desired === current && s.current !== current)) {
-      pending.push({ index, current, desired: reset });
-      continue;
-    }
     const change = { index, current, desired };
-    if (desired === current) {
-      if (assigned) inPlace.push(change);
-    } else pending.push(change);
+    if (desired !== current) changes.push(assigned ? change : { ...change, clear: true });
+    else if (assigned) inPlace.push(change);
   }
+  return { inPlace, ...orderArmorWrites(changes, new Map(sockets.map(s => [s.index, s.empty])), cost) };
+}
 
-  // Even a stackable mod may already be at its limit. Release outgoing copies
-  // before inserting replacements. Unchanged copies never enter this queue.
-  const frees = (c: SocketChange) => cost(c.desired) <= cost(c.current);
-  const ready = (c: SocketChange) => c.desired === empty.get(c.index) ||
-    !pending.some(other => other.current === c.desired);
+/** Release outgoing copies first. Keep the original plug for previews and track write-time cost separately. */
+function orderArmorWrites(changes: SocketChange[], empty: Map<number, number | undefined>, cost: (hash?: number) => number) {
+  const pending = changes.map(change => ({ change, at: change.current }));
+  const freeing: SocketChange[] = [];
+  const using: SocketChange[] = [];
+  type Move = (typeof pending)[number];
+  const delta = ({ change, at }: Move) => cost(change.desired) - cost(at);
+  const ready = ({ change }: Move) => change.desired === empty.get(change.index) ||
+    !pending.some(other => other.at === change.desired);
+  const blocks = ({ at }: Move) => pending.some(other => other.change.desired === at);
+  let spare = 0;
   while (pending.length) {
-    const freeingFirst = pending.some(frees);
-    const next = pending.findIndex(c => (!freeingFirst || frees(c)) && ready(c));
-    if (next >= 0) {
-      const [change] = pending.splice(next, 1);
-      (freeingFirst ? freeing : using).push(change);
+    const releasing = pending.filter(m => delta(m) <= 0);
+    const next = releasing.find(ready) ?? (releasing.length
+      ? pending.find(m => ready(m) && blocks(m) && delta(m) <= spare)
+      : pending.find(ready));
+    if (next) {
+      spare -= delta(next);
+      (releasing.length ? freeing : using).push(next.change);
+      pending.splice(pending.indexOf(next), 1);
       continue;
     }
 
-    // A cycle, or a cheaper swap waiting on a more expensive one. Split a
-    // blocking write into a clear and a refill so energy still only dips first.
-    const sources = pending.filter(c => empty.get(c.index) !== undefined && c.current !== empty.get(c.index) &&
-      pending.some(other => other.desired === c.current));
-    const source = sources.find(c => pending.some(other => frees(other) && other.desired === c.current)) ?? sources[0];
+    // Break a cycle or free a copy needed by a cheaper replacement.
+    const sources = pending.filter(m => blocks(m) && empty.get(m.change.index) !== undefined && m.at !== empty.get(m.change.index));
+    const source = sources.find(m => releasing.some(n => n.change.desired === m.at)) ?? sources[0];
     if (!source) {
-      // Only one socket in a rotation may have a known empty plug. Spend
-      // energy already freed to move its mod and release the next copy.
-      const spare = freeing.reduce((n, c) => n + cost(c.current) - cost(c.desired), 0);
-      const move = pending.findIndex(c => ready(c) && cost(c.desired) - cost(c.current) <= spare &&
-        pending.some(other => other.desired === c.current));
-      if (move >= 0) {
-        freeing.push(...pending.splice(move, 1));
-        continue;
-      }
-      // No safe move known. Keep the original best-effort energy order.
-      for (const c of pending) (frees(c) ? freeing : using).push(c);
+      // No known empty plug on a moving socket. Preserve best-effort energy order.
+      for (const m of pending) (delta(m) <= 0 ? freeing : using).push(m.change);
       break;
     }
-    const reset = empty.get(source.index)!;
-    freeing.push({ ...source, desired: reset, temporary: true });
-    source.current = reset;
+    const reset = empty.get(source.change.index)!;
+    freeing.push({ ...source.change, desired: reset, clear: true, refill: source.change.desired });
+    spare += cost(source.at) - cost(reset);
+    source.at = reset;
   }
-  return { freeing, using, inPlace };
+  return { freeing, using };
 }
 
 /**

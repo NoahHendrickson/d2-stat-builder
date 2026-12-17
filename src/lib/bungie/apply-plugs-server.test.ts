@@ -773,7 +773,7 @@ describe("a slot planned right after another slot changed the same piece", () =>
     const merged = withKnown(live, {
       [HELMET]: { sockets: [{ plugHash: 2 }] },
       [CLOAK]: { sockets: [{ plugHash: 3 }], energy: { capacity: 10, used: 4 } },
-    }, { items: [], costs: {} });
+    });
     expect(merged.get(HELMET)).toEqual({ sockets: [{ plugHash: 2 }], energy: { capacity: 10, used: 1 }, worn: false });
     expect(merged.get(CLOAK)).toEqual({ sockets: [{ plugHash: 3 }], energy: { capacity: 10, used: 4 }, worn: false });
   });
