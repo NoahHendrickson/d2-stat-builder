@@ -478,8 +478,8 @@ export interface SocketChange {
 
 /**
  * The inserts that turn one piece's sockets from `current` into `desired`. Inserts that
- * free energy (clears, cheaper swaps) come before ones that use it, so the piece's live
- * energy only dips from where it starts and then climbs to where it ends — never over.
+ * free energy (clears, cheaper swaps) run first. A move can spend that released energy
+ * early when it unblocks another swap and there is no other known empty plug.
  * Shared by the client planner and the apply route, which runs it on live sockets.
  */
 export function diffArmorSockets(
@@ -527,7 +527,16 @@ export function diffArmorSockets(
       pending.some(other => other.desired === c.current));
     const source = sources.find(c => pending.some(other => frees(other) && other.desired === c.current)) ?? sources[0];
     if (!source) {
-      // No known empty plug. Keep the original best-effort energy order.
+      // Only one socket in a rotation may have a known empty plug. Spend
+      // energy already freed to move its mod and release the next copy.
+      const spare = freeing.reduce((n, c) => n + cost(c.current) - cost(c.desired), 0);
+      const move = pending.findIndex(c => ready(c) && cost(c.desired) - cost(c.current) <= spare &&
+        pending.some(other => other.desired === c.current));
+      if (move >= 0) {
+        freeing.push(...pending.splice(move, 1));
+        continue;
+      }
+      // No safe move known. Keep the original best-effort energy order.
       for (const c of pending) (frees(c) ? freeing : using).push(c);
       break;
     }

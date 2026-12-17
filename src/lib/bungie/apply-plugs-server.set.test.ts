@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
 import {
   getItem, insertSocketPlugFree, E_GEN, E_HEAD, MINOR_SUPER, MAJOR_SUPER,
-  SUPER_FONT, HELMET, CHARACTER, itemResponse, fakeBungie,
+  SUPER_FONT, POWERFUL_ATTRACTION, HELMET, CHARACTER, itemResponse, fakeBungie,
   http,
 } from "./apply-plugs-fixtures";
 const { applyPlugTargets } = await import("./apply-plugs-server");
@@ -42,20 +42,43 @@ describe("activity set snapshot verification", () => {
     expect(real[HELMET].sockets).toEqual([E_GEN, 80, E_HEAD, 81, 82, 83]);
   });
 
-  test("rotates three unique mods with one temporary clear using the socket's own empty plug", async () => {
-    const real = { [HELMET]: { capacity: 10, sockets: [E_GEN, 80, 81, 82] } };
-    fakeBungie(real, { copyLimits: new Map([[80, 1], [81, 1], [82, 1]]) });
-    const pending = applyPlugTargets({ ...request, targets: { costs: {}, items: [{
+  test.each([
+    [80, 81, 82], [MINOR_SUPER, SUPER_FONT, POWERFUL_ATTRACTION],
+  ])("rotates unique mods %i, %i, %i with one known empty plug", async (a, b, c) => {
+    const real = { [HELMET]: { capacity: 6, sockets: [E_GEN, a, b, c] } };
+    fakeBungie(real, { copyLimits: new Map([[a, 1], [b, 1], [c, 1]]) });
+    const costs = { ...targets.costs, [POWERFUL_ATTRACTION]: 2 };
+    const onPlanned = vi.fn();
+    const pending = applyPlugTargets({ ...request, onPlanned, targets: { costs, items: [{
       kind: "armor", itemInstanceId: HELMET, sockets: [
-        { index: 1, plug: 81 }, { index: 2, plug: 82, empty: 91 }, { index: 3, plug: 80 },
+        { index: 1, plug: b }, { index: 2, plug: c, empty: 91 }, { index: 3, plug: a },
       ],
     }] } });
     await vi.runAllTimersAsync();
     const result = await pending;
     expect(result.verificationError).toBeUndefined();
-    expect(result.plan.plugs.map(p => p.plugItemHash)).toEqual([91, 81, 80, 82]);
+    expect(result.plan.plugs.map(p => p.plugItemHash)).toEqual([91, b, a, c]);
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(4);
-    expect(real[HELMET].sockets).toEqual([E_GEN, 81, 82, 80]);
+    expect(real[HELMET].sockets).toEqual([E_GEN, b, c, a]);
+    expect(onPlanned.mock.calls[0][0].plugs[0]).toEqual({
+      kind: "armor", itemInstanceId: HELMET, socketIndex: 2, current: b, plugItemHash: 91, clear: true,
+    });
+  });
+
+  test("a receipt revealing a correct inactive mod cancels its stale temporary clear", async () => {
+    const before = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, 80, 81] });
+    const after = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, 81, 80] });
+    after.sockets.data.sockets[1].isEnabled = false;
+    getItem.mockResolvedValue({ Response: before });
+    insertSocketPlugFree.mockResolvedValue({ Response: { item: after } });
+    const pending = applyPlugTargets({ ...request, targets: { costs: targets.costs, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [
+        { index: 0, plug: MINOR_SUPER }, { index: 1, plug: 81, empty: E_HEAD }, { index: 2, plug: 80, empty: E_HEAD },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).verificationError).toBeUndefined();
+    expect(insertSocketPlugFree).toHaveBeenCalledOnce();
   });
 
   test("revisits an earlier in-place mod contradicted by the last response, without another read", async () => {

@@ -408,7 +408,13 @@ export async function applyPlugTargets({
   if (policy.deferFragments && plan.plugs.some(p => inGroup(p, "aspect"))) {
     plan.plugs = plan.plugs.filter(p => !inGroup(p, "fragment"));
   }
-  onPlanned?.(plan);
+  // Keep the temporary clear marker out of the progress stream.
+  onPlanned?.({ ...plan, plugs: plan.plugs.map(p => {
+    if (!p.temporary) return p;
+    const step = { ...p };
+    delete step.temporary;
+    return step;
+  }) });
 
   /** Why a planned insert isn't attempted, if it isn't. */
   const skipMessage = (plug: PlannedPlug): string | undefined => {
@@ -421,15 +427,14 @@ export async function applyPlugTargets({
   /** Armor inserts that went in, per piece: whether a deferred one has a reason to go again. */
   const landed = new Map<string, number>();
   const armorWrites = new Set<string>();
-  /** The socket's empty plug, for the armor sockets the targets manage. */
-  const emptyPlug = new Map(
+  const armorSockets = new Map(
     targets.items.flatMap((t) =>
-      t.kind === "armor" ? t.sockets.map((s) => [`${t.itemInstanceId}:${s.index}`, s.empty] as const) : [],
+      t.kind === "armor" ? t.sockets.map((s) => [`${t.itemInstanceId}:${s.index}`, s] as const) : [],
     ),
   );
   /** Is `hash`'s armor energy cost known: priced, or the socket's empty plug? */
   const costKnown = (plug: PlugRequest, hash: number) =>
-    hash === 0 || hash in targets.costs || emptyPlug.get(`${plug.itemInstanceId}:${plug.socketIndex}`) === hash;
+    hash === 0 || hash in targets.costs || armorSockets.get(`${plug.itemInstanceId}:${plug.socketIndex}`)?.empty === hash;
   /**
    * Record the item's state once `plug` is in: its sockets, its energy, and whether both
    * are sure. They are only when they come from the insert's own answer, or are worked out
@@ -503,10 +508,13 @@ export async function applyPlugTargets({
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
-    if (policy.verify && planned.kind === "armor") {
+    if ((policy.verify || planned.temporary) && planned.kind === "armor") {
       const socket = liveItem(itemInstanceId)?.sockets[socketIndex];
-      if (socket?.plugHash === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
-      // Another insert can change this socket after planning.
+      // An earlier response may already show the final mod. Never clear it.
+      const final = planned.temporary && armorSockets.get(`${itemInstanceId}:${socketIndex}`)?.plug;
+      if (socket?.plugHash === plugItemHash || (final && socket?.plugHash === final)) {
+        return { result: { ...plug, ok: true }, retried: false };
+      }
       if (socket?.isVisible === false) return { result: failed(plug, HIDDEN_ARMOR), retried: false };
     }
     if (planned.kind === "cosmetic") {
