@@ -284,6 +284,9 @@ function RunConfirmDialog({
                   )}
                 </div>
                 {blocked && saved && <span className="ml-15 text-xs text-warning">{plan.reason}</span>}
+                {plan && !blocked && plan.warnings.map(warning => (
+                  <span key={warning} className="ml-15 text-xs text-warning">{warning}</span>
+                ))}
                 {differences.length > 0 && (
                   <span className="text-muted-foreground ml-15 text-xs leading-4 break-words">
                     {describeDifference(differences[0], manifest)}

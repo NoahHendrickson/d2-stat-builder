@@ -22,7 +22,7 @@ import {
   type PlannedPlug,
 } from "./apply-targets";
 import { setSlotPolicy } from "./apply-policy";
-import { compileLoadout, planSocketTargets, type CompiledLoadout } from "./compile-loadout";
+import { compileLoadout, disabledModWarnings, planSocketTargets, type CompiledLoadout } from "./compile-loadout";
 import { baselineEnergy } from "./energy";
 import { withKnownSockets } from "./known-moves";
 import { planPiecesFromArmor } from "./plan-pieces";
@@ -261,6 +261,7 @@ export type SetSlotPlan =
       /** Include automatic legendary replacements when reserving and moving gear. */
       gear: (ArmorPiece | LoadoutWeapon)[];
       compiled: CompiledLoadout;
+      warnings: string[];
       differences: SlotDifference[];
     };
 
@@ -329,6 +330,6 @@ export function planSetSlots({
           weaponMap,
           manifest,
         });
-    return { ...match, compiled, gear, index: assignment.index, slot, saved, identifiers, resolved };
+    return { ...match, compiled, warnings: disabledModWarnings(compiled, manifest), gear, index: assignment.index, slot, saved, identifiers, resolved };
   });
 }

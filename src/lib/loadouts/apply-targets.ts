@@ -417,8 +417,11 @@ export function artifactTarget(plan: ArtifactApplyPlan | undefined): ArtifactTar
   };
 }
 
-/** A zero-action diff alone doesn't prove that every target was observed and active. */
-export function verificationProblem(targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan): Problem {
+/** Verify stored contents. A pre-existing armor mod may match without granting its effect. */
+export function verificationProblem(
+  targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan,
+  armorWrites: readonly PlugRequest[],
+): Problem {
   if (plan.fromSnapshot.length) return "Couldn't read all items from Bungie";
   if (plan.overEnergy.length) return "Armor exceeds its energy capacity";
   if (plan.kept.length) return "A protected shader would be lost";
@@ -440,8 +443,12 @@ export function verificationProblem(targets: ApplyTargets, live: (id: string) =>
     for (const s of target.sockets) {
       if (target.kind === "artifact" && s.plug === undefined) continue;
       const socket = item.sockets[s.index];
-      if (!socket?.plugHash || (s.plug && (socket.isEnabled === false || socket.isVisible === false))) {
-        return "An equipment socket is unreadable or disabled";
+      if (!socket?.plugHash) return "An equipment socket is unreadable";
+      if (s.plug && (socket.isEnabled === false || socket.isVisible === false)) {
+        const written = armorWrites.some(p => p.itemInstanceId === target.itemInstanceId && p.socketIndex === s.index);
+        if (target.kind !== "armor" || socket.plugHash !== s.plug || written) {
+          return "An equipment socket is disabled";
+        }
       }
       if (target.kind === "armor" && !s.plug && targets.costs[socket.plugHash]) return "A leftover mod still uses energy";
     }

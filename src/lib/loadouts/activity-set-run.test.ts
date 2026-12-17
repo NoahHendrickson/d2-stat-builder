@@ -121,6 +121,7 @@ function planFor(kinds: SlotMatchKind[], targetSet: ActivitySet = set): SetSlotP
     gear: [],
     compiled: { targets: { items: [], costs: {} }, gearIds: new Set() } as never,
     differences: [],
+    warnings: [],
   }));
 }
 
@@ -165,6 +166,15 @@ describe("runActivitySet", () => {
       items: { boots: { sockets: [{ plugHash: 99 }], energy: { capacity: 10, used: 3 } } },
       snapshot: { ok: true },
     });
+  });
+
+  test("a live mod warning identifies the saved slot without counting it as failed", async () => {
+    const warning = "Rain of Fire socket 2 already holds Font Mod, but its effect may be inactive.";
+    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], snapshot: { ok: true }, warnings: [warning] });
+    await runActivitySet({ set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(),
+      forceAll: false, refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
+    expect(toastMock.warning).toHaveBeenCalledWith("Raid saved in-game", `2 slots updated · Slot 1: ${warning}`);
+    expect(toastMock.success).not.toHaveBeenCalled();
   });
 
   test("reuses a fresh preview and does no work when already wearing the matching last slot", async () => {

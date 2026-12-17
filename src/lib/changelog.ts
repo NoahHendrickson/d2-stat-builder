@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-16",
     changes: [
+      "Apply in-game keeps matching armor mods and warns when their effects may be inactive instead of skipping the activity set slot.",
       "Items stays more responsive when searching perks, refreshing inventory, and locking several items at once.",
     ],
   },

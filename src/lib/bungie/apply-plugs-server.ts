@@ -481,11 +481,25 @@ export async function applyPlugTargets({
     return current !== undefined && socket && current === (socket.current ?? 0);
   }
 
+  // A stale initial match may still need an insert during the repair pass.
+  const armorWrites: PlugRequest[] = [];
   /** Insert, check, and (once) retry one plug: done before the next, which may depend on it. */
   const attemptPlug = async (planned: PlannedPlug): Promise<PlugOutcome> => {
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
+    if (policy.verify && planned.kind === "armor") {
+      const socket = liveItem(itemInstanceId)?.sockets[socketIndex];
+      if (socket?.plugHash === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
+      // Don't blindly resend a profile match on a failed read, or repair over a hidden socket.
+      const target = targets.items.find(t => t.kind === "armor" && t.itemInstanceId === itemInstanceId);
+      const profileMatch = target?.kind === "armor" && target.sockets.some(s =>
+        s.index === socketIndex && s.current === plugItemHash);
+      if ((!socket?.plugHash && profileMatch) || socket?.isVisible === false) {
+        return { result: failed(plug, `Cannot change armor socket ${socketIndex}`), retried: false };
+      }
+      armorWrites.push(plug);
+    }
     if (planned.kind === "cosmetic") {
       const current = liveItem(itemInstanceId)?.sockets[socketIndex]?.plugHash;
       if (current === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
@@ -502,7 +516,8 @@ export async function applyPlugTargets({
       return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
     }
 
-    if ((policy.guardCosmetics && planned.kind === "cosmetic") || (policy.abortOnAmbiguous && before.inPlace === undefined)) {
+    const hiddenArmor = policy.verify && planned.kind === "armor" && before.item?.sockets[socketIndex]?.isVisible === false;
+    if (hiddenArmor || (policy.guardCosmetics && planned.kind === "cosmetic") || (policy.abortOnAmbiguous && before.inPlace === undefined)) {
       doubt(itemInstanceId);
       return { result: failed(plug, UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
     }
@@ -589,7 +604,7 @@ export async function applyPlugTargets({
         changed.add(p.itemInstanceId);
       }
     }
-    return verificationProblem(targets, liveItem, diff());
+    return verificationProblem(targets, liveItem, diff(), armorWrites);
   }
   const verificationError = policy.verify ? await repairResidual() : undefined;
   const items: Record<string, LiveItem> = {};

@@ -234,6 +234,7 @@ async function run(
     return result.error;
   };
 
+  const warnings = new Map<number, string[]>();
   const toRelabel: RunnableSlot[] = [];
   const toApply: RunnableSlot[] = [];
   let lastRunnable: RunnableSlot | undefined;
@@ -243,6 +244,7 @@ async function run(
       settle(entry.index, { status: "failed", reason: entry.reason });
       continue;
     }
+    warnings.set(entry.index, entry.warnings);
     lastRunnable = entry;
     if (entry.kind === "exact") {
       settle(entry.index, { status: "matched" });
@@ -394,6 +396,7 @@ async function run(
             pieces: current.pieces,
             weapons: current.weapons ?? [],
           });
+          if (outcome.warnings) warnings.set(index, outcome.warnings);
           settle(index, { status: "updated" });
           cleanSlot = true;
         } else {
@@ -444,6 +447,7 @@ async function run(
       attemptedWrite, started, actionGap, policy: setSlotPolicy(finalStage?.gearIds ?? reserved, worn()), knownSockets,
       stagedGear: finalStage?.gearIds,
     });
+    if (lastRunnable && result.warnings) warnings.set(lastRunnable.index, result.warnings);
     verified = result.verified;
     lastEquipFailure ??= result.lastEquipFailure;
     for (const { index, reason } of result.differences) settle(index, { status: "failed", reason });
@@ -454,6 +458,12 @@ async function run(
 
   if (state.ended === "signed-out") return attemptedWrite;
   const summary = summarizeRun(set.name, slots, lastEquipFailure);
+  const notes = slots.flatMap(s => s.status === "updated" || s.status === "matched" || s.status === "relabeled"
+    ? (warnings.get(s.index) ?? []).map(w => `Slot ${s.index + 1}: ${w}`) : []);
+  if (notes.length) {
+    summary.level = "warning";
+    summary.description = [summary.description, ...notes].filter(Boolean).join(" · ");
+  }
   const inVault = [...vaulted].flatMap(([id, name]) => known.get(id)?.location === "vault" ? [name] : []);
   if (inVault.length) {
     summary.description = [summary.description, `Sent to vault: ${inVault.join(", ")}`].filter(Boolean).join(" · ");
@@ -538,5 +548,5 @@ async function finishSet(request: FinishRequest) {
     : undefined;
   const report = await verifySet(queryClient, check.character.id, expected, check.profile.data, manifest, started, refreshArmory, final);
   if (!report.worn) lastEquipFailure = "Couldn't confirm the final loadout on your character";
-  return { lastEquipFailure, verified: !!final, differences: report.differences };
+  return { lastEquipFailure, verified: !!final, differences: report.differences, warnings: report.warnings };
 }
