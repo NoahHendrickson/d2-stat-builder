@@ -427,7 +427,7 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
         const assignedHere = st.taken.has(socket.index);
         if (desired !== undefined && desired !== socket.empty) row[socket.index] = desired;
         if (assignedHere && desired !== undefined) (assigned[instanceId] ??= {})[socket.index] = desired;
-        return { index: socket.index, current: socket.current, desired, assigned: assignedHere };
+        return { index: socket.index, current: socket.current, empty: socket.empty, desired, assigned: assignedHere };
       }),
       cost,
     );
@@ -436,7 +436,7 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
       socketIndex: c.index,
       plugItemHash: c.desired,
       label:
-        st.taken.get(c.index) ??
+        (c.clear ? undefined : st.taken.get(c.index)) ??
         `Remove ${plugInfo(c.current!)?.name ?? `mod #${c.current}`} → ${name}`,
     });
     freeing.push(...changes.freeing.map(action));
@@ -458,6 +458,7 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
 /** One armor socket: the plug in it now and the plug the apply leaves there. */
 export interface SocketState {
   index: number;
+  empty?: number;
   current?: number;
   /** Undefined = leave the socket alone. */
   desired?: number;
@@ -469,29 +470,61 @@ export interface SocketChange {
   index: number;
   current?: number;
   desired: number;
+  clear?: true;
+  /** A split write first clears this socket, then refills it with this hash. */
+  refill?: number;
 }
 
-/**
- * The inserts that turn one piece's sockets from `current` into `desired`. Inserts that
- * free energy (clears, cheaper swaps) come before ones that use it, so the piece's live
- * energy only dips from where it starts and then climbs to where it ends — never over.
- * Shared by the client planner and the apply route, which runs it on live sockets.
- */
-export function diffArmorSockets(
-  sockets: readonly SocketState[],
-  cost: (hash: number | undefined) => number,
-): { freeing: SocketChange[]; using: SocketChange[]; inPlace: SocketChange[] } {
-  const freeing: SocketChange[] = [];
-  const using: SocketChange[] = [];
+/** Compare final placements only. Scheduling never changes the requested contents. */
+export function diffArmorSockets(sockets: readonly SocketState[], cost: (hash: number | undefined) => number) {
   const inPlace: SocketChange[] = [];
+  const changes: SocketChange[] = [];
   for (const { index, current, desired, assigned } of sockets) {
     if (desired === undefined) continue;
     const change = { index, current, desired };
-    if (desired === current) {
-      if (assigned) inPlace.push(change);
-    } else (cost(desired) <= cost(current) ? freeing : using).push(change);
+    if (desired !== current) changes.push(assigned ? change : { ...change, clear: true });
+    else if (assigned) inPlace.push(change);
   }
-  return { freeing, using, inPlace };
+  return { inPlace, ...orderArmorWrites(changes, new Map(sockets.map(s => [s.index, s.empty])), cost) };
+}
+
+/** Release outgoing copies first. Keep the original plug for previews and track write-time cost separately. */
+function orderArmorWrites(changes: SocketChange[], empty: Map<number, number | undefined>, cost: (hash?: number) => number) {
+  const pending = changes.map(change => ({ change, at: change.current }));
+  const freeing: SocketChange[] = [];
+  const using: SocketChange[] = [];
+  type Move = (typeof pending)[number];
+  const delta = ({ change, at }: Move) => cost(change.desired) - cost(at);
+  const ready = ({ change }: Move) => change.desired === empty.get(change.index) ||
+    !pending.some(other => other.at === change.desired);
+  const blocks = ({ at }: Move) => pending.some(other => other.change.desired === at);
+  let spare = 0;
+  while (pending.length) {
+    const releasing = pending.filter(m => delta(m) <= 0);
+    const next = releasing.find(ready) ?? (releasing.length
+      ? pending.find(m => ready(m) && blocks(m) && delta(m) <= spare)
+      : pending.find(ready));
+    if (next) {
+      spare -= delta(next);
+      (releasing.length ? freeing : using).push(next.change);
+      pending.splice(pending.indexOf(next), 1);
+      continue;
+    }
+
+    // Break a cycle or free a copy needed by a cheaper replacement.
+    const sources = pending.filter(m => blocks(m) && empty.get(m.change.index) !== undefined && m.at !== empty.get(m.change.index));
+    const source = sources.find(m => releasing.some(n => n.change.desired === m.at)) ?? sources[0];
+    if (!source) {
+      // No known empty plug on a moving socket. Preserve best-effort energy order.
+      for (const m of pending) (delta(m) <= 0 ? freeing : using).push(m.change);
+      break;
+    }
+    const reset = empty.get(source.change.index)!;
+    freeing.push({ ...source.change, desired: reset, clear: true, refill: source.change.desired });
+    spare += cost(source.at) - cost(reset);
+    source.at = reset;
+  }
+  return { freeing, using };
 }
 
 /**

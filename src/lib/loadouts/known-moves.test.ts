@@ -138,6 +138,18 @@ describe("a loadout planned after another one in the same run", () => {
     ]);
   });
 
+  test("a sockets-only receipt frees the old mod's energy for the next slot, keeping unmanaged costs", () => {
+    const armory = { ...stale, pieces: [{
+      ...stale.pieces[0], energy: { capacity: 10, used: 5 },
+      armorSockets: [{ index: 1, plugHash: 10 }],
+    }] } as Armory;
+    const manifest = { def: (_: string, hash?: number | null) => ({ plugWhitelist: [], reusablePlugItems: [], plug: { energyCost: { energyCost: hash === 10 ? 3 : 0 } } }) };
+    const known = socketsAfterApply(new Map(), { "old-helm": { sockets: [{}, { plugHash: 20 }], confirmed: true } });
+    const updated = withKnownSockets(armory, known, manifest);
+    expect(updated.pieces[0].energy).toEqual({ capacity: 10, used: 2 });
+    expect(known.get("old-helm")?.energy).toBeUndefined();
+  });
+
   test("withKnownSockets updates armor mods, cosmetics, energy, subclass and artifact perks", () => {
     const rich = {
       characters: [

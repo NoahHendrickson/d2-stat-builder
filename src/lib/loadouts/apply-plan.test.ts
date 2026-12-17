@@ -1,6 +1,6 @@
 import { planPiecesFromArmor } from "./plan-pieces";
 import { test, expect, describe } from "vitest";
-import { planLoadoutPlugs as plan, planWithPriority, type PlanInput, type PlanPiece, type PlanSocket, type PlugInfo } from "./apply-plan";
+import { diffArmorSockets, planLoadoutPlugs as plan, planWithPriority, type PlanInput, type PlanPiece, type PlanSocket, type PlugInfo } from "./apply-plan";
 import { clearsLeftover } from "./energy";
 
 // Every plan below is also replayed against live energy the way Bungie applies it —
@@ -631,4 +631,34 @@ test("failed reseating retains the greedy result and every pin", () => {
   const result = plan({ pieces, modHashes: [101, 601], placements: { p: { 0: 101 } }, plugInfo });
   expect(result.assigned).toEqual({ p: { 0: 101 } });
   expect(result.unplaced.map(m => m.hash)).toEqual([601]);
+});
+
+test("armor writes respect energy and copy limits across all three-socket transitions", () => {
+  // Hashes 1–3 cost their hash, 0 is empty. Include permutations where
+  // only one participating socket has a known empty plug.
+  const states = Array.from({ length: 64 }, (_, n) => [n % 4, (n >> 2) % 4, n >> 4]);
+  const count = (s: number[], h: number) => s.filter(x => x === h).length;
+  const used = (s: number[]) => s.reduce((n, h) => n + h, 0);
+  let cases = 0;
+  for (const from of states) for (const to of states) {
+    const permutation = !from.includes(0) && new Set(from).size === 3 && from.every(h => to.includes(h));
+    const moving = from.map((_, i) => i).filter(i => from[i] !== to[i]);
+    for (const only of permutation ? [undefined, ...moving] : [undefined]) {
+      const sockets = from.map((current, index) => ({
+        index, current, desired: to[index], assigned: !!to[index], empty: only === undefined || only === index ? 0 : undefined,
+      }));
+      const { freeing, using } = diffArmorSockets(sockets, h => h ?? 0);
+      const live = [...from];
+      for (const step of [...freeing, ...using]) {
+        expect(step.current).toBe(from[step.index]);
+        live[step.index] = step.desired;
+        expect(used(live)).toBeLessThanOrEqual(Math.max(used(from), used(to)));
+        const h = step.desired;
+        if (h) expect(count(live, h)).toBeLessThanOrEqual(Math.max(count(from, h), count(to, h)));
+      }
+      expect(live).toEqual(to);
+      cases++;
+    }
+  }
+  expect(cases).toBe(4168);
 });

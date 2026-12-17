@@ -17,6 +17,30 @@ export function baselineEnergy(
   return Math.max(0, energy.used - managed);
 }
 
+export function plugEnergyCost(def?: { plug?: { energyCost?: { energyCost?: number } } }) {
+  return def?.plug?.energyCost?.energyCost ?? 0;
+}
+
+/**
+ * Overlaying newer sockets on an older read must also adjust its energy.
+ * Otherwise a removed mod still counts as unmanaged energy on the next slot.
+ * This estimate stays local, never a confirmed energy receipt.
+ */
+export function energyWithSockets(
+  energy: { capacity: number; used: number } | undefined,
+  before: readonly { index: number; plugHash?: number }[],
+  after: readonly { plugHash?: number }[],
+  cost: (hash: number) => number,
+) {
+  if (!energy) return;
+  let used = energy.used;
+  for (const { index, plugHash } of before) {
+    const next = after[index]?.plugHash;
+    if (plugHash && next && plugHash !== next) used += cost(next) - cost(plugHash);
+  }
+  return { ...energy, used: Math.max(0, Math.min(energy.capacity, used)) };
+}
+
 /**
  * Does applying a loadout reset this socket to its empty plug when the loadout leaves it
  * unfilled? Only when the leftover costs energy (the loadout's own mods may need it) and

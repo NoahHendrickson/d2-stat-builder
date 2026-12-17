@@ -17,6 +17,7 @@ export interface ArtifactDefLookup {
   ):
     | {
         inventory?: { bucketTypeHash?: number };
+        plug?: { energyCost?: { energyCost?: number } };
         sockets?: {
           socketEntries: {
             socketTypeHash?: number;
