@@ -26,7 +26,7 @@ import type {
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
-import { compileLoadout, disabledModWarnings } from "./compile-loadout";
+import { compileLoadout } from "./compile-loadout";
 import { knownFor } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
@@ -61,7 +61,6 @@ export interface ApplyOutcome {
   /** Server-side SnapshotLoadout result when `snapshot` was requested. */
   snapshot?: SlotActionResult;
   verificationError?: string;
-  warnings?: string[];
   /**
    * The user stopped it from the progress card. Some steps may have run (the card shows
    * which), so gear has moved, but `equip` / `plugs` are empty: treat it as not applied.
@@ -241,7 +240,6 @@ export async function applySavedLoadout({
     plan,
     equip: run.equip,
     verificationError: run.verificationError,
-    ...(policy.verify ? { warnings: disabledModWarnings(compiled, manifest, run.items) } : {}),
     ...(run.equip.some(r => r.unknown) || run.plugs.some(r => r.unknown) ? { unknown: true } : {}),
     plugs: run.plugs,
     inPlace: run.inPlace,

@@ -23,6 +23,7 @@ import {
   type PlugResult,
 } from "./equip-server";
 import {
+  HIDDEN_ARMOR,
   NO_PROTECTED_PLUGS,
   planFromLive,
   verificationProblem,
@@ -386,7 +387,7 @@ export async function applyPlugTargets({
     const item = finalLive.get(id)?.item;
     return item && equipped.has(id) ? { ...item, worn: true } : item;
   };
-  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs);
+  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs, policy);
   const plan = diff();
   // Aspect changes may expose a different set of fragments. Defer them until
   // the last aspect response, while keeping the original target unchanged.
@@ -409,6 +410,7 @@ export async function applyPlugTargets({
   const insert = plugInserter(inserter);
   /** Armor inserts that went in, per piece: whether a deferred one has a reason to go again. */
   const landed = new Map<string, number>();
+  const armorWrites = new Set<string>();
   /** The socket's empty plug, for the armor sockets the targets manage. */
   const emptyPlug = new Map(
     targets.items.flatMap((t) =>
@@ -426,7 +428,10 @@ export async function applyPlugTargets({
    */
   const recordLive = async (plug: PlannedPlug, checked: { by: CheckedBy; item?: LiveItem }) => {
     const id = plug.itemInstanceId;
-    if (plug.kind === "armor") landed.set(id, (landed.get(id) ?? 0) + 1);
+    if (plug.kind === "armor") {
+      landed.set(id, (landed.get(id) ?? 0) + 1);
+      armorWrites.add(`${id}:${plug.socketIndex}`);
+    }
     const prev = finalLive.get(id);
     const updated = checked.item;
     const prevHash = prev?.item.sockets[plug.socketIndex]?.plugHash ?? 0;
@@ -481,8 +486,6 @@ export async function applyPlugTargets({
     return current !== undefined && socket && current === (socket.current ?? 0);
   }
 
-  // A stale initial match may still need an insert during the repair pass.
-  const armorWrites: PlugRequest[] = [];
   /** Insert, check, and (once) retry one plug: done before the next, which may depend on it. */
   const attemptPlug = async (planned: PlannedPlug): Promise<PlugOutcome> => {
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
@@ -491,14 +494,8 @@ export async function applyPlugTargets({
     if (policy.verify && planned.kind === "armor") {
       const socket = liveItem(itemInstanceId)?.sockets[socketIndex];
       if (socket?.plugHash === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
-      // Don't blindly resend a profile match on a failed read, or repair over a hidden socket.
-      const target = targets.items.find(t => t.kind === "armor" && t.itemInstanceId === itemInstanceId);
-      const profileMatch = target?.kind === "armor" && target.sockets.some(s =>
-        s.index === socketIndex && s.current === plugItemHash);
-      if ((!socket?.plugHash && profileMatch) || socket?.isVisible === false) {
-        return { result: failed(plug, `Cannot change armor socket ${socketIndex}`), retried: false };
-      }
-      armorWrites.push(plug);
+      // Another insert can change this socket after planning.
+      if (socket?.isVisible === false) return { result: failed(plug, HIDDEN_ARMOR), retried: false };
     }
     if (planned.kind === "cosmetic") {
       const current = liveItem(itemInstanceId)?.sockets[socketIndex]?.plugHash;
@@ -519,7 +516,7 @@ export async function applyPlugTargets({
     const hiddenArmor = policy.verify && planned.kind === "armor" && before.item?.sockets[socketIndex]?.isVisible === false;
     if (hiddenArmor || (policy.guardCosmetics && planned.kind === "cosmetic") || (policy.abortOnAmbiguous && before.inPlace === undefined)) {
       doubt(itemInstanceId);
-      return { result: failed(plug, UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
+      return { result: failed(plug, hiddenArmor ? HIDDEN_ARMOR : UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
     }
     const second = await insert(plug, start);
     if (!second.ok) {

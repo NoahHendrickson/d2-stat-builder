@@ -1,6 +1,5 @@
-import { compileLoadout, disabledModWarnings } from "./compile-loadout";
-import { setSlotPolicy, type Problem } from "./apply-policy";
 import { resolveLoadout } from "./resolve";
+import type { Problem } from "./apply-policy";
 import type { QueryClient } from "@tanstack/react-query";
 import type { Armory } from "../armory/fetch";
 import type { RefreshResult } from "../armory/use-armory";
@@ -35,22 +34,14 @@ export function mismatch(plan: Runnable, slot: InGameLoadoutSlot | undefined, ar
 }
 
 export function wearing(plan: Runnable, armory: Armory, characterId: string, manifest: Manifest) {
-  return wornWarnings(plan, armory, characterId, manifest) !== undefined;
-}
-
-/** Undefined means the gear or socket contents differ. Inactive mods still have a verifiable hash. */
-function wornWarnings(plan: Runnable, armory: Armory, characterId: string, manifest: Manifest) {
   const character = armory.characters.find(c => c.id === characterId);
-  if (!character) return;
+  if (!character) return false;
   const items = equippedGearItems(character, armory.pieces, armory.weapons ?? []);
-  // Resolve against the refreshed pieces, including current mod energy and disabled sockets.
+  // Resolve against the refreshed pieces, including current mod energy and installed hashes.
   const resolved = resolveLoadout(plan.saved.loadout, new Map(armory.pieces.map(p => [p.instanceId, p])),
     manifest, new Map(armory.weapons?.map(w => [w.instanceId, w])));
-  const compiled = compileLoadout({ saved: plan.saved, resolved, character, owned: armory.pieces,
-    weapons: armory.weapons, fashionUnlocks: armory.fashionUnlocks, manifest, policy: setSlotPolicy() });
-  const match = classifySlotMatch({ saved: plan.saved, identifiers: plan.identifiers, resolved, compiled,
-    wornItems: items, armory, character, manifest });
-  if (match.kind === "exact") return disabledModWarnings(compiled, manifest);
+  return classifySlotMatch({ saved: plan.saved, identifiers: plan.identifiers, resolved,
+    wornItems: items, armory, character, manifest }).kind === "exact";
 }
 
 /** EquipLoadout would also apply optional items and cosmetics without a live guard. */
@@ -79,7 +70,7 @@ export async function verifySet(
   });
   const slots = !expected.length ? undefined : rereadInGameSlots(queryClient, characterId, since, data => !differences(data).length);
   const verifyWear = async () => {
-    if (!final) return { worn: true };
+    if (!final) return true;
     // This point follows the last equip response. A cached copy of the initial
     // outfit can otherwise appear to confirm an A → B → A restore.
     const after = Math.max(final.equippedAt + clockOffsetFor(final.inGame), final.profileMint ?? -Infinity);
@@ -87,13 +78,10 @@ export async function verifySet(
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
       const result = await refresh().catch(() => undefined);
       if (result?.isSuccess && result.data && !result.data.incomplete &&
-          mintedAfterWrite(result.mintedAt, after, 0, AFTER_EQUIP_MS)) {
-        const warnings = wornWarnings(final.plan, result.data, characterId, manifest);
-        if (warnings) return { worn: true, warnings };
-      }
+          mintedAfterWrite(result.mintedAt, after, 0, AFTER_EQUIP_MS) && wearing(final.plan, result.data, characterId, manifest)) return true;
     }
-    return { worn: false };
+    return false;
   };
-  const [data, wear] = await Promise.all([slots, verifyWear()]);
-  return { differences: differences(data), ...wear };
+  const [data, worn] = await Promise.all([slots, verifyWear()]);
+  return { differences: differences(data), worn };
 }

@@ -9,6 +9,7 @@ import type { RefreshResult } from "@/lib/armory/use-armory";
 import { freshArmory, readProfileOnce } from "@/lib/armory/fresh-armory";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
+import { disabledModWarnings } from "./compile-loadout";
 import { applySavedLoadout } from "./apply-client";
 import { dismissApplyProgress } from "./apply-progress";
 import { settleMoves } from "../inventory/use-inventory";
@@ -61,14 +62,16 @@ interface SetRunRequest {
 }
 
 type RunnableSlot = Exclude<SetSlotPlan, { kind: "blocked" }>;
+type RunSlot = SetSlotProgress & { warnings?: string[] };
 type SlotOutcome =
-  | { status: "pending" | "active" | "updated" | "relabeled" | "matched" }
+  | { status: "pending" | "active" }
+  | { status: "updated" | "relabeled" | "matched"; warnings: string[] }
   | { status: "failed"; reason: string };
 
 /** Pure summary message for the end-of-run toast, derived directly from the slot list. */
 export function summarizeRun(
   setName: string,
-  slots: readonly SetSlotProgress[],
+  slots: readonly RunSlot[],
   lastEquipFailure?: string,
 ): { level: "success" | "warning" | "error"; title: string; description?: string } {
   const total = slots.length;
@@ -85,31 +88,29 @@ export function summarizeRun(
     relabeled > 0 ? `${relabeled} relabeled` : null,
     matched > 0 ? `${matched} already matched` : null,
   ].filter(Boolean);
+  const notes = slots.flatMap(s => s.warnings?.map(w => `Slot ${s.index + 1}: ${w}`) ?? []);
+  const warning = notes.length > 1 ? `${notes[0]} +${notes.length - 1} more` : notes[0];
   const details = [
     ...failed.map((r) => `Slot ${r.index + 1}: ${r.reason}`),
     ...(notRun > 0 ? [`Stopped before ${notRun} more`] : []),
     ...(lastEquipFailure ? [lastEquipFailure] : []),
+    ...(warning ? [warning] : []),
   ].join("; ");
 
   if (failed.length === 0 && notRun === 0 && !lastEquipFailure) {
-    if (updated === 0 && relabeled === 0 && matched > 0) {
-      return {
-        level: "success",
-        title: `${setName} is already up to date`,
-        description: `${matched} ${matched === 1 ? "slot" : "slots"} matched`,
-      };
-    }
+    const allMatched = updated === 0 && relabeled === 0 && matched > 0;
+    const summary = allMatched ? `${matched} ${matched === 1 ? "slot" : "slots"} matched` : summaryParts.join(", ");
     return {
-      level: "success",
-      title: `${setName} saved in-game`,
-      description: summaryParts.join(", "),
+      level: warning ? "warning" : "success",
+      title: allMatched ? `${setName} is already up to date` : `${setName} saved in-game`,
+      description: warning ? `${summary}. ${warning}` : summary,
     };
   }
   if (succeeded > 0) {
     return {
       level: "warning",
       title: `${setName}: ${succeeded} of ${total} slots ready`,
-      description: [...summaryParts, details].filter(Boolean).join(" · "),
+      description: [...summaryParts, details].filter(Boolean).join(". "),
     };
   }
   return {
@@ -156,10 +157,10 @@ async function run(
   update: (patch: Partial<SetRunJob>) => void,
 ): Promise<boolean> {
   const { set, refreshArmory, manifest, queryClient, preview } = request;
-  let slots: SetSlotProgress[] = [...initialSlots];
+  let slots: RunSlot[] = [...initialSlots];
   const settle = (index: number, outcome: SlotOutcome) => {
     slots = slots.map((s) =>
-      s.index === index ? ({ index: s.index, name: s.name, ...outcome } as SetSlotProgress) : s,
+      s.index === index ? { index: s.index, name: s.name, ...outcome } : s,
     );
     update({ slots });
   };
@@ -234,7 +235,6 @@ async function run(
     return result.error;
   };
 
-  const warnings = new Map<number, string[]>();
   const toRelabel: RunnableSlot[] = [];
   const toApply: RunnableSlot[] = [];
   let lastRunnable: RunnableSlot | undefined;
@@ -244,10 +244,9 @@ async function run(
       settle(entry.index, { status: "failed", reason: entry.reason });
       continue;
     }
-    warnings.set(entry.index, entry.warnings);
     lastRunnable = entry;
     if (entry.kind === "exact") {
-      settle(entry.index, { status: "matched" });
+      settle(entry.index, { status: "matched", warnings: disabledModWarnings(entry.compiled, manifest) });
     } else if (entry.kind === "relabel-only") {
       toRelabel.push(entry);
     } else {
@@ -280,7 +279,7 @@ async function run(
 
   try {
     // Phase 1: fast relabel-only updates (1 PATCH each, no gear or mod changes).
-    for (const { index, identifiers } of toRelabel) {
+    for (const { index, identifiers, compiled } of toRelabel) {
       if (state.ended) break;
       stepPos++;
       settle(index, { status: "active" });
@@ -298,7 +297,7 @@ async function run(
       });
       actionGap.mark();
       if (relabel.ok) {
-        settle(index, { status: "relabeled" });
+        settle(index, { status: "relabeled", warnings: disabledModWarnings(compiled, manifest) });
       } else {
         settle(index, { status: "failed", reason: relabel.error });
         if (relabel.unknown) {
@@ -313,7 +312,7 @@ async function run(
     }
 
     // Phase 2: full equip + plug + snapshot for slots that need gear/mod changes.
-    for (const [i, { index, saved, identifiers }] of orderedApply.entries()) {
+    for (const [i, { index, saved, identifiers, compiled }] of orderedApply.entries()) {
       if (state.ended) break;
       stepPos++;
       settle(index, { status: "active" });
@@ -396,8 +395,9 @@ async function run(
             pieces: current.pieces,
             weapons: current.weapons ?? [],
           });
-          if (outcome.warnings) warnings.set(index, outcome.warnings);
-          settle(index, { status: "updated" });
+          settle(index, { status: "updated", warnings: disabledModWarnings(
+            { ...compiled, plan: outcome.plan }, manifest, outcome.items,
+          ) });
           cleanSlot = true;
         } else {
           settle(index, { status: "failed", reason: snapshot.error });
@@ -447,7 +447,6 @@ async function run(
       attemptedWrite, started, actionGap, policy: setSlotPolicy(finalStage?.gearIds ?? reserved, worn()), knownSockets,
       stagedGear: finalStage?.gearIds,
     });
-    if (lastRunnable && result.warnings) warnings.set(lastRunnable.index, result.warnings);
     verified = result.verified;
     lastEquipFailure ??= result.lastEquipFailure;
     for (const { index, reason } of result.differences) settle(index, { status: "failed", reason });
@@ -458,15 +457,9 @@ async function run(
 
   if (state.ended === "signed-out") return attemptedWrite;
   const summary = summarizeRun(set.name, slots, lastEquipFailure);
-  const notes = slots.flatMap(s => s.status === "updated" || s.status === "matched" || s.status === "relabeled"
-    ? (warnings.get(s.index) ?? []).map(w => `Slot ${s.index + 1}: ${w}`) : []);
-  if (notes.length) {
-    summary.level = "warning";
-    summary.description = [summary.description, ...notes].filter(Boolean).join(" · ");
-  }
   const inVault = [...vaulted].flatMap(([id, name]) => known.get(id)?.location === "vault" ? [name] : []);
   if (inVault.length) {
-    summary.description = [summary.description, `Sent to vault: ${inVault.join(", ")}`].filter(Boolean).join(" · ");
+    summary.description = [summary.description, `Sent to vault: ${inVault.join(", ")}`].filter(Boolean).join(". ");
   }
   toast[summary.level](summary.title, summary.description);
   return attemptedWrite;
@@ -548,5 +541,5 @@ async function finishSet(request: FinishRequest) {
     : undefined;
   const report = await verifySet(queryClient, check.character.id, expected, check.profile.data, manifest, started, refreshArmory, final);
   if (!report.worn) lastEquipFailure = "Couldn't confirm the final loadout on your character";
-  return { lastEquipFailure, verified: !!final, differences: report.differences, warnings: report.warnings };
+  return { lastEquipFailure, verified: !!final, differences: report.differences };
 }

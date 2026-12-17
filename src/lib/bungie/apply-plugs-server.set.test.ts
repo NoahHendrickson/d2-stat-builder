@@ -82,7 +82,7 @@ describe("activity set snapshot verification", () => {
       ...targets.items[0], sockets: [{ index: 0, plug: MAJOR_SUPER, current: MAJOR_SUPER }],
     }] } });
     await vi.runAllTimersAsync();
-    expect((await pending).verificationError).toBeTruthy();
+    expect((await pending).verificationError).toContain("read");
     expect(insertSocketPlugFree).not.toHaveBeenCalled();
   });
 
@@ -90,33 +90,22 @@ describe("activity set snapshot verification", () => {
     const item = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD] });
     item.sockets.data.sockets[0].isVisible = false;
     getItem.mockResolvedValue({ Response: item });
-    expect((await applyPlugTargets({ ...request, targets })).verificationError).toBeTruthy();
+    expect((await applyPlugTargets({ ...request, targets })).verificationError).toContain("hidden");
     expect(insertSocketPlugFree).not.toHaveBeenCalled();
   });
 
-  test("an initial match cannot excuse a disabled mod reinserted during repair", async () => {
-    const before = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, E_HEAD, E_HEAD] });
+  test.each([false, true])("a newly inserted disabled mod fails verification (repair=%s)", async repair => {
+    const initialMatch = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, E_HEAD, E_HEAD] });
     const changed = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD] });
-    const repaired = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, E_HEAD] });
-    repaired.sockets.data.sockets[0].isEnabled = false;
-    getItem.mockResolvedValue({ Response: before });
-    insertSocketPlugFree.mockResolvedValueOnce({ Response: { item: changed } })
-      .mockResolvedValueOnce({ Response: { item: repaired } });
-    const pending = applyPlugTargets({ ...request, targets });
-    await vi.runAllTimersAsync();
-    expect((await pending).verificationError).toContain("disabled");
-    expect(insertSocketPlugFree).toHaveBeenCalledTimes(2);
-  });
-
-  test("a newly inserted disabled mod still fails verification", async () => {
-    const before = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD] });
     const after = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, E_HEAD] });
     after.sockets.data.sockets[0].isEnabled = false;
-    getItem.mockResolvedValue({ Response: before });
-    insertSocketPlugFree.mockResolvedValue({ Response: { item: after } });
+    getItem.mockResolvedValue({ Response: repair ? initialMatch : changed });
+    if (repair) insertSocketPlugFree.mockResolvedValueOnce({ Response: { item: changed } });
+    insertSocketPlugFree.mockResolvedValueOnce({ Response: { item: after } });
     const pending = applyPlugTargets({ ...request, targets });
     await vi.runAllTimersAsync();
     expect((await pending).verificationError).toContain("disabled");
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(repair ? 2 : 1);
   });
 
   test("an unexpected live shader is preserved even when the stale client protected a different one", async () => {

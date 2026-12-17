@@ -17,6 +17,7 @@ import {
   armorTargets,
   artifactTarget,
   plugCosts,
+  socketInactive,
   type ApplyTargets,
   type ItemTarget,
   type LiveItem,
@@ -219,13 +220,13 @@ export function disabledModWarnings(
 ): string[] {
   const warnings: string[] = [];
   for (const piece of equipArmor) {
-    for (const socket of piece.armorSockets ?? []) {
+    for (const [position, socket] of (piece.armorSockets ?? []).entries()) {
       const latest = live?.[piece.instanceId]?.sockets[socket.index];
       const hash = latest?.plugHash ?? socket.plugHash;
-      const disabled = latest ? latest.isEnabled === false || latest.isVisible === false : socket.disabled;
+      const disabled = latest ? socketInactive(latest) : socket.disabled;
       if (!disabled || !hash || hash === socket.emptyPlugHash || plan.assigned[piece.instanceId]?.[socket.index] !== hash) continue;
       const name = manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name || `Mod #${hash}`;
-      warnings.push(`${piece.name} socket ${socket.index} already holds ${name}, but its effect may be inactive.`);
+      warnings.push(`${piece.name} mod slot ${position + 1} already holds ${name}, but its effect may be inactive.`);
     }
   }
   return warnings;

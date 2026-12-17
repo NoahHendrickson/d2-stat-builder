@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { disabledModWarnings } from "./compile-loadout";
 import { verifySet, wearing } from "./set-verification";
 import { planSetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
@@ -536,7 +537,7 @@ describe("activity set preflight and readback", () => {
     });
     if (plan.kind === "blocked") throw new Error(plan.reason);
     expect(plan.kind).toBe("apply");
-    expect(plan.warnings).toEqual(["Rain of Fire socket 2 already holds Font Mod, but its effect may be inactive."]);
+    expect(disabledModWarnings(plan.compiled, manifest)).toEqual(["Rain of Fire mod slot 3 already holds Font Mod, but its effect may be inactive."]);
     expect(plan.compiled.plan.plugs).toEqual([]);
     expect(wearing(plan, armory, CHAR, manifest)).toBe(true);
     const missing = armory.pieces.map(p => p.slot === "legs" ? { ...p, armorSockets: pieces[3].armorSockets } : p);

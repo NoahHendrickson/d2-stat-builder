@@ -28,7 +28,8 @@ vi.mock("../sleep", () => ({ sleep: async () => {} }));
 vi.mock("./apply-client", () => ({
   applySavedLoadout: (...args: unknown[]) => applySavedLoadout(...args),
 }));
-vi.mock("./compile-loadout", () => ({
+vi.mock("./compile-loadout", async original => ({
+  ...await original<typeof import("./compile-loadout")>(),
   compileLoadout: () => ({ targets: { items: [], costs: {} }, gearIds: new Set() }),
 }));
 vi.mock("./ingame-save", async (original) => ({
@@ -119,9 +120,8 @@ function planFor(kinds: SlotMatchKind[], targetSet: ActivitySet = set): SetSlotP
     identifiers: { nameHash: 1, iconHash: 2, colorHash: 3 },
     resolved: { actionable: true, armor: [], weapons: [] } as never,
     gear: [],
-    compiled: { targets: { items: [], costs: {} }, gearIds: new Set() } as never,
+    compiled: { equipArmor: [], targets: { items: [], costs: {} }, gearIds: new Set() } as never,
     differences: [],
-    warnings: [],
   }));
 }
 
@@ -169,11 +169,17 @@ describe("runActivitySet", () => {
   });
 
   test("a live mod warning identifies the saved slot without counting it as failed", async () => {
-    const warning = "Rain of Fire socket 2 already holds Font Mod, but its effect may be inactive.";
-    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], snapshot: { ok: true }, warnings: [warning] });
-    await runActivitySet({ set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(),
-      forceAll: false, refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
-    expect(toastMock.warning).toHaveBeenCalledWith("Raid saved in-game", `2 slots updated · Slot 1: ${warning}`);
+    const plans = planFor(["apply", "apply"]);
+    const first = plans[0];
+    if (first.kind === "blocked") throw new Error(first.reason);
+    first.compiled.equipArmor = [{ ...lagging.pieces[0], name: "Rain of Fire" }];
+    planSetSlots.mockReturnValue(plans);
+    applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], snapshot: { ok: true },
+      plan: { assigned: { boots: { 0: 10 } } }, items: { boots: { sockets: [{ plugHash: 10, isEnabled: false }] } } });
+    await runActivitySet({ set, loadouts, armory: lagging, manifest: { def: () => undefined } as unknown as Manifest,
+      queryClient: new QueryClient(), forceAll: false,
+      refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }) });
+    expect(toastMock.warning).toHaveBeenCalledWith("Raid saved in-game", expect.stringContaining("2 slots updated. Slot 1: Rain of Fire"));
     expect(toastMock.success).not.toHaveBeenCalled();
   });
 
