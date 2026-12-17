@@ -8,10 +8,14 @@ import type { RotationSlot, SetStaging } from "./set-staging";
 import type { SetSlotPlan } from "./slot-match";
 
 /** A matched final slot keeps the guns in positions left unspecified by Conflux. */
-export function inheritedWeapons(plan: Exclude<SetSlotPlan, { kind: "blocked" }>, owned: readonly LoadoutWeapon[]) {
-  return plan.kind === "apply" ? [] : owned.filter(w =>
+export function slotWeapons(plan: Exclude<SetSlotPlan, { kind: "blocked" }>, owned: readonly LoadoutWeapon[],
+  character: { id: string; classType: number }) {
+  const desired = plan.resolved.weapons.flatMap(w => w.weapon ?? []);
+  const inherited = plan.kind === "apply" ? [] : owned.filter(w =>
     plan.slot.items.some(item => item.itemInstanceId === w.instanceId) &&
-    !plan.resolved.weapons.some(item => item.weapon?.slot === w.slot));
+    !desired.some(item => item.slot === w.slot));
+  const swap = planWeaponSwap([...desired, ...inherited], owned, character);
+  return { swap, inherited: inherited.map(w => ({ id: w.instanceId, hash: w.itemHash })) };
 }
 
 /** Replay in assignment order. Only actual saves and the final outfit need to land. */
@@ -34,11 +38,7 @@ export function planRotation(
       for (const item of plan.gear) lastUse.set(item.instanceId, position);
       continue;
     }
-    const desired = plan.resolved.weapons.flatMap(w => w.weapon ?? []);
-    // A skipped final keeps its in-game weapons, including positions Conflux left
-    // unspecified. Reserve them before picking an automatic exotic replacement.
-    const inherited = inheritedWeapons(plan, owned);
-    const swap = planWeaponSwap([...desired, ...inherited], owned, character);
+    const { swap, inherited } = slotWeapons(plan, owned, character);
     if (swap.blocked) return blocked([{ reason: `Slot ${plan.index + 1} — ${swap.blocked}` }]);
     const gear = [...plan.compiled.equipArmor, ...swap.equip];
     for (const item of gear) lastUse.set(item.instanceId, position);
@@ -60,14 +60,13 @@ export function planRotation(
   const rotation: RotationSlot[] = [];
   const room: SetStaging["room"] = [];
   let simulated = inventory;
-  for (const { index, position, gear, inherited } of schedule) {
+  for (const { index, position, gear } of schedule) {
     const pinned = new Set(locked);
     for (const [id, last] of lastUse) if (!finished.has(id) || last >= position) pinned.add(id);
-    const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished, swapInventory: inventory });
+    const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished });
     if (left.length) return blocked(left.map(item => ({ ...item, reason: `Slot ${index + 1} — ${item.reason}` })));
     const gearIds = gear.map(item => item.instanceId);
-    const restoreWeapons = inherited.map(w => ({ id: w.instanceId, hash: w.itemHash }));
-    rotation.push({ index, gearIds, moves, restoreWeapons });
+    rotation.push({ index, gearIds, moves });
     room.push(...roomMoves(moves).map(step => ({ ...step, beforeSlot: index })));
     const staged = applySteps(simulated, moves.flatMap(move => move.steps));
     simulated = applyMoves(staged, gearIds.map(itemKey => ({
@@ -76,5 +75,5 @@ export function planRotation(
     // The runner stops at the first unconfirmed save. A matched final has no successor.
     for (const id of gearIds) finished.add(id);
   }
-  return { rotation, room, reserved: [...lastUse.keys()], left: [], moves: [] };
+  return { rotation, room, restoreWeapons: schedule.at(-1)?.inherited, reserved: [...lastUse.keys()], left: [], moves: [] };
 }

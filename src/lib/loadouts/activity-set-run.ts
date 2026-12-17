@@ -452,7 +452,7 @@ async function run(
     const finalStage = lastRunnable && rotationFor(lastRunnable.index);
     if (!state.ended && lastRunnable && lastRunnable.kind !== "apply") {
       if (finalStage) lastEquipFailure = await stageSlot(finalStage);
-      const restoreWeapons = finalStage?.restoreWeapons ?? staging.restoreWeapons;
+      const { restoreWeapons } = staging;
       // Use the same weapons for the guarded fallback and final wear check. Leave
       // the player's saved build and the original slot comparison untouched.
       if (restoreWeapons?.length) {

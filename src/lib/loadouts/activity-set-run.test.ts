@@ -465,38 +465,6 @@ describe("runActivitySet", () => {
   describe("vault rotation", () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
-    test.each(["exact", "relabel-only"] as const)("stages a %s final slot's own weapon before guarded restore", async kind => {
-      const plans = planFor(["exact", kind]);
-      const last = plans[1];
-      if (last.kind === "blocked") throw Error();
-      last.saved = { ...last.saved, loadout: { ...last.saved.loadout, equipped: [] } };
-      last.slot.items = [{ itemInstanceId: "gun", itemHash: 1, plugs: {} }];
-      planSetSlots.mockReturnValue(plans);
-      const gun = { instanceId: "gun", itemHash: 1, name: "Rifle", slot: "kinetic" as const, typeName: "Rifle",
-        isExotic: false, location: "vault" as const };
-      const armory = { ...lagging, weapons: [gun] };
-      const inventory = { characters: [{ id: CHAR, equipped: {}, inventory: {}, postmaster: [] }],
-        vault: { [BUCKETS.kinetic]: [{ ...gun, key: "gun", classType: 3, bucketHash: BUCKETS.kinetic }] },
-        vaultCount: 1, vaultCapacity: 700, account: {} } as unknown as ManagerInventory;
-      vi.spyOn(manager, "peekInventory").mockReturnValue({ inventory, membershipId: "1" });
-      const moves = vi.spyOn(queue, "requestMoves").mockResolvedValue({ ok: true });
-      offCharacterItem.mockReturnValue(gun);
-      const args = { ...runArgs(), armory,
-        refreshArmory: async () => ({ data: armory, mintedAt: Date.now(), isSuccess: true, error: null }) };
-      const preview = await checkActivitySet(args);
-      if (preview.kind !== "checked") throw Error();
-      expect(preview.resaveStaging?.moves).toEqual([]);
-      await runActivitySet({ ...args, preview });
-      expect(moves.mock.calls[0][0][0].item.key).toBe("gun");
-      expect(moves.mock.invocationCallOrder[0]).toBeLessThan(applySavedLoadout.mock.invocationCallOrder[0]);
-      expect(applySavedLoadout.mock.calls[0][0]).toMatchObject({
-        saved: { loadout: { equipped: [{ id: "gun", hash: 1 }] } },
-        weapons: [{ instanceId: "gun", location: "inventory", characterId: CHAR }],
-      });
-      expect(last.saved.loadout.equipped).toEqual([]);
-      expect(slotSnapshotLanded).not.toHaveBeenCalled();
-    });
-
     function crowded(kinds: SlotMatchKind[] = ["apply", "apply", "exact"]) {
       const pieces = ["first", "next", "final"].map((instanceId, i) => ({
         ...lagging.pieces[0], instanceId, name: instanceId, characterId: i < 2 ? CHAR : undefined,
@@ -682,9 +650,15 @@ describe("runActivitySet", () => {
   });
 
   test("falls back to applySavedLoadout without snapshot if an earlier apply vaulted the last slot's gear", async () => {
-    planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
+    const plans = planFor(["apply", "exact"]);
+    const last = plans[1];
+    if (last.kind === "blocked") throw Error();
+    last.saved = { ...last.saved, loadout: { ...last.saved.loadout, equipped: [] } };
+    last.slot.items = [{ itemInstanceId: "gun", itemHash: 1, plugs: {} }];
+    planSetSlots.mockReturnValue(plans);
     offCharacterItem.mockReturnValue({ name: "Boots" });
-    const refreshArmory = vi.fn(async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }));
+    const data = { ...lagging, weapons: [{ instanceId: "gun", itemHash: 1, slot: "kinetic", characterId: CHAR }] } as Armory;
+    const refreshArmory = vi.fn(async () => ({ data, mintedAt: Date.now(), isSuccess: true, error: null }));
     await runActivitySet({
       set,
       loadouts,
@@ -697,6 +671,8 @@ describe("runActivitySet", () => {
     expect(equipInGameSlot).not.toHaveBeenCalled();
     expect(applySavedLoadout).toHaveBeenCalledTimes(2);
     expect((applySavedLoadout.mock.calls[1][0] as { snapshot?: unknown }).snapshot).toBeUndefined();
+    expect(applySavedLoadout.mock.calls[1][0].saved.loadout.equipped).toEqual([{ id: "gun", hash: 1 }]);
+    expect(last.saved.loadout.equipped).toEqual([]);
   });
 
   test("warns with the equip failure when restoring the skipped last slot fails without reauth", async () => {

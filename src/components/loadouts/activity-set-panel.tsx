@@ -255,7 +255,7 @@ function RunConfirmDialog({
             {!unsure && (forceAll ? "Re-save all available slots. " : "Slots matching the specified gear and settings are skipped. ")}
             Updates overwrite in-game slots and save current weapons where unspecified. Gear may
             move through the vault. Your {className} equips the last available loadout.
-            {room.some(step => step.to.kind === "character" && step.to.equipped && step.to.characterId !== set.characterId) &&
+            {room.some(step => step.replaces) &&
               " Other characters will equip spare weapons so yours can transfer."}
             {rotating && " Gear moves one slot at a time. Pieces from saved slots may stay in the vault."}
           </DialogDescription>

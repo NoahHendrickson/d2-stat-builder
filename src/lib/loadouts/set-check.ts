@@ -186,7 +186,7 @@ function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {
 
 const work = { exact: 1, "relabel-only": 2, apply: 3 };
 function moveSignature({ rotation, room, restoreWeapons }: Pick<SetStaging, "rotation" | "room" | "restoreWeapons">) {
-  const steps = (moves: SetStaging["room"]) => moves.map(({ item, place, to }) => [item.key, place, to]);
+  const steps = (moves: SetStaging["room"]) => moves.map(({ item, place, to, replaces }) => [item.key, place, to, replaces?.key]);
   return JSON.stringify([steps(room), restoreWeapons ?? [], rotation?.map(({ index, gearIds, moves }) =>
     [index, gearIds, moves.map(m => steps(m.steps))])]);
 }

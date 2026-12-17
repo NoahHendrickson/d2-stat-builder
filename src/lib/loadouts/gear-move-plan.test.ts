@@ -5,7 +5,7 @@ import type { SetSlotPlan } from "./slot-match";
 import { TIER_EXOTIC } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
-import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
+import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear, weaponReplacements } from "./gear-move-plan";
 
 const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   key,
@@ -110,31 +110,17 @@ describe("planGearMoves", () => {
     });
   });
 
-  test("Apply frees a worn exotic with a local non-exotic, leaving other armor alone", () => {
-    const worn = gun("worn", { tierType: TIER_EXOTIC, transferStatus: 1 });
-    const i = inv([character("H", 1), character("T", 0, {
-      equipped: { [BUCKETS.kinetic]: worn, [BUCKETS.helmet]: helm("armor") },
-      inventory: kinetic([gun("exotic", { tierType: TIER_EXOTIC }), gun("reserved"), gun("spare")]),
-    })], [gun("vault")]);
-    const result = planGearMoves(i, [worn, helm("armor")], "H",
-      { annotations: {}, pinned: new Set(["reserved"]) }, { applying: true });
-    expect(result.left).toEqual([{ name: "armor", reason: "Equipped on your Titan" }]);
-    expect(result.moves[0].steps).toMatchObject([
-      { item: { key: "spare" }, to: { characterId: "T", equipped: true } },
-      { item: { key: "worn" }, place: { characterId: "T", equipped: false }, to: { characterId: "H" } },
-    ]);
-  });
-
-  test("no spare, a bound weapon or a full vault blocks the swap before any writes", () => {
+  test("Apply needs a local spare, a transferable weapon and vault space", () => {
     const worn = gun("worn");
     const spare = gun("spare", { locked: true });
     const i = inv([character("H", 1), character("T", 0, {
       equipped: { [BUCKETS.kinetic]: worn },
       inventory: kinetic([spare, gun("exotic", { tierType: TIER_EXOTIC }), gun("wrong class", { classType: 1 })]),
     })], [gun("vault")]);
-    const attempt = () => planGearMoves(i, [worn], "H", { annotations: {} }, { applying: true });
+    const attempt = () => planGearMoves(i, [worn], "H", { annotations: {}, replacements: weaponReplacements(i) }, { applying: true });
     expect(attempt()).toMatchObject({ moves: [], left: [{ name: "worn", reason: expect.stringContaining("Titan") }] });
     spare.locked = false;
+    expect(attempt().moves[0].steps[0]).toMatchObject({ item: { key: "spare" }, replaces: worn });
     worn.transferStatus = 2;
     expect(attempt().left[0].reason).toMatch(/Cannot transfer/);
     worn.transferStatus = 1;
@@ -354,9 +340,8 @@ describe("staging large sets in slot order", () => {
     ] as unknown as SetSlotPlan[];
     const result = planRotation(rows, inventory, "H", [incoming, saved], { annotations: {} });
     expect(result.room.map(step => step.item.key)).toEqual(["gun1"]);
-    expect(result.rotation?.at(-1)).toMatchObject({
-      gearIds: ["gun0"], restoreWeapons: [{ id: "gun0", hash: 1 }],
-    });
+    expect(result.rotation?.at(-1)?.gearIds).toEqual(["gun0"]);
+    expect(result.restoreWeapons).toEqual([{ id: "gun0", hash: 1 }]);
   });
 
   test("an exotic introduced mid-run needs a legendary in the next slot's omitted position", () => {

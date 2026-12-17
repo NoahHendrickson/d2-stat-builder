@@ -23,12 +23,12 @@ import type {
   SlotActionResult,
   SnapshotRequest,
 } from "@/lib/bungie/ingame-loadouts";
-import type { ResolvedLoadout } from "./resolve";
+import { resolveLoadout, type ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
 import { stageWeapons } from "./set-staging";
 import { compileLoadout } from "./compile-loadout";
-import { knownFor } from "./known-moves";
+import { knownFor, withKnownSpots } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
   NO_PROTECTED_PLUGS,
@@ -39,6 +39,7 @@ import {
 } from "./apply-targets";
 import {
   beginApplyProgress,
+  dismissApplyProgress,
   finishApplyProgress,
   itemStepId,
   parseApplyStreamEvent,
@@ -131,9 +132,9 @@ export async function applySavedLoadout({
   }
   // Callers may hand over a one-shot iterator (e.g. `map.values()`); it's walked more
   // than once below.
-  const owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
+  let owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
   const policy = policyFor(requestedPolicy?.intent, !!snapshot);
-  const compiled = compileLoadout({
+  const compile = () => compileLoadout({
     policy,
     saved,
     resolved,
@@ -145,26 +146,36 @@ export async function applySavedLoadout({
     manifest,
   });
 
+  let compiled = compile();
+  if (!compiled.problem && !policy.intent && compiled.equipWeapons.some(w => w.characterId && w.characterId !== character.id)) {
+    let stopped = false;
+    beginApplyProgress({
+      name: saved.loadout.name, action: "move", notes: [],
+      steps: [{ id: "weapons", name: "Moving weapons", status: "active" }],
+    }, async () => { stopped = true; });
+    const { error, spots } = await stageWeapons(compiled.equipWeapons, compiled.equipArmor, character.id, queryClient,
+      () => stopped).finally(dismissApplyProgress);
+    if (stopped) return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], cancelled: true, cancelRequested: true };
+    if (error) {
+      if (!snapshot) toast.error("Couldn't equip loadout", error);
+      return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], verificationError: error };
+    }
+    if (spots?.size) {
+      const current = withKnownSpots({ pieces: owned, weapons: [...ownedWeapons], characters: [character] }, spots);
+      owned = current.pieces;
+      ownedWeapons = current.weapons ?? [];
+      resolved = resolveLoadout(saved.loadout, new Map(owned.map(p => [p.instanceId, p])), manifest,
+        new Map(ownedWeapons.map(w => [w.instanceId, w])));
+      compiled = compile();
+    }
+  }
   const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
-  const problem = compiled.problem;
+  const problem = compiled.problem ?? (policy.intent && equipWeapons.some(w => w.location === "equipped" && w.characterId !== character.id)
+    ? "A weapon is still equipped on another character. Check the set again." : undefined);
   if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
   if (stagedGear && (planTransfers(items, character.id).length ||
       [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
     return { plan, equip: [], plugs: [], inPlace: [], verificationError: "Gear changed. Check the set again." };
-  }
-  if (!policy.intent && equipWeapons.some(w => w.characterId && w.characterId !== character.id)) {
-    const { error, staged } = await stageWeapons(equipWeapons, equipArmor, character.id, queryClient);
-    if (error) {
-      if (!snapshot) toast.error("Couldn't equip loadout", error);
-      return { plan, equip: [], plugs: [], inPlace: [], verificationError: error };
-    }
-    // Bungie's cached profile can still show the previous wearer after a successful move.
-    for (const item of items) {
-      if (!staged?.has(item.itemInstanceId)) continue;
-      item.location = "inventory";
-      item.characterId = character.id;
-      item.postmaster = false;
-    }
   }
   const spares = stagedGear ? {} : planSpares([...owned, ...ownedWeapons], items, character.id, policy.intent?.reserved);
   const pieceName = (id: string) =>
