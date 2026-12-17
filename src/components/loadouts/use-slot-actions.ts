@@ -55,6 +55,7 @@ export function useSlotActions({
           character,
           armory: armory.pieces,
           weapons: armory.weapons,
+          fashionUnlocks: armory.fashionUnlocks,
           manifest,
           queryClient,
           choice,

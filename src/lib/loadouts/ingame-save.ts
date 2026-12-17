@@ -535,7 +535,9 @@ export async function saveLoadoutInGame({
   choice: InGameSlotChoice;
 }): Promise<ApplyOutcome | null> {
   recordSlotWrite(apply.character.id);
-  const outcome = await applySavedLoadout({ ...apply, queryClient, snapshot: choice });
+  // A caller can supply a one-shot iterator. Keep the pieces for the slot preview too.
+  const ownedPieces = [...apply.armory];
+  const outcome = await applySavedLoadout({ ...apply, armory: ownedPieces, queryClient, snapshot: choice });
   recordSlotWrite(apply.character.id);
   if (!outcome) return null;
   // Stopped from the progress card or lost connection (already reported); leave the slot alone.
@@ -545,7 +547,7 @@ export async function saveLoadoutInGame({
   if (!fullyApplied(outcome)) {
     toast.warning(
       "Not saved in-game",
-      `The loadout didn't fully apply, so ${slot} was left as it was`,
+      outcome.verificationError ?? `The loadout didn't fully apply, so ${slot} was left as it was`,
     );
     return outcome;
   }
@@ -556,7 +558,6 @@ export async function saveLoadoutInGame({
     return outcome;
   }
 
-  const ownedPieces = Array.isArray(apply.armory) ? (apply.armory as ArmorPiece[]) : [...apply.armory];
   const base = {
     characters: [apply.character],
     pieces: ownedPieces,

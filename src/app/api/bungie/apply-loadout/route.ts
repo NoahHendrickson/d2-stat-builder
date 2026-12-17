@@ -1,4 +1,4 @@
-import { SINGLE_APPLY, setSlotPolicy, type SetSlotIntent } from "@/lib/loadouts/apply-policy";
+import { policyFor, type SetSlotIntent } from "@/lib/loadouts/apply-policy";
 import { NextResponse } from "next/server";
 import { createBungieHttp, BungieHttpError } from "@/lib/bungie/http";
 import { parseApplyTargets, parseEquipItems, parseKnownItems, parseSpares } from "@/lib/bungie/equip-route";
@@ -185,7 +185,7 @@ export async function POST(request: Request) {
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
   const { characterId, items, targets, spares, applyId, snapshot, known } = body;
-  const policy = body.policy ? setSlotPolicy(body.policy.reserved, body.policy.worn) : SINGLE_APPLY;
+  const policy = policyFor(body.policy, !!snapshot);
   const confirmedWorn = new Set(body.policy?.worn);
   const reads = { ...targets, items: targets.items.filter(t => {
     const item = known?.[t.itemInstanceId];

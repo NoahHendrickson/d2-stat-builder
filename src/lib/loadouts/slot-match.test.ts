@@ -12,6 +12,9 @@ import { SUPER_SOCKET_CATEGORY_HASH } from "../dim/subclasses";
 import type { InGameLoadoutSlot, SlotIdentifiers } from "../bungie/ingame-loadouts";
 import type { Manifest } from "../manifest/load";
 import { resolveLoadout } from "./resolve";
+import { commitEditedLoadout } from "./commit";
+import { withSlotFashion } from "./fashion";
+import { inGameSlotToLoadout } from "./ingame-import";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
 import { classifySlotMatch, planSetSlots } from "./slot-match";
 import type { SavedLoadout } from "./types";
@@ -57,6 +60,7 @@ const items: Record<number, unknown> = {
   [E_GEN]: { displayProperties: { name: "Empty General" }, plug: { plugCategoryIdentifier: "enhancements.v2_general" } },
   [E_SLOT]: { displayProperties: { name: "Empty Slot" }, plug: { plugCategoryIdentifier: "enhancements.v2_head" } },
   [MOD_STAT_3]: {
+    perks: [{ perkHash: 1 }],
     displayProperties: { name: "Major Mod" },
     plug: { plugCategoryIdentifier: "enhancements.v2_general", energyCost: { energyCost: 3 } },
   },
@@ -65,12 +69,14 @@ const items: Record<number, unknown> = {
     plug: { plugCategoryIdentifier: "enhancements.v2_general", energyCost: { energyCost: 1 } },
   },
   [MOD_FONT_3]: {
+    perks: [{ perkHash: 1 }],
     displayProperties: { name: "Font Mod" },
     plug: { plugCategoryIdentifier: "enhancements.v2_head", energyCost: { energyCost: 3 } },
   },
   [SHADER_A]: { displayProperties: { name: "Shader A" }, plug: { plugCategoryIdentifier: "shader" } },
   [SHADER_UNOWNED]: { displayProperties: { name: "Unowned Shader" }, plug: { plugCategoryIdentifier: "shader" } },
   [ORNAMENT_A]: { displayProperties: { name: "Ornament A" }, plug: { plugCategoryIdentifier: "armor_skins_shared_head" } },
+  [DEFAULT_ORNAMENT_HASH]: { plug: { plugCategoryIdentifier: "armor_skins_empty" } },
   700: { displayProperties: { name: "Kinetic Rifle" }, inventory: { bucketTypeHash: 1498876634 } },
   [ART_HASH]: {
     displayProperties: { name: "Artifact" },
@@ -123,6 +129,8 @@ const makePiece = (slot: ArmorSlot, i: number, shaderPlug = DEFAULT_SHADER_HASH)
     instanceId: `armor-${slot}`,
     itemHash: 500 + i,
     name: slot,
+    stats: [0, 0, 0, 0, 0, 0],
+    baseStats: [0, 0, 0, 0, 0, 0],
     slot,
     classType: 0,
     isExotic: false,
@@ -265,6 +273,30 @@ function classify(
 }
 
 describe("classifySlotMatch", () => {
+  test("two slots sharing a helmet can require different ornaments and keep the imported shader", () => {
+    const original = matchingSlot();
+    const data = inGameSlotToLoadout({ slot: original, name: "Raid", classType: 0, pieceMap, weaponMap, manifest });
+    const edit = (ornament?: number) => ({
+      ...makeLoadout(),
+      ...commitEditedLoadout(data, {
+        name: "Raid", notes: "",
+        modsByBucket: withSlotFashion(data.loadout.parameters.modsByBucket, "helmet", { ornament, shader: SHADER_A }),
+      }, manifest),
+    });
+    const dressed = edit(ORNAMENT_A);
+    const other = matchingSlot({ index: 1 });
+    other.items[0].plugs![5] = ORNAMENT_A;
+    expect(classify(original, dressed)).toBe("apply");
+    expect(classify(other, dressed)).toBe("exact");
+    expect(classify(other, dressed, { ...labels, nameHash: 9 })).toBe("relabel-only");
+    expect(classify(other, edit(DEFAULT_ORNAMENT_HASH))).toBe("apply");
+    expect(classify(other, edit())).toBe("exact");
+    delete other.items[0].plugs![5];
+    expect(classify(other, dressed)).toBe("apply");
+    expect(classify(other, edit())).toBe("exact");
+    expect(data.loadout.parameters.modsByBucket?.[SLOT_BUCKETS.helmet]).toEqual([DEFAULT_ORNAMENT_HASH, SHADER_A]);
+  });
+
   test("returns exact when gear, mods, subclass, artifact, fashion and labels all match", () => {
     expect(classify(matchingSlot(), makeLoadout({ withWeapon: true }))).toBe("exact");
   });

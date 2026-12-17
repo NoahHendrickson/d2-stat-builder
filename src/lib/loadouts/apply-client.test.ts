@@ -8,6 +8,7 @@ import type { Manifest } from "../manifest/load";
 import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics";
 import { SLOT_BUCKETS } from "../armory/stats";
 import type { SavedLoadoutData } from "./types";
+import { resolveLoadout } from "./resolve";
 
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/auth/sign-out", () => ({ signOutForReauth: vi.fn(), handleSessionExpired: vi.fn() }));
@@ -47,7 +48,7 @@ const helmet = (instanceId: string, location: string) => ({
 });
 const armory = (worn: string, off: string) =>
   ({
-    characters: [{ id: CHAR, classType: 1 }],
+    characters: [{ id: CHAR, classType: 1, subclassItems: [] }],
     pieces: [helmet(off, "inventory"), helmet(worn, "equipped")],
     weapons: [],
     fashionUnlocks: new Set([SHADER]),
@@ -109,4 +110,25 @@ test("a loadout with armor missing is never saved to an in-game slot", async () 
   });
   expect(outcome).toBeNull();
   expect(sentBodies).toEqual([]);
+});
+
+test("a direct slot save sends the requested look and stops before equipping if it is locked", async () => {
+  const piece = page.pieces[1];
+  const ref = { hash: piece.itemHash, id: piece.instanceId };
+  const loadout = { ...outfit.loadout, equipped: [ref], parameters: { ...outfit.loadout.parameters, mods: [] } };
+  const request = {
+    saved: { ...outfit, id: "slot", createdAt: 0, updatedAt: 0, loadout },
+    resolved: resolveLoadout(loadout, new Map([[piece.instanceId, piece]]), manifest),
+    character: page.characters[0], armory: page.pieces, manifest, queryClient: {} as QueryClient,
+    snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
+  };
+  const blocked = await applySavedLoadout({ ...request, fashionUnlocks: new Set() });
+  expect(blocked?.verificationError).toMatch(/isn't unlocked/);
+  expect(sentBodies).toEqual([]);
+
+  await applySavedLoadout({ ...request, fashionUnlocks: page.fashionUnlocks });
+  expect(sentBodies[0]).toMatchObject({
+    snapshot: request.snapshot,
+    targets: { items: [{ kind: "cosmetic", itemInstanceId: piece.instanceId, sockets: [{ index: 4, plug: SHADER }] }] },
+  });
 });

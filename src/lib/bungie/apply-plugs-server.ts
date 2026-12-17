@@ -378,16 +378,17 @@ export async function applyPlugTargets({
   const data = liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
   const live = withKnown(data.live, data.known);
   /** Each item's latest state, and whether it is sure: from Bungie's own insert answers. */
-  const finalLive = new Map<string, { item: LiveItem; confirmed: boolean }>(
-    [...live].map(([id, item]) => [id, { item, confirmed: !!data.known?.[id] }]),
-  );
+  const finalLive = new Map([...live].map(([id, item]) => {
+    const known = data.known?.[id];
+    return [id, { item, socketsConfirmed: !!known, energyConfirmed: !!known?.energy }] as const;
+  }));
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
   const liveItem = (id: string) => {
     const item = finalLive.get(id)?.item;
     return item && equipped.has(id) ? { ...item, worn: true } : item;
   };
-  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs, policy);
+  const diff = (scope = targets) => planFromLive(scope, liveItem, data.protectedPlugs, policy);
   const plan = diff();
   // Aspect changes may expose a different set of fragments. Defer them until
   // the last aspect response, while keeping the original target unchanged.
@@ -451,13 +452,15 @@ export async function applyPlugTargets({
       checked.by === "response" &&
       (updated?.energy !== undefined ||
         (carried
-          ? !!prev?.confirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
+          ? !!prev?.energyConfirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
           : plug.kind !== "armor"));
     if (armorCarried && !confirmed) {
       const fresh = (await read([id])).get(id);
       if (fresh?.energy) energy = fresh.energy;
     }
-    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, confirmed });
+    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && !!prev?.socketsConfirmed);
+    const socketsConfirmed = confirmed || (keepResponseSockets && checked.by === "response");
+    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, socketsConfirmed, energyConfirmed: confirmed && !!energy });
   };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
@@ -475,7 +478,7 @@ export async function applyPlugTargets({
   /** Bungie accepted an insert on `id` that can't be shown in: its state is no longer sure. */
   const doubt = (id: string) => {
     const entry = finalLive.get(id);
-    if (entry?.confirmed) finalLive.set(id, { ...entry, confirmed: false });
+    if (entry) finalLive.set(id, { ...entry, socketsConfirmed: false, energyConfirmed: false });
   };
 
   function cosmeticStillSafe({ itemInstanceId, socketIndex }: PlugRequest, current?: number) {
@@ -601,10 +604,18 @@ export async function applyPlugTargets({
         changed.add(p.itemInstanceId);
       }
     }
-    return verificationProblem(targets, liveItem, diff(), armorWrites);
   }
-  const verificationError = policy.verify ? await repairResidual() : undefined;
+  if (policy.verify) await repairResidual();
+  // An equip or insert failure already blocks a direct save. Keep its specific error.
+  const checkLook = policy.guardCosmetics && !equipFailed.size && outcomes.every(o => o.result.ok);
+  const scope = policy.verify ? targets : checkLook
+    ? { ...targets, items: targets.items.filter(t => t.kind === "cosmetic") }
+    : undefined;
+  const verificationError = scope && verificationProblem(scope, liveItem, diff(scope), armorWrites);
   const items: Record<string, LiveItem> = {};
-  for (const [id, { item, confirmed }] of finalLive) items[id] = compactLiveItem(item, confirmed);
+  for (const [id, { item, socketsConfirmed, energyConfirmed }] of finalLive) {
+    const socketsOnly = socketsConfirmed && !energyConfirmed;
+    items[id] = compactLiveItem(socketsOnly ? { sockets: item.sockets } : item, socketsConfirmed);
+  }
   return { plan: repairs.length ? { ...plan, plugs: [...plan.plugs, ...repairs] } : plan, outcomes, items, ...(verificationError ? { verificationError } : {}) };
 }
