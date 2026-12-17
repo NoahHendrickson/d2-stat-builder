@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type { ArmoryCharacter } from "../armory/fetch";
+import type { Armory, ArmoryCharacter } from "../armory/fetch";
 import type { ApplyTargets, LiveItem } from "./apply-targets";
 import type { ResolvedLoadout } from "./resolve";
-import { canSafelyReorder, orderSlots, type OrderableSlot, type SlotReplayState } from "./slot-order";
+import { canSafelyReorder, initialSlotState, orderSlots, type OrderableSlot, type SlotReplayState } from "./slot-order";
 
 function armorTargetsFor(itemId: string, plugs: number[]): ApplyTargets {
   return {
@@ -33,6 +33,55 @@ function initial(gear: string[], items: Record<string, number[]>): SlotReplaySta
 }
 
 describe("orderSlots", () => {
+  // Plain and greedy both need seven inserts starting with [10,20,30].
+  const shared = () => [[11, 20, 31], [10, 20, 31], [10, 21, 30], [11, 20, 30]]
+    .map((plugs, i) => entry(i, ["helm"], "helm", plugs));
+
+  test("a single exchange improves on both greedy and plain order without changing the pinned end", () => {
+    const start = initial(["helm"], { helm: [10, 20, 30] });
+    const entries = shared();
+    // Five inserts instead, including the transition into the pinned slot.
+    expect(orderSlots(entries, start, 3)).toEqual([2, 1, 0, 3]);
+    expect(start.live.get("helm")?.sockets.map(s => s.plugHash)).toEqual([10, 20, 30]);
+    expect(entries).toEqual(shared());
+  });
+
+  test("declines an exchange that would change the last use of gear put away before the end", () => {
+    const entries = shared();
+    for (const i of [0, 2]) {
+      entries[i].gearIds = new Set(["helm", "boots"]);
+      entries[i].targets.items.push(...armorTargetsFor("boots", [1]).items);
+    }
+    const start = initial(["helm", "boots"], { helm: [10, 20, 30], boots: [1] });
+    expect(orderSlots(entries, start, 3)).toEqual([0, 1, 2, 3]);
+  });
+
+  test("keeps the current plan when fewer inserts would cost extra gear swaps", () => {
+    const entries = shared();
+    for (const [i, slot] of entries.entries()) slot.gearIds = new Set(["helm", i < 2 ? "a" : "b"]);
+    expect(orderSlots(entries, initial(["helm", "a"], { helm: [10, 20, 30] }), 3)).toEqual([0, 1, 2, 3]);
+  });
+
+  test("does not remove and reinstall an inactive mod to save inserts", () => {
+    const armorSockets = [10, 20, 30].map((plugHash, index) => ({ index, plugHash, disabled: index === 0 }));
+    const state = initialSlotState(
+      { pieces: [{ instanceId: "helm", characterId: "c", location: "equipped", armorSockets }] } as Armory,
+      { id: "c", subclassItems: [] } as unknown as ArmoryCharacter,
+    );
+    const entries = [[10, 21, 31], [10, 20, 31], [11, 20, 30], [11, 21, 31]]
+      .map((plugs, i) => entry(i, ["helm"], "helm", plugs));
+    expect(orderSlots(entries, state, 3)).toEqual([0, 1, 2, 3]);
+    // Greedy would start with the one-insert slot that removes the inactive 10.
+    const greedy = [entries[0], entries[2], entries[3]];
+    expect(orderSlots(greedy, state, 2)).toEqual([0, 2, 3]);
+  });
+
+  test("avoids introducing a direct swap of two copy-limited mods on one piece", () => {
+    const entries = [[1, 2, 4], [1, 3, 2], [1, 4, 2], [1, 3, 4]]
+      .map((plugs, i) => entry(i, ["helm"], "helm", plugs));
+    expect(orderSlots(entries, initial(["helm"], { helm: [1, 2, 3] }), 3)).toEqual([0, 1, 2, 3]);
+  });
+
   test("groups interleaved loadouts sharing armor/mods back-to-back on replayed socket state", () => {
     const modA = [1, 2, 3, 4];
     const modB = [10, 20, 30, 40];

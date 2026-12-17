@@ -19,6 +19,7 @@ import {
   stageAndEquip,
   type ApplyStreamEvent,
 } from "@/lib/bungie/equip-server";
+import { THROTTLE_CODES } from "@/lib/bungie/throttle";
 import { snapshotAfterApply } from "@/lib/bungie/snapshot-after-apply";
 import { getValidAccessToken, readUser } from "@/lib/bungie/session";
 import { rejectCrossSite } from "@/lib/http/same-origin";
@@ -129,10 +130,31 @@ type ApplyOutcomeKind = "done" | "cancelled" | "error";
 function logApply(line: {
   outcome: ApplyOutcomeKind;
   ms: number;
+  kind: "set" | "save" | "equip" | "outfit";
+  timing: ReturnType<typeof applyTiming>["totals"];
   equip: { ok: number; failed: number };
   plugs?: PlugSummary;
 }) {
   console.info(`[apply-loadout] ${JSON.stringify(line)}`);
+}
+
+/** Fixed categories only. Paths can contain membership and item ids.
+ * HTTP times sum attempts (including parallel reads), phases measure wall time. */
+function applyTiming() {
+  const totals = {
+    prepareMs: 0, plugsMs: 0, snapshotMs: 0,
+    energyRereads: 0, readRetries: 0, retryableThrottles: 0,
+    requests: {} as Record<string, { count: number; ms: number }>,
+  };
+  let started = Date.now();
+  let phase: "prepareMs" | "plugsMs" | "snapshotMs" = "prepareMs";
+  const mark = (next?: typeof phase) => {
+    const now = Date.now();
+    totals[phase] += now - started;
+    started = now;
+    if (next) phase = next;
+  };
+  return { totals, mark };
 }
 
 function streamError(err: unknown): Extract<ApplyStreamEvent, { type: "error" }> {
@@ -181,11 +203,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: stale ? STALE_PAGE_MESSAGE : "Invalid request" }, { status: 400 });
   }
 
-  const http = createBungieHttp(token);
+  const timing = applyTiming();
+  const { totals } = timing;
+  const http = createBungieHttp(token, ({ kind, ms, retry, code }) => {
+    const calls = totals.requests[kind] ??= { count: 0, ms: 0 };
+    calls.count++;
+    calls.ms += ms;
+    if (retry) totals.readRetries++;
+    if (code !== undefined && THROTTLE_CODES.has(code)) totals.retryableThrottles++;
+  });
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
   const { characterId, items, targets, spares, applyId, snapshot, known } = body;
   const policy = policyFor(body.policy, !!snapshot);
+  let applyKind: "set" | "save" | "equip" | "outfit" = "outfit";
+  if (body.policy) applyKind = "set";
+  else if (snapshot) applyKind = "save";
+  else if (items.length) applyKind = "equip";
   const confirmedWorn = new Set(body.policy?.worn);
   const reads = { ...targets, items: targets.items.filter(t => {
     const item = known?.[t.itemInstanceId];
@@ -287,6 +321,7 @@ export async function POST(request: Request) {
           targets: reads,
           live: initialLive,
         });
+        timing.mark("plugsMs");
         const out = await applyPlugTargets({
           http,
           membershipType,
@@ -302,6 +337,7 @@ export async function POST(request: Request) {
             plan = p;
             send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace, kept: p.kept });
           },
+          onEnergyReread: () => totals.energyRereads++,
           onOutcome: (o) => outcomes.push(o),
           onProgress: (event) => {
             if (event.phase === "start") send({ type: "plug-start", plug: event.plug });
@@ -320,7 +356,10 @@ export async function POST(request: Request) {
           confirmStop,
           remainingMs: () => startedAt + STREAM_DEADLINE_MS - Date.now(),
           onStart: snapshot
-            ? () => send({ type: "snapshot-start", loadoutIndex: snapshot.loadoutIndex })
+            ? () => {
+                timing.mark("snapshotMs");
+                send({ type: "snapshot-start", loadoutIndex: snapshot.loadoutIndex });
+              }
             : undefined,
         });
 
@@ -343,8 +382,11 @@ export async function POST(request: Request) {
         // the dead session isn't cleared here: the client signs out on `reauth`.
         send(streamError(err));
       } finally {
+        timing.mark();
         logApply({
           outcome,
+          kind: applyKind,
+          timing: totals,
           ms: Date.now() - startedAt,
           equip: equipCounts,
           plugs: plan && summarize(targets.items.length, plan, outcomes),

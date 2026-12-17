@@ -36,7 +36,10 @@ export class BungieHttpError extends Error {
  * Authenticated calls should run server-side (Node sends no Origin header, so
  * Bungie's OriginHeaderDoesNotMatchKey check never fires).
  */
-export function createBungieHttp(accessToken?: string): HttpClient {
+export function createBungieHttp(
+  accessToken?: string,
+  observe?: (event: { kind: string; ms: number; retry: boolean; code?: number }) => void,
+): HttpClient {
   // Fail fast with a clear message — every Bungie call flows through here, and without
   // the key Bungie returns opaque errors. (A module-level throw in constants.ts would
   // break `next build` when the env is absent.)
@@ -65,13 +68,29 @@ export function createBungieHttp(accessToken?: string): HttpClient {
 
     let lastError: Error | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(url.toString(), init);
-      const text = await res.text();
+      const start = observe ? Date.now() : 0;
+      let res: Response;
       let json: (BungieErrorBody & Record<string, unknown>) | undefined;
       try {
-        json = text ? JSON.parse(text) : undefined;
-      } catch {
-        json = undefined;
+        res = await fetch(url.toString(), init);
+        const text = await res.text();
+        try {
+          json = text ? JSON.parse(text) : undefined;
+        } catch {
+          json = undefined;
+        }
+      } finally {
+        if (observe) {
+          // Only fixed categories leave the client. Paths can contain player and item IDs.
+          const path = url.pathname;
+          const kind = path.includes("/Item/") ? "item"
+            : path.endsWith("/InsertSocketPlugFree/") ? "insert"
+            : path.endsWith("/EquipItems/") ? "equip"
+            : path.endsWith("/TransferItem/") ? "transfer"
+            : path.endsWith("/PullFromPostmaster/") ? "pull"
+            : path.endsWith("/SnapshotLoadout/") ? "snapshot" : "other";
+          observe({ kind, ms: Date.now() - start, retry: attempt > 0, code: json?.ErrorCode });
+        }
       }
 
       // Bungie reports platform errors in the body (ErrorCode ≠ 1 = Success), sometimes

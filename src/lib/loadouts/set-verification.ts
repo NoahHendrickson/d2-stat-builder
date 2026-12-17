@@ -68,7 +68,11 @@ export async function verifySet(
     const reason = mismatch(plan, data?.slots.find(s => s.index === plan.index), armory, characterId, manifest);
     return reason ? [{ index: plan.index, reason }] : [];
   });
-  const slots = !expected.length ? undefined : rereadInGameSlots(queryClient, characterId, since, data => !differences(data).length);
+  let slotReads = 0;
+  let wearReads = 0;
+  const slots = !expected.length ? undefined : rereadInGameSlots(
+    queryClient, characterId, since, { verification: { matches: data => !differences(data).length, onRead: () => slotReads++ } },
+  );
   const verifyWear = async () => {
     if (!final) return true;
     // This point follows the last equip response. A cached copy of the initial
@@ -76,6 +80,7 @@ export async function verifySet(
     const after = Math.max(final.equippedAt + clockOffsetFor(final.inGame), final.profileMint ?? -Infinity);
     for (const delay of WEAR_RETRY_DELAYS) {
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+      wearReads++;
       const result = await refresh().catch(() => undefined);
       if (result?.isSuccess && result.data && !result.data.incomplete &&
           mintedAfterWrite(result.mintedAt, after, 0, AFTER_EQUIP_MS) && wearing(final.plan, result.data, characterId, manifest)) return true;
@@ -83,5 +88,5 @@ export async function verifySet(
     return false;
   };
   const [data, worn] = await Promise.all([slots, verifyWear()]);
-  return { differences: differences(data), worn };
+  return { differences: differences(data), worn, slotReads, wearReads };
 }

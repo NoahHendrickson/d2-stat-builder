@@ -232,21 +232,33 @@ export async function rereadInGameSlots(
   queryClient: QueryClient,
   characterId: string,
   since: number = Date.now(),
-  matches?: (response: InGameLoadoutsResponse) => boolean,
-  lockCopies = true,
+  { verification, lockCopies = true }: {
+    verification?: { matches: (response: InGameLoadoutsResponse) => boolean; onRead?: () => void };
+    lockCopies?: boolean;
+  } = {},
 ): Promise<InGameLoadoutsResponse | undefined> {
   const epoch = writeEpoch.get(characterId);
   let latest: InGameLoadoutsResponse | undefined;
   const release = lockCopies ? holdSlotsSettling(characterId) : undefined;
   try {
-    for (let i = 0; i < SLOT_REREAD_TRIES; i++) {
-      await new Promise((r) => setTimeout(r, SLOT_REREAD_DELAY_MS));
+    // Set verification can follow a lengthy final equip. Count time since the last
+    // slot write once, then return to the original schedule if the first read lags.
+    const written = lastSlotWriteAt.get(characterId);
+    const delays = Array<number>(SLOT_REREAD_TRIES).fill(SLOT_REREAD_DELAY_MS);
+    if (verification && written !== undefined && written >= since) {
+      const credit = Math.min(SLOT_REREAD_DELAY_MS, Math.max(0, Date.now() - written));
+      delays[0] -= credit;
+      delays[1] += credit;
+    }
+    for (const delay of delays) {
+      if (delay) await new Promise((r) => setTimeout(r, delay));
       // The next quick edit owns the confirming read. Never interrupt set verification.
-      if (!matches && (editingSlots.get().has(characterId) || epoch !== writeEpoch.get(characterId))) break;
+      if (!verification && (editingSlots.get().has(characterId) || epoch !== writeEpoch.get(characterId))) break;
+      verification?.onRead?.();
       const fresh = await fetchInGameLoadouts(characterId).catch(() => null);
       if (fresh && storeSlotsRead(queryClient, characterId, fresh, since)) {
         latest = fresh;
-        if (!matches || matches(fresh)) break;
+        if (!verification || verification.matches(fresh)) break;
       }
     }
     return latest;
@@ -482,7 +494,7 @@ async function editSlots(
       const unlock = copyHolds.get(characterId);
       copyHolds.delete(characterId);
       if (failure?.reauth) release();
-      else void rereadInGameSlots(queryClient, characterId, Date.now(), undefined, !!unlock).finally(release);
+      else void rereadInGameSlots(queryClient, characterId, Date.now(), { lockCopies: !!unlock }).finally(release);
       unlock?.();
     }
   }

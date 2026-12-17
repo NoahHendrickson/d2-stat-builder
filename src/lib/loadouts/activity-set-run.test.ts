@@ -52,7 +52,7 @@ vi.mock("./set-verification", () => ({
   safeWholeSlot: () => true,
   verifySet: async (...args: unknown[]) => {
     if (args[7]) await (args[6] as () => Promise<unknown>)();
-    return { differences: [], worn: true };
+    return { differences: [], worn: true, slotReads: 2, wearReads: 1 };
   },
 }));
 vi.mock("./slot-match", () => ({
@@ -327,6 +327,34 @@ describe("runActivitySet", () => {
       [...(applySavedLoadout.mock.calls[call][0] as { known: ReadonlyMap<string, unknown> }).known.keys()];
     expect(knownAt(1)).toEqual(["boots"]);
     expect(equipInGameSlot).not.toHaveBeenCalled();
+  });
+
+  test("records aggregate set timings, including restore and verification, without the set name", async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      planSetSlots.mockReturnValue(planFor(["apply", "exact"]));
+      equipInGameSlot.mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(1800);
+        return { ok: true };
+      });
+      // Keep the shared character's accepted inventory timestamp on the real clock.
+      const mintedAt = Date.now();
+      const refreshArmory = async () => {
+        vi.advanceTimersByTime(400);
+        return { data: lagging, mintedAt, isSuccess: true, error: null };
+      };
+      await runActivitySet({ set, loadouts, armory: lagging, refreshArmory, manifest: {} as Manifest,
+        queryClient: new QueryClient(), forceAll: false });
+      const line = log.mock.calls[0][0] as string;
+      expect(line).not.toContain(set.name);
+      expect(JSON.parse(line.slice("[activity-set-apply] ".length))).toMatchObject({
+        updated: 1, matched: 1, checkMs: 400, restoreMs: 1800, verifyMs: 400, slotReads: 2, wearReads: 1,
+      });
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   test("skips exact slots, relabels label-only slots, and equips the skipped last slot at the end", async () => {

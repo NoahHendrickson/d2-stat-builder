@@ -1,11 +1,11 @@
 // Order the slots an activity set has to apply by replaying real socket state with
 // `planFromLive`: loadouts sharing armor, subclass, or artifact setups run back-to-back,
-// minimizing slow InsertSocketPlugFree calls. Keeps plain slot order whenever greedy isn't
+// minimizing slow InsertSocketPlugFree calls. Keeps plain slot order whenever replay isn't
 // strictly cheaper, and only reorders when every slot specifies weapons, subclass, and
 // artifact so reordering never changes what an unset slot inherits.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
-import { NO_PROTECTED_PLUGS, planFromLive, type ApplyTargets, type LiveItem, type LiveSocket } from "./apply-targets";
+import { NO_PROTECTED_PLUGS, planFromLive, socketInactive, type ApplyTargets, type LiveItem, type LiveSocket } from "./apply-targets";
 import type { ResolvedLoadout } from "./resolve";
 
 /** Relative cost weights (approx. 0.1 s units under busy Bungie: ~2.0 s/plug, ~0.4 s/gear swap). */
@@ -63,8 +63,12 @@ export function initialSlotState(armory: Armory, character: ArmoryCharacter): Sl
     if (p.cosmeticSockets?.shader?.plugHash !== undefined) {
       entries.push([p.cosmeticSockets.shader.index, p.cosmeticSockets.shader.plugHash]);
     }
+    const sockets = sparseSockets(entries);
+    for (const s of p.armorSockets ?? []) {
+      if (s.disabled) sockets[s.index] = { plugHash: s.plugHash, isEnabled: false };
+    }
     live.set(p.instanceId, {
-      sockets: sparseSockets(entries),
+      sockets,
       worn: true,
       ...(p.energy ? { energy: { ...p.energy } } : {}),
     });
@@ -97,12 +101,20 @@ function applyStepCost(
   state: { gearIds: Set<string>; live: Map<string, LiveItem> },
   entry: Pick<OrderableSlot<unknown>, "targets" | "gearIds">,
   mutate: boolean,
-): number {
+) {
   const plan = planFromLive(entry.targets, (id) => state.live.get(id), NO_PROTECTED_PLUGS);
   let swaps = 0;
   for (const id of entry.gearIds) {
     if (!state.gearIds.has(id)) swaps++;
   }
+  // Check before replaying clears. A moved mod can hit a copy limit or be
+  // refitted elsewhere, and clearing an artifact perk can change inherited state.
+  const uncertain = !!(plan.kept.length || plan.overEnergy.length || plan.plugs.some(p =>
+    (p.kind === "artifact" && p.clear) ||
+    (p.kind === "armor" && !p.clear && state.live.get(p.itemInstanceId)?.sockets.some(
+      (socket, index) => index !== p.socketIndex && socket.plugHash === p.plugItemHash,
+    ))
+  ));
   if (mutate) {
     for (const plug of plan.plugs) {
       let item = state.live.get(plug.itemInstanceId);
@@ -120,18 +132,57 @@ function applyStepCost(
     }
     state.gearIds = new Set(entry.gearIds);
   }
-  return plan.plugs.length * PLUG_WEIGHT + swaps * GEAR_WEIGHT;
+  const plugs = plan.plugs.length;
+  return { plugs, swaps, uncertain, cost: plugs * PLUG_WEIGHT + swaps * GEAR_WEIGHT };
 }
 
 function replayTotalCost<T>(
   entries: readonly OrderableSlot<T>[],
   order: readonly number[],
   initial: SlotReplayState,
-): number {
+) {
   const state = cloneState(initial);
-  let total = 0;
-  for (const idx of order) total += applyStepCost(state, entries[idx], true);
-  return total;
+  let cost = 0, plugs = 0, swaps = 0;
+  for (const idx of order) {
+    const step = applyStepCost(state, entries[idx], true);
+    if (step.uncertain) return;
+    cost += step.cost;
+    plugs += step.plugs;
+    swaps += step.swaps;
+  }
+  return { cost, plugs, swaps };
+}
+
+/** One pass bounds work to 36 trials for ten slots. A pair needs two
+ * candidates before the final apply, even when a matched slot follows it. */
+function improveOrder<T>(entries: readonly OrderableSlot<T>[], order: number[], initial: SlotReplayState,
+  baseline: NonNullable<ReturnType<typeof replayTotalCost>>) {
+  if (order.length < 3 || order.length > 10 || !baseline.plugs) return order;
+  const lastUses = (indices: number[]) => {
+    const uses = new Map<string, number>();
+    for (const i of indices) {
+      for (const target of entries[i].targets.items) uses.set(target.itemInstanceId, i);
+    }
+    return uses;
+  };
+  // Preserve the last use of gear put away before the final apply, too.
+  const finalUses = [...lastUses(order)];
+  let best = order;
+  let bestCost = baseline.cost;
+  for (let a = 0; a < order.length - 2; a++) {
+    for (let b = a + 1; b < order.length - 1; b++) {
+      const trial = [...order];
+      [trial[a], trial[b]] = [trial[b], trial[a]];
+      const trialLast = lastUses(trial);
+      if (finalUses.some(([id, i]) => trialLast.get(id) !== i)) continue;
+      const score = replayTotalCost(entries, trial, initial);
+      if (score && score.swaps <= baseline.swaps && score.plugs < baseline.plugs && score.cost < bestCost) {
+        best = trial;
+        bestCost = score.cost;
+      }
+    }
+  }
+  return best;
 }
 
 function sameManagedSockets(entries: readonly OrderableSlot<unknown>[]): boolean {
@@ -177,8 +228,8 @@ export function canSafelyReorder(
 /**
  * Order `entries` by greedily picking the cheapest next slot on replayed socket state.
  * When `pinEndIndex` is set (0-based index into `entries`), that entry runs last so the
- * character naturally ends up wearing it. Keeps plain input order unless greedy is
- * strictly cheaper (and preserves input order on ties).
+ * character naturally ends up wearing it. Try a single pair exchange on the cheaper
+ * of greedy and plain order, keeping the existing order on ties.
  */
 export function orderSlots<T>(
   entries: readonly OrderableSlot<T>[],
@@ -196,13 +247,22 @@ export function orderSlots<T>(
     naturalOrder.splice(validPin, 1);
     naturalOrder.push(validPin);
   }
-  const naturalCost = replayTotalCost(entries, naturalOrder, initial);
+  // Restrict every replay to targeted items. A matching inactive mod can
+  // stay installed but fail if either search removes and reinstalls it.
+  const live = new Map<string, LiveItem>();
+  for (const { targets } of entries) for (const { itemInstanceId: id } of targets.items) {
+    const item = initial.live.get(id);
+    if (!item || item.sockets.some(socketInactive)) return naturalOrder.map(i => entries[i].item);
+    live.set(id, item);
+  }
+  const start = { gearIds: initial.gearIds, live };
+  const natural = replayTotalCost(entries, naturalOrder, start);
+  if (!natural) return naturalOrder.map(i => entries[i].item);
 
-  const state = cloneState(initial);
+  const state = cloneState(start);
   const used = new Array<boolean>(n).fill(false);
   if (validPin !== undefined) used[validPin] = true;
   const greedyOrder: number[] = [];
-  let greedyCost = 0;
   const steps = validPin !== undefined ? n - 1 : n;
 
   for (let step = 0; step < steps; step++) {
@@ -210,7 +270,7 @@ export function orderSlots<T>(
     let bestCost = Number.POSITIVE_INFINITY;
     for (let i = 0; i < n; i++) {
       if (used[i]) continue;
-      const c = applyStepCost(state, entries[i], false);
+      const c = applyStepCost(state, entries[i], false).cost;
       if (c < bestCost) {
         bestCost = c;
         best = i;
@@ -219,13 +279,12 @@ export function orderSlots<T>(
     if (best < 0) break;
     used[best] = true;
     greedyOrder.push(best);
-    greedyCost += applyStepCost(state, entries[best], true);
+    applyStepCost(state, entries[best], true);
   }
-  if (validPin !== undefined) {
-    greedyOrder.push(validPin);
-    greedyCost += applyStepCost(state, entries[validPin], true);
-  }
-
-  const chosen = greedyCost < naturalCost ? greedyOrder : naturalOrder;
+  if (validPin !== undefined) greedyOrder.push(validPin);
+  const greedy = replayTotalCost(entries, greedyOrder, start);
+  const chosen = greedy && greedy.cost < natural.cost
+    ? improveOrder(entries, greedyOrder, start, greedy)
+    : improveOrder(entries, naturalOrder, start, natural);
   return chosen.map((i) => entries[i].item);
 }
