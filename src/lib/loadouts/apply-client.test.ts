@@ -154,17 +154,9 @@ test.each(["worn", "stale", "full", "refused", "locked", "bound", "no room"])("r
     vaultCapacity: scenario === "no room" ? 0 : 1, vaultCount: full ? 1 : 0, account: {} } as unknown as ManagerInventory;
   const armor = full ? [{ ...page.pieces[1], location: "vault" as const, characterId: undefined }] : [];
   const peek = vi.spyOn(manager, "peekInventory").mockReturnValue({ membershipId: "1", inventory });
-  const calls: string[] = [];
-  vi.mocked(fetch).mockImplementation(async (url, init) => {
-    const body = JSON.parse(String(init?.body));
-    if (url === "/api/bungie/move") {
-      calls.push(...planMove(body).map(step => [step.kind, body.itemId, step.characterId].join("/")));
-      return Response.json(ok ? { ok } : { ok, error: "Go to orbit" });
-    }
-    calls.push("apply");
-    sentBodies.push(body);
-    return Response.json({ error: "stop" }, { status: 500 });
-  });
+  vi.mocked(fetch).mockImplementation(async url => url === "/api/bungie/move"
+    ? Response.json(ok ? { ok } : { ok, error: "Go to orbit" })
+    : Response.json({ error: "stop" }, { status: 500 }));
   const loadout = { ...outfit.loadout, equipped: [...armor.map(p => ({ id: p.instanceId, hash: p.itemHash })), { id: "11", hash: 700 }], parameters: { mods: [], assumeArmorMasterwork: 4 } };
   try {
     const result = await runGearJob({ kind: "equip" }, () => applySavedLoadout({
@@ -172,13 +164,16 @@ test.each(["worn", "stale", "full", "refused", "locked", "bound", "no room"])("r
       resolved: resolveLoadout(loadout, new Map(armor.map(p => [p.instanceId, p])), manifest, new Map([["11", gun]])),
       character: page.characters[0], armory: armor, weapons: [gun], manifest, queryClient: new QueryClient(),
     }));
+    const sent = vi.mocked(fetch).mock.calls.map(([url, init]) => ({ url, body: JSON.parse(String(init?.body)) }));
+    const calls = sent.flatMap(({ url, body }) => url === "/api/bungie/move"
+      ? planMove(body).map(step => [step.kind, body.itemId, step.characterId].join("/")) : ["apply"]);
     const blocked = { locked: /Titan/, bound: /Cannot transfer/, "no room": /Vault is full/ }[scenario];
     if (blocked) {
       expect(calls).toEqual([]);
       expect(result?.verificationError).toMatch(blocked);
     } else if (ok) {
       expect(calls).toEqual([...(full ? [`fromVault/1001/${CHAR}`] : []), "equip/12/2", "toVault/11/2", `fromVault/11/${CHAR}`, "apply"]);
-      expect(sentBodies[0]).toMatchObject({ items: loadout.equipped.map(ref => ({
+      expect(sent.at(-1)?.body).toMatchObject({ items: loadout.equipped.map(ref => ({
         itemInstanceId: ref.id, location: "inventory", characterId: CHAR,
       })) });
     } else {

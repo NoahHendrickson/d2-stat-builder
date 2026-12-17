@@ -213,10 +213,10 @@ export function planSmartMove(
     };
     let replacement = (character(c.id).inventory[bucket] ?? []).filter(fits).sort(better)[0];
     if (!replacement) {
-      if (!ctx.replacements) replacement = (sim.vault[bucket] ?? []).filter(fits).sort(better)[0];
+      if (ctx.replacements) throw new PlanError(`Equip an unlocked non-exotic spare on your ${characterName(c)} first`);
+      replacement = (sim.vault[bucket] ?? []).filter(fits).sort(better)[0];
       if (!replacement) {
-        throw new PlanError(ctx.replacements ? `Equip an unlocked non-exotic spare on your ${characterName(c)} first`
-          : `Nothing else to equip in that slot on your ${characterName(c)}`);
+        throw new PlanError(`Nothing else to equip in that slot on your ${characterName(c)}`);
       }
       push({ item: replacement, place: { kind: "vault" }, to: { kind: "character", characterId: c.id } });
     }

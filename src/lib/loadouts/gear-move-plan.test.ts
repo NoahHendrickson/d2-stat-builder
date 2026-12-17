@@ -98,7 +98,7 @@ describe("planGearMoves", () => {
   test("leaves what's equipped elsewhere, gone, or for another class, and says why", () => {
     const i = inv(
       [character("H", 1), character("T", 0, { equipped: { [BUCKETS.kinetic]: gun("titans") }, inventory: kinetic([gun("spare")]) })],
-      [helm("titan helm", 0)],
+      [helm("titan helm", 0), gun("optional", { bucketHash: BUCKETS.energy })],
     );
     expect(plan(i, ["titans", "gone", "titan helm"])).toEqual({
       steps: [],
@@ -108,6 +108,9 @@ describe("planGearMoves", () => {
         "titan helm: Your Hunter can't wear",
       ],
     });
+    // Apply can free the required gun before risking a refused optional withdrawal.
+    const apply = planGearMoves(i, [gun("titans"), gun("optional")], "H", { annotations: {}, replacements: new Map([["spare", "T"]]) });
+    expect(apply.moves.map(m => m.item.key)).toEqual(["titans", "optional"]);
   });
 
   test("a full slot sends out its least wanted item, never one of the gear", () => {

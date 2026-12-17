@@ -108,7 +108,10 @@ export function planGearMoves(
 
   // A full vault is eased onto the other characters, so the room here goes to the gear.
   const context = { ...ctx, pinned: protectedIds, spare: characterId };
-  const plan = planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
+  // Apply lists required gear first. Prioritize withdrawals only if we need the space.
+  const ordered = ctx.replacements && planMoves(inventory, queue, { kind: "character", characterId }, context);
+  const plan = ordered && !ordered.left.length && !roomMoves(ordered.moves).some(s => s.place.kind === "vault")
+    ? ordered : planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
   let owner = plan.after.characters.find(c => c.id === characterId)!;
   for (const { item, problem } of plan.left) {
     const slot = owner.inventory[item.bucketHash] ?? [];
