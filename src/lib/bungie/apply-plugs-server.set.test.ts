@@ -61,12 +61,51 @@ describe("activity set snapshot verification", () => {
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
   });
 
-  test("matching but disabled mods cannot pass verification", async () => {
-    const item = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, E_HEAD] });
-    item.sockets.data.sockets[0].isEnabled = false;
-    getItem.mockResolvedValue({ Response: item });
-    expect((await applyPlugTargets({ ...request, targets })).verificationError).toContain("disabled");
+  test.each(["isEnabled", "isVisible"] as const)("keeps the matching armor mod when %s is false", async flag => {
+    const before = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, E_HEAD, E_HEAD] });
+    const after = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, E_HEAD] });
+    before.sockets.data.sockets[0][flag] = after.sockets.data.sockets[0][flag] = false;
+    getItem.mockResolvedValue({ Response: before });
+    insertSocketPlugFree.mockResolvedValue({ Response: { item: after } });
+    const pending = applyPlugTargets({ ...request, targets });
+    await vi.runAllTimersAsync();
+    const out = await pending;
+    expect(out.verificationError).toBeUndefined();
+    expect(out.items[HELMET].sockets[0][flag]).toBe(false);
+    expect(out.plan.plugs.map(p => p.socketIndex)).toEqual([1]);
+    expect(insertSocketPlugFree).toHaveBeenCalledOnce();
+  });
+
+  test("a missing read never triggers a blind reinsert of a profile match", async () => {
+    getItem.mockRejectedValue(new Error("offline"));
+    const pending = applyPlugTargets({ ...request, targets: { ...targets, items: [{
+      ...targets.items[0], sockets: [{ index: 0, plug: MAJOR_SUPER, current: MAJOR_SUPER }],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).verificationError).toContain("read");
     expect(insertSocketPlugFree).not.toHaveBeenCalled();
+  });
+
+  test("a different hidden plug is left untouched and cannot verify as the requested mod", async () => {
+    const item = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD] });
+    item.sockets.data.sockets[0].isVisible = false;
+    getItem.mockResolvedValue({ Response: item });
+    expect((await applyPlugTargets({ ...request, targets })).verificationError).toContain("hidden");
+    expect(insertSocketPlugFree).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])("a newly inserted disabled mod fails verification (repair=%s)", async repair => {
+    const initialMatch = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, E_HEAD, E_HEAD] });
+    const changed = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD] });
+    const after = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, E_HEAD] });
+    after.sockets.data.sockets[0].isEnabled = false;
+    getItem.mockResolvedValue({ Response: repair ? initialMatch : changed });
+    if (repair) insertSocketPlugFree.mockResolvedValueOnce({ Response: { item: changed } });
+    insertSocketPlugFree.mockResolvedValueOnce({ Response: { item: after } });
+    const pending = applyPlugTargets({ ...request, targets });
+    await vi.runAllTimersAsync();
+    expect((await pending).verificationError).toContain("disabled");
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(repair ? 2 : 1);
   });
 
   test("an unexpected live shader is preserved even when the stale client protected a different one", async () => {

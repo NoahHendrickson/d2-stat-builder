@@ -11,7 +11,7 @@
 // The client still decides WHERE each mod goes (`planLoadoutPlugs` needs the manifest);
 // the server only diffs and orders, with the same helpers the client planner uses.
 // Runtime imports are relative so the module runs under vitest.
-import type { Problem } from "./apply-policy";
+import { SINGLE_APPLY, type Problem } from "./apply-policy";
 import type { DestinyItemSocketState } from "bungie-api-ts/destiny2";
 import { planArtifactPlugs, type ArtifactPerkSocket } from "../armory/artifact-items";
 import { visiblePlug } from "../armory/equipped-subclass";
@@ -119,6 +119,9 @@ export const NO_PROTECTED_PLUGS: ReadonlySet<number> = new Set();
 /** One socket as Bungie reports it. */
 export type LiveSocket = Partial<Pick<DestinyItemSocketState, "plugHash" | "isVisible" | "isEnabled">>;
 
+export const socketInactive = (s: LiveSocket | undefined) => s?.isEnabled === false || s?.isVisible === false;
+export const HIDDEN_ARMOR = "Bungie reports a hidden armor socket that cannot be changed";
+
 /** One item as read from Bungie right before inserting. */
 export interface LiveItem {
   sockets: LiveSocket[];
@@ -206,14 +209,15 @@ function snapshotItem(target: ItemTarget): LiveItem {
   return { sockets };
 }
 
-function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost): ItemPlan {
+function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost, verify: boolean): ItemPlan {
   const id = target.itemInstanceId;
   const states = target.sockets.map((s) => {
     const current = item.sockets[s.index]?.plugHash || undefined;
     const desired = s.plug ?? (clearsLeftover(current, s.empty, cost) ? s.empty : current);
-    return { index: s.index, current, desired, assigned: s.plug !== undefined };
+    const unavailable = verify && (item.sockets[s.index]?.isVisible === false || (!current && desired === s.current));
+    return { index: s.index, current, desired, assigned: s.plug !== undefined, unavailable };
   });
-  const changes = diffArmorSockets(states, cost);
+  const changes = diffArmorSockets(states.filter(s => !s.unavailable), cost);
   const send = (c: SocketChange) =>
     planned("armor", id, c.index, c.desired, c.current, !states.find((s) => s.index === c.index)?.assigned);
   let overEnergy = false;
@@ -268,7 +272,7 @@ function planSubclass(target: SubclassTarget, item: LiveItem): ItemPlan {
       if (plug) current[i] = plug;
     }
     const unavailable = Array.from({ length: g.count }, (_, i) => g.start + i)
-      .filter(i => item.sockets[i]?.isVisible === false || item.sockets[i]?.isEnabled === false);
+      .filter(i => socketInactive(item.sockets[i]));
     return { ...g, current, unavailable };
   });
   const empties = new Set(groups.flatMap((g) => (g.emptyHash !== undefined ? [g.emptyHash] : [])));
@@ -317,6 +321,7 @@ export function planFromLive(
   live: (itemInstanceId: string) => LiveItem | undefined,
   /** Plugs Bungie won't let a free insert replace (destiny2CoreSettings); fashion keeps them. */
   protectedPlugs: ReadonlySet<number>,
+  policy = SINGLE_APPLY,
 ): LivePlan {
   const cost: Cost = (h) => (h === undefined ? 0 : (targets.costs[h] ?? 0));
   const out: LivePlan & { using: PlannedPlug[] } = {
@@ -332,7 +337,7 @@ export function planFromLive(
     const item = read ?? snapshotItem(target);
     const plan =
       target.kind === "armor"
-        ? planArmor(target, item, cost)
+        ? planArmor(target, item, cost, policy.verify)
         : target.kind === "subclass"
           ? planSubclass(target, item)
           : target.kind === "cosmetic"
@@ -346,7 +351,9 @@ export function planFromLive(
     else {
       // A piece can have an armor and a cosmetic target; it was read (or not) once.
       if (!out.fromSnapshot.includes(target.itemInstanceId)) out.fromSnapshot.push(target.itemInstanceId);
-      out.using.push(...plan.inPlace.map((p) => ({ ...p, kind: target.kind })));
+      if (!policy.verify || target.kind !== "armor") {
+        out.using.push(...plan.inPlace.map((p) => ({ ...p, kind: target.kind })));
+      }
     }
   }
   const { using, ...plan } = out;
@@ -417,8 +424,11 @@ export function artifactTarget(plan: ArtifactApplyPlan | undefined): ArtifactTar
   };
 }
 
-/** A zero-action diff alone doesn't prove that every target was observed and active. */
-export function verificationProblem(targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan): Problem {
+/** Verify stored contents. A pre-existing armor mod may match without granting its effect. */
+export function verificationProblem(
+  targets: ApplyTargets, live: (id: string) => LiveItem | undefined, plan: LivePlan,
+  armorWrites: ReadonlySet<string>,
+): Problem {
   if (plan.fromSnapshot.length) return "Couldn't read all items from Bungie";
   if (plan.overEnergy.length) return "Armor exceeds its energy capacity";
   if (plan.kept.length) return "A protected shader would be lost";
@@ -440,8 +450,13 @@ export function verificationProblem(targets: ApplyTargets, live: (id: string) =>
     for (const s of target.sockets) {
       if (target.kind === "artifact" && s.plug === undefined) continue;
       const socket = item.sockets[s.index];
-      if (!socket?.plugHash || (s.plug && (socket.isEnabled === false || socket.isVisible === false))) {
-        return "An equipment socket is unreadable or disabled";
+      if (!socket?.plugHash) return "An equipment socket is unreadable";
+      if (s.plug && socketInactive(socket)) {
+        const acceptedInactive = target.kind === "armor" && socket.plugHash === s.plug &&
+          !armorWrites.has(`${target.itemInstanceId}:${s.index}`);
+        if (!acceptedInactive) {
+          return target.kind === "armor" && socket.isVisible === false ? HIDDEN_ARMOR : "An equipment socket is disabled";
+        }
       }
       if (target.kind === "armor" && !s.plug && targets.costs[socket.plugHash]) return "A leftover mod still uses energy";
     }

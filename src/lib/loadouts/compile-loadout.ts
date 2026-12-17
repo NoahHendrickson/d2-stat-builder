@@ -17,8 +17,10 @@ import {
   armorTargets,
   artifactTarget,
   plugCosts,
+  socketInactive,
   type ApplyTargets,
   type ItemTarget,
+  type LiveItem,
 } from "./apply-targets";
 import { planArtifactApply, type ArtifactApplyPlan } from "./artifact-apply";
 import { planExoticSwap, planWeaponSwap } from "./exotic-swap";
@@ -212,6 +214,24 @@ export function planSocketTargets(
   return { plan, artifactPlan, targets: { items: targetItems, costs: plugCosts(planPieces, armor, plugInfo) } };
 }
 
+/** The saved hash can be correct even when the installed mod grants no benefit. */
+export function disabledModWarnings(
+  { equipArmor, plan }: CompiledLoadout, manifest: Manifest, live?: Record<string, LiveItem>,
+): string[] {
+  const warnings: string[] = [];
+  for (const piece of equipArmor) {
+    for (const [position, socket] of (piece.armorSockets ?? []).entries()) {
+      const latest = live?.[piece.instanceId]?.sockets[socket.index];
+      const hash = latest?.plugHash ?? socket.plugHash;
+      const disabled = latest ? socketInactive(latest) : socket.disabled;
+      if (!disabled || !hash || hash === socket.emptyPlugHash || plan.assigned[piece.instanceId]?.[socket.index] !== hash) continue;
+      const name = manifest.def("DestinyInventoryItemDefinition", hash)?.displayProperties?.name || `Mod #${hash}`;
+      warnings.push(`${piece.name} mod slot ${position + 1} already holds ${name}, but its effect may be inactive.`);
+    }
+  }
+  return warnings;
+}
+
 /** Partial Equip can be useful. A set must never save a partial compilation. */
 function snapshotProblem(
   saved: SavedLoadout, resolved: ResolvedLoadout, character: ArmoryCharacter,
@@ -238,11 +258,6 @@ function snapshotProblem(
   }
   for (const piece of pieces) {
     if (piece.unreadableModSockets?.length) return `Cannot read a mod socket on ${piece.name}`;
-    for (const socket of piece.armorSockets ?? []) {
-      if (socket.disabled && socket.plugHash && plan.assigned[piece.instanceId]?.[socket.index] === socket.plugHash) {
-        return `${piece.name} has a disabled mod in socket ${socket.index}`;
-      }
-    }
     if (!piece.armorSockets?.length || !piece.energy) return `Missing socket or energy data for ${piece.name}`;
   }
   for (const [id, pins] of Object.entries(saved.modPlacement ?? {})) {

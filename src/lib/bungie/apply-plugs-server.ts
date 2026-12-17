@@ -23,6 +23,7 @@ import {
   type PlugResult,
 } from "./equip-server";
 import {
+  HIDDEN_ARMOR,
   NO_PROTECTED_PLUGS,
   planFromLive,
   verificationProblem,
@@ -386,7 +387,7 @@ export async function applyPlugTargets({
     const item = finalLive.get(id)?.item;
     return item && equipped.has(id) ? { ...item, worn: true } : item;
   };
-  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs);
+  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs, policy);
   const plan = diff();
   // Aspect changes may expose a different set of fragments. Defer them until
   // the last aspect response, while keeping the original target unchanged.
@@ -409,6 +410,7 @@ export async function applyPlugTargets({
   const insert = plugInserter(inserter);
   /** Armor inserts that went in, per piece: whether a deferred one has a reason to go again. */
   const landed = new Map<string, number>();
+  const armorWrites = new Set<string>();
   /** The socket's empty plug, for the armor sockets the targets manage. */
   const emptyPlug = new Map(
     targets.items.flatMap((t) =>
@@ -426,7 +428,10 @@ export async function applyPlugTargets({
    */
   const recordLive = async (plug: PlannedPlug, checked: { by: CheckedBy; item?: LiveItem }) => {
     const id = plug.itemInstanceId;
-    if (plug.kind === "armor") landed.set(id, (landed.get(id) ?? 0) + 1);
+    if (plug.kind === "armor") {
+      landed.set(id, (landed.get(id) ?? 0) + 1);
+      armorWrites.add(`${id}:${plug.socketIndex}`);
+    }
     const prev = finalLive.get(id);
     const updated = checked.item;
     const prevHash = prev?.item.sockets[plug.socketIndex]?.plugHash ?? 0;
@@ -486,6 +491,12 @@ export async function applyPlugTargets({
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
+    if (policy.verify && planned.kind === "armor") {
+      const socket = liveItem(itemInstanceId)?.sockets[socketIndex];
+      if (socket?.plugHash === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
+      // Another insert can change this socket after planning.
+      if (socket?.isVisible === false) return { result: failed(plug, HIDDEN_ARMOR), retried: false };
+    }
     if (planned.kind === "cosmetic") {
       const current = liveItem(itemInstanceId)?.sockets[socketIndex]?.plugHash;
       if (current === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
@@ -502,9 +513,10 @@ export async function applyPlugTargets({
       return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
     }
 
-    if ((policy.guardCosmetics && planned.kind === "cosmetic") || (policy.abortOnAmbiguous && before.inPlace === undefined)) {
+    const hiddenArmor = policy.verify && planned.kind === "armor" && before.item?.sockets[socketIndex]?.isVisible === false;
+    if (hiddenArmor || (policy.guardCosmetics && planned.kind === "cosmetic") || (policy.abortOnAmbiguous && before.inPlace === undefined)) {
       doubt(itemInstanceId);
-      return { result: failed(plug, UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
+      return { result: failed(plug, hiddenArmor ? HIDDEN_ARMOR : UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
     }
     const second = await insert(plug, start);
     if (!second.ok) {
@@ -589,7 +601,7 @@ export async function applyPlugTargets({
         changed.add(p.itemInstanceId);
       }
     }
-    return verificationProblem(targets, liveItem, diff());
+    return verificationProblem(targets, liveItem, diff(), armorWrites);
   }
   const verificationError = policy.verify ? await repairResidual() : undefined;
   const items: Record<string, LiveItem> = {};

@@ -36,12 +36,8 @@ export function mismatch(plan: Runnable, slot: InGameLoadoutSlot | undefined, ar
 export function wearing(plan: Runnable, armory: Armory, characterId: string, manifest: Manifest) {
   const character = armory.characters.find(c => c.id === characterId);
   if (!character) return false;
-  for (const p of armory.pieces) {
-    if (p.characterId !== characterId || p.location !== "equipped") continue;
-    if (p.armorSockets?.some(s => s.disabled && s.plugHash && plan.saved.loadout.parameters.mods.includes(s.plugHash))) return false;
-  }
   const items = equippedGearItems(character, armory.pieces, armory.weapons ?? []);
-  // Resolve against the refreshed pieces, including current mod energy and disabled sockets.
+  // Resolve against the refreshed pieces, including current mod energy and installed hashes.
   const resolved = resolveLoadout(plan.saved.loadout, new Map(armory.pieces.map(p => [p.instanceId, p])),
     manifest, new Map(armory.weapons?.map(w => [w.instanceId, w])));
   return classifySlotMatch({ saved: plan.saved, identifiers: plan.identifiers, resolved,

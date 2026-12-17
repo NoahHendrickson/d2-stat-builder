@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { disabledModWarnings } from "./compile-loadout";
 import { verifySet, wearing } from "./set-verification";
 import { planSetStaging } from "./set-staging";
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
@@ -518,6 +519,30 @@ describe("activity set preflight and readback", () => {
     if (plan.kind === "blocked") throw new Error(plan.reason);
     return plan;
   };
+
+  test("a matching inactive mod on Rain of Fire warns without blocking update or final wear", () => {
+    const saved = makeLoadout({ mods: [MOD_FONT_3], withFashion: false, withSubclass: false, withArtifact: false });
+    const warlock = { ...character, classType: 2, subclassItems: [] };
+    saved.loadout.classType = warlock.classType;
+    saved.modPlacement = { "armor-legs": { 2: MOD_FONT_3 } };
+    const armor = pieces.map(p => p.slot !== "legs" ? p : {
+      ...p, name: "Rain of Fire", isExotic: true, energy: { capacity: 10, used: 3 },
+      armorSockets: p.armorSockets!.map(s => s.index === 2 ? { ...s, plugHash: MOD_FONT_3, disabled: true } : s),
+    });
+    const armory = { pieces: armor.map(p => ({ ...p, classType: 2 })), characters: [warlock] };
+    const [plan] = planSetSlots({
+      set: { id: "s", name: "Raid", characterId: CHAR, classType: 2, slots: [{ index: 1, loadoutId: saved.id, labels }] },
+      loadouts: [saved], inGame: { ...inGame, slots: [matchingSlot({ index: 1 })] },
+      armory, character: warlock, manifest, forceAll: false,
+    });
+    if (plan.kind === "blocked") throw new Error(plan.reason);
+    expect(plan.kind).toBe("apply");
+    expect(disabledModWarnings(plan.compiled, manifest)).toEqual(["Rain of Fire mod slot 3 already holds Font Mod, but its effect may be inactive."]);
+    expect(plan.compiled.plan.plugs).toEqual([]);
+    expect(wearing(plan, armory, CHAR, manifest)).toBe(true);
+    const missing = armory.pieces.map(p => p.slot === "legs" ? { ...p, armorSockets: pieces[3].armorSockets } : p);
+    expect(wearing(plan, { ...armory, pieces: missing }, CHAR, manifest)).toBe(false);
+  });
 
   test("partial armor is blocked before rotation can require a legendary replacement", () => {
     const saved = makeLoadout();
