@@ -65,8 +65,8 @@ describe("activity set snapshot verification", () => {
     });
   });
 
-  test("a receipt revealing a correct inactive mod cancels its stale temporary clear", async () => {
-    const before = itemResponse({ capacity: 10, sockets: [MAJOR_SUPER, 80, 81] });
+  test.each([MAJOR_SUPER, MINOR_SUPER])("a receipt keeps an inactive mod before clearing or retrying (stat %i)", async stat => {
+    const before = itemResponse({ capacity: 10, sockets: [stat, 80, 81] });
     const after = itemResponse({ capacity: 10, sockets: [MINOR_SUPER, 81, 80] });
     after.sockets.data.sockets[1].isEnabled = false;
     getItem.mockResolvedValue({ Response: before });

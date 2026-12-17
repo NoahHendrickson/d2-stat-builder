@@ -410,10 +410,8 @@ export async function applyPlugTargets({
   }
   // Keep the temporary clear marker out of the progress stream.
   onPlanned?.({ ...plan, plugs: plan.plugs.map(p => {
-    if (!p.temporary) return p;
-    const step = { ...p };
-    delete step.temporary;
-    return step;
+    const { temporary, ...step } = p;
+    return temporary ? step : p;
   }) });
 
   /** Why a planned insert isn't attempted, if it isn't. */
@@ -443,7 +441,8 @@ export async function applyPlugTargets({
    */
   const recordLive = async (plug: PlannedPlug, checked: { by: CheckedBy; item?: LiveItem }) => {
     const id = plug.itemInstanceId;
-    if (plug.kind === "armor") {
+    const landedAsPlanned = !checked.item || holds(checked.item, plug);
+    if (plug.kind === "armor" && landedAsPlanned) {
       landed.set(id, (landed.get(id) ?? 0) + 1);
       armorWrites.add(`${id}:${plug.socketIndex}`);
     }
@@ -458,7 +457,7 @@ export async function applyPlugTargets({
     const carried = updated?.energy === undefined && prevEnergy !== undefined;
     const armorCarried = carried && plug.kind === "armor";
     let energy = updated?.energy ?? prevEnergy;
-    if (armorCarried && prevEnergy) {
+    if (armorCarried && prevEnergy && landedAsPlanned) {
       const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
       energy = { ...prevEnergy, used: Math.max(0, Math.min(prevEnergy.capacity, prevEnergy.used + delta)) };
     }
@@ -466,7 +465,7 @@ export async function applyPlugTargets({
       checked.by === "response" &&
       (updated?.energy !== undefined ||
         (carried
-          ? !!prev?.energyConfirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
+          ? landedAsPlanned && !!prev?.energyConfirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
           : plug.kind !== "armor"));
     if (armorCarried && !confirmed) {
       const fresh = (await read([id])).get(id);
@@ -508,13 +507,13 @@ export async function applyPlugTargets({
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
+    const final = planned.temporary && armorSockets.get(`${itemInstanceId}:${socketIndex}`)?.plug;
+    // A clear receipt can itself reveal the final mod. Keep it without counting a write.
+    const alreadyFinal = (check: { by: CheckedBy; item?: LiveItem }) =>
+      final && check.by === "response" && check.item?.sockets[socketIndex]?.plugHash === final;
     if ((policy.verify || planned.temporary) && planned.kind === "armor") {
       const socket = liveItem(itemInstanceId)?.sockets[socketIndex];
-      // An earlier response may already show the final mod. Never clear it.
-      const final = planned.temporary && armorSockets.get(`${itemInstanceId}:${socketIndex}`)?.plug;
-      if (socket?.plugHash === plugItemHash || (final && socket?.plugHash === final)) {
-        return { result: { ...plug, ok: true }, retried: false };
-      }
+      if (socket?.plugHash === plugItemHash || (final && socket?.plugHash === final)) return { result: { ...plug, ok: true }, retried: false };
       if (socket?.isVisible === false) return { result: failed(plug, HIDDEN_ARMOR), retried: false };
     }
     if (planned.kind === "cosmetic") {
@@ -528,7 +527,7 @@ export async function applyPlugTargets({
     if (!first.ok && first.unknown) doubt(itemInstanceId);
     if (!first.ok) return { result: { ...failed(plug, first.message), ...(first.unknown ? { unknown: true } : {}) }, code: first.code, retried: false };
     const before = await check(plug, first);
-    if (before.inPlace) {
+    if (before.inPlace || alreadyFinal(before)) {
       await recordLive(planned, before);
       return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
     }
@@ -546,7 +545,7 @@ export async function applyPlugTargets({
       return { result: { ...failed(plug, message), ...(second.unknown ? { unknown: true } : {}) }, code: second.code, retried: true, checkedBy: before.by };
     }
     const after = await check(plug, second);
-    if (after.inPlace) {
+    if (after.inPlace || alreadyFinal(after)) {
       await recordLive(planned, after);
       return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
     }
