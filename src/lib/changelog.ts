@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-17",
     changes: [
+      "Equipping a loadout or applying an activity set can now pull a worn weapon by equipping a spare on its owner.",
       "Loadouts and activity sets now move armor mods between sockets even when the piece is at its energy or mod copy limit.",
     ],
   },

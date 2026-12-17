@@ -633,6 +633,7 @@ describe("activity set preflight and readback", () => {
       { ...weapon, slot: "energy", location: "inventory", isExotic: true },
       { ...weapon, instanceId: "spare", name: "Replacement", location: "vault", characterId: undefined },
     ] } as Armory;
+    expect(planFor(saved, { ...armory, weapons: [{ ...weapon, characterId: "2" }] }).gear).toContainEqual(expect.objectContaining({ characterId: "2" }));
     const plan = planFor(saved, armory);
     expect(plan.gear.map(m => m.name)).toContain("Replacement");
     const staging = planSetStaging([plan], CHAR, new QueryClient());

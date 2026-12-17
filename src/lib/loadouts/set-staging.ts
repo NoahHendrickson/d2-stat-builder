@@ -1,28 +1,31 @@
+import { profileKey } from "../armory/keys";
+import type { ArmorPiece } from "../armory/normalize";
 import type { LoadoutWeapon } from "../armory/weapons";
 import { applyLocks, lockOps } from "../inventory/lock-queue";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
-import { locate } from "../inventory/moves";
-import { planRotation } from "./set-rotation";
+import { locate, moveProblem } from "../inventory/moves";
+import { slotWeapons, planRotation } from "./set-rotation";
 import type { MoveStep } from "../inventory/smart-moves";
 import type { QueryClient } from "@tanstack/react-query";
 import { annotationsStore } from "../inventory/annotations";
 import { recentlyMoved, requestMoves, moveOps } from "../inventory/move-queue";
-import { peekInventory } from "../inventory/use-inventory";
-import { describeLeft, planGearMoves, roomMoves, type GearMovePlan } from "./gear-move-plan";
+import { peekInventory, settleMoves } from "../inventory/use-inventory";
+import { describeLeft, planGearMoves, roomMoves, weaponReplacements, type GearMovePlan } from "./gear-move-plan";
 import { spotFor, type GearSpot, type KnownSpots } from "./known-moves";
 import type { SetSlotPlan } from "./slot-match";
 
 export interface RotationSlot {
   index: number;
   gearIds: string[];
-  /** Weapons saved in the matched final slot but omitted by its Conflux loadout. */
-  restoreWeapons?: { id: string; hash: number }[];
   moves: GearMovePlan["moves"];
 }
 
 export interface SetStaging extends GearMovePlan {
   membershipId?: string;
   reserved: string[];
+  warning?: string;
+  /** Weapons saved in the matched final slot but omitted by its Conflux loadout. */
+  restoreWeapons?: { id: string; hash: number }[];
   room: (MoveStep & { beforeSlot?: number })[];
   rotation?: RotationSlot[];
 }
@@ -32,32 +35,86 @@ export function planSetStaging(
   plans: readonly SetSlotPlan[], characterId: string, queryClient: QueryClient, weapons: readonly LoadoutWeapon[] = [],
 ): SetStaging {
   const gear = new Map<string, { instanceId: string; name: string }>();
+  const last = plans.findLast(p => p.kind !== "blocked");
+  const final = weapons.length && last && last.kind !== "apply"
+    ? slotWeapons(last, weapons, { id: characterId, classType: last.saved.loadout.classType }) : undefined;
+  const restoreWeapons = final?.inherited ?? [];
+  // Retry only the simulation, preserving the real slot and every explicit Conflux choice.
+  const withoutOptional = (reason: string, moves: GearMovePlan["moves"] = []) => {
+    const failed = restoreWeapons.filter(({ id }) => !moves.some(m => m.item.key === id) &&
+      weapons.find(w => w.instanceId === id)?.characterId !== characterId);
+    const drop = failed.length ? failed : restoreWeapons;
+    const reduced = plans.map(p => p !== last ? p : { ...p, slot: { ...p.slot,
+      items: p.slot.items.filter(i => !drop.some(w => w.id === i.itemInstanceId)) } });
+    const fallback = planSetStaging(reduced, characterId, queryClient, weapons);
+    return fallback.left.length ? fallback : { ...fallback, warning: `Couldn't move optional weapons for the final slot. ${reason}` };
+  };
+  if (restoreWeapons.length && final?.swap.blocked) return withoutOptional(final.swap.blocked);
   let away = false;
   for (const plan of plans) {
     if (plan.kind === "blocked") continue;
-    for (const item of plan.gear) {
+    const items = plan === last && final && restoreWeapons.length ? [...plan.compiled.equipArmor, ...final.swap.equip] : plan.gear;
+    for (const item of items) {
       gear.set(item.instanceId, item);
       if (item.characterId !== characterId || item.postmaster) away = true;
     }
   }
   const reserved = [...gear.keys()];
   const queued = moveOps.get().some(op => gear.has(op.itemKey));
-  if (!away && !queued) return { reserved, room: [], moves: [], left: [] };
+  if (!away && !queued) return { reserved, restoreWeapons, room: [], moves: [], left: [] };
   const account = peekInventory(queryClient);
+  if (!account && restoreWeapons.length) return withoutOptional("Inventory unavailable.");
   if (!account) return { reserved, room: [], moves: [],
     left: [{ reason: "Refresh your inventory before moving gear" }] };
   const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
-  const context = { annotations: annotationsStore.get(), recent: recentlyMoved() };
+  const context = { annotations: annotationsStore.get(), recent: recentlyMoved(), replacements: weaponReplacements(inventory) };
   const plan = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true });
   if (plan.left.length) {
-    return { ...planRotation(plans, inventory, characterId, weapons, context), membershipId: account.membershipId };
+    const rotation = planRotation(plans, inventory, characterId, weapons, context);
+    if (rotation.left.length && restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
+    return { ...rotation, membershipId: account.membershipId };
   }
   const room = roomMoves(plan.moves);
-  return { ...plan, reserved, room, membershipId: account.membershipId };
+  return { ...plan, reserved, restoreWeapons, room, membershipId: account.membershipId };
+}
+
+/** Direct Equip and Save normally transfer on the server. A worn weapon first
+ * needs a replacement on its owner, so stage the weapons inside the same gear job. */
+export async function stageWeapons(
+  weapons: readonly LoadoutWeapon[], armor: readonly ArmorPiece[], characterId: string, queryClient: QueryClient,
+  stop: () => boolean,
+): Promise<{ error?: string; spots?: KnownSpots }> {
+  const membershipId = peekInventory(queryClient)?.membershipId;
+  const refresh = "Refresh your inventory before moving weapons";
+  if (!membershipId) return { error: refresh };
+  try { await queryClient.refetchQueries({ queryKey: profileKey(membershipId) }, { throwOnError: true }); }
+  catch { return { error: refresh }; }
+  settleMoves(queryClient);
+  const account = peekInventory(queryClient);
+  if (!account || account.membershipId !== membershipId) return { error: refresh };
+  const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
+  const spots = new Map<string, GearSpot>();
+  for (const w of weapons) {
+    const place = locate(inventory, w.instanceId)?.place;
+    if (place?.kind === "character" || place?.kind === "vault") spots.set(w.instanceId, spotFor(place));
+  }
+  if (![...spots.values()].some(s => s.location === "equipped" && s.characterId !== characterId)) return { spots };
+  // With a full vault, an easy withdrawal of requested armor can open the transit space.
+  const withdrawals = inventory.vaultCount === inventory.vaultCapacity ? armor.filter(piece => {
+    const at = locate(inventory, piece.instanceId);
+    return at?.place.kind === "vault" && !moveProblem(inventory, at.item, at.place, { kind: "character", characterId });
+  }) : [];
+  const gear = [...withdrawals, ...weapons];
+  const pinned = new Set(Object.values(inventory.vault).flat().map(item => item.key));
+  const plan = planGearMoves(inventory, gear, characterId,
+    { pinned, annotations: annotationsStore.get(), recent: recentlyMoved(), replacements: weaponReplacements(inventory) }, { applying: true });
+  const result = await stageSet({ ...plan, membershipId, reserved: gear.map(w => w.instanceId) }, queryClient, stop);
+  return { error: result.error, spots: new Map([...spots, ...result.spots]) };
 }
 
 export async function stageSet(
-  plan: SetStaging, queryClient: QueryClient, stop: () => boolean, slot?: RotationSlot, receipts?: KnownSpots,
+  plan: Pick<SetStaging, "moves" | "left" | "reserved" | "membershipId">,
+  queryClient: QueryClient, stop: () => boolean, slot?: RotationSlot, receipts?: KnownSpots,
 ) {
   const spots = new Map<string, GearSpot>();
   if (plan.left.length) return { spots, error: plan.left.map(describeLeft).join(". ") };
@@ -88,9 +145,17 @@ export async function stageSet(
   const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
   for (const steps of batches) {
     if (stop()) return { spots, error: "Stopped while moving gear" };
-    if (room.includes(steps[0])) {
+    for (const step of steps.filter(s => s.replaces || room.includes(s))) {
       const account = peekInventory(queryClient);
-      const { key, name } = steps[0].item;
+      const { key, name } = step.item;
+      const { to, replaces: requested } = step;
+      if (requested && to.kind === "character") {
+        const owner = account?.inventory.characters.find(c => c.id === to.characterId);
+        if (owner?.equipped[requested.bucketHash]?.key !== requested.key ||
+            !owner.inventory[requested.bucketHash]?.some(i => i.key === key && !(i.transferStatus & NOT_TRANSFERRABLE))) {
+          return { spots, error: `Refresh your gear before replacing ${requested.name}` };
+        }
+      }
       if (!account || account.membershipId !== plan.membershipId || locate(account.inventory, key)?.item.locked !== false
         || lockOps.get().some(op => op.instanceId === key && op.locked)) {
         return { spots, error: `Check the set again before moving ${name}` };
@@ -102,7 +167,7 @@ export async function stageSet(
     }
     // A partial hop is journalled by move-queue. Later moves depend on it,
     // so stop the run and let the next check reconcile the queue with the profile.
-    if (!result.ok) return { spots, error: result.message };
+    if (!result.ok) return { spots, reauth: result.reauth, error: `${result.title} — ${result.message}` };
   }
   return { spots };
 }

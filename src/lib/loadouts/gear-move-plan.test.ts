@@ -98,7 +98,7 @@ describe("planGearMoves", () => {
   test("leaves what's equipped elsewhere, gone, or for another class, and says why", () => {
     const i = inv(
       [character("H", 1), character("T", 0, { equipped: { [BUCKETS.kinetic]: gun("titans") }, inventory: kinetic([gun("spare")]) })],
-      [helm("titan helm", 0)],
+      [helm("titan helm", 0), gun("optional", { bucketHash: BUCKETS.energy })],
     );
     expect(plan(i, ["titans", "gone", "titan helm"])).toEqual({
       steps: [],
@@ -108,6 +108,9 @@ describe("planGearMoves", () => {
         "titan helm: Your Hunter can't wear",
       ],
     });
+    // Apply can free the required gun before risking a refused optional withdrawal.
+    const apply = planGearMoves(i, [gun("titans"), gun("optional")], "H", { annotations: {}, replacements: new Map([["spare", "T"]]) });
+    expect(apply.moves.map(m => m.item.key)).toEqual(["titans", "optional"]);
   });
 
   test("a full slot sends out its least wanted item, never one of the gear", () => {
@@ -321,9 +324,8 @@ describe("staging large sets in slot order", () => {
     ] as unknown as SetSlotPlan[];
     const result = planRotation(rows, inventory, "H", [incoming, saved], { annotations: {} });
     expect(result.room.map(step => step.item.key)).toEqual(["gun1"]);
-    expect(result.rotation?.at(-1)).toMatchObject({
-      gearIds: ["gun0"], restoreWeapons: [{ id: "gun0", hash: 1 }],
-    });
+    expect(result.rotation?.at(-1)?.gearIds).toEqual(["gun0"]);
+    expect(result.restoreWeapons).toEqual([{ id: "gun0", hash: 1 }]);
   });
 
   test("an exotic introduced mid-run needs a legendary in the next slot's omitted position", () => {

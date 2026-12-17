@@ -24,6 +24,8 @@ export interface MoveStep {
   item: InventoryItem;
   place: Place;
   to: Landing;
+  /** A weapon being freed for an Apply transfer. */
+  replaces?: InventoryItem;
 }
 
 export type SmartPlan = { ok: true; steps: MoveStep[] } | { ok: false; problem: string };
@@ -38,6 +40,8 @@ export interface SmartContext {
   spare?: string;
   /** Saved set pieces may go to the vault only after ordinary spares, and stay there. */
   finished?: ReadonlySet<string>;
+  /** Apply may borrow a worn weapon only with a non-exotic already on its owner. */
+  replacements?: ReadonlyMap<string, string>;
 }
 
 const WEAPON_BUCKETS = new Set<number>([BUCKETS.kinetic, BUCKETS.energy, BUCKETS.power]);
@@ -200,6 +204,7 @@ export function planSmartMove(
     const current = character(c.id).equipped[bucket];
     const exoticOk = !exoticIncoming && !equippedExoticBesides(character(c.id), bucket);
     const fits = (i: InventoryItem) =>
+      (!ctx.replacements || ctx.replacements.get(i.key) === c.id) &&
       movable(i) && usableBy(i, c) && (exoticOk || i.tierType !== TIER_EXOTIC);
     const better = (a: InventoryItem, b: InventoryItem) => {
       const sameType = (i: InventoryItem) => (i.typeName === current?.typeName ? 1 : 0);
@@ -208,6 +213,7 @@ export function planSmartMove(
     };
     let replacement = (character(c.id).inventory[bucket] ?? []).filter(fits).sort(better)[0];
     if (!replacement) {
+      if (ctx.replacements) throw new PlanError(`Equip an unlocked non-exotic spare on your ${characterName(c)} first`);
       replacement = (sim.vault[bucket] ?? []).filter(fits).sort(better)[0];
       if (!replacement) {
         throw new PlanError(`Nothing else to equip in that slot on your ${characterName(c)}`);
@@ -216,6 +222,7 @@ export function planSmartMove(
     }
     push({
       item: replacement,
+      ...(ctx.replacements && { replaces: current }),
       place: where(replacement),
       to: { kind: "character", characterId: c.id, equipped: true },
     });

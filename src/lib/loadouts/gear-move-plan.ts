@@ -1,7 +1,7 @@
 // "Move gear": bring a loadout's or an activity set's weapons and armor onto a character,
 // equipping nothing. Works out which moves to make and what has to stay behind, with the
 // Items page's smart moves. Pure — the run is in gear-move.ts.
-import { TIER_EXOTIC } from "../armory/stats";
+import { TIER_EXOTIC, WEAPON_BUCKETS } from "../armory/stats";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { listAnd } from "../format-list";
 import { planMoves, type PlannedMove } from "../inventory/batch-moves";
@@ -50,6 +50,12 @@ export interface GearMovePlan {
   left: GearLeft[];
 }
 
+/** Only weapons carried by the original owner qualify, even after vault relief. */
+export function weaponReplacements(inventory: ManagerInventory) {
+  return new Map(inventory.characters.flatMap(c => WEAPON_ROWS.flatMap(({ hash }) =>
+    (c.inventory[hash] ?? []).filter(i => !i.locked && i.tierType !== TIER_EXOTIC).map(i => [i.key, c.id] as const))));
+}
+
 /** Exclude every hop of the requested item, including transit through the vault. */
 export function roomMoves(moves: readonly PlannedMove[]): MoveStep[] {
   return moves.flatMap(move => move.steps.filter(step => step.item.key !== move.item.key));
@@ -64,7 +70,7 @@ export function planGearMoves(
   inventory: ManagerInventory,
   gear: readonly WantedGear[],
   characterId: string,
-  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished">,
+  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished" | "replacements">,
   { applying = false }: { applying?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
@@ -89,7 +95,8 @@ export function planGearMoves(
     if (place.kind === "character" && place.characterId === characterId) continue;
     if (!usableBy(item, target)) {
       left.push({ name: item.name, reason: `Your ${characterName(target)} can't wear` });
-    } else if (place.kind === "character" && place.equipped) {
+    } else if (place.kind === "character" && place.equipped &&
+        !(ctx.replacements && WEAPON_BUCKETS[item.bucketHash])) {
       const wearer = inventory.characters.find((c) => c.id === place.characterId)!;
       left.push({ name: item.name, reason: `Equipped on your ${characterName(wearer)}` });
     } else {
@@ -101,7 +108,10 @@ export function planGearMoves(
 
   // A full vault is eased onto the other characters, so the room here goes to the gear.
   const context = { ...ctx, pinned: protectedIds, spare: characterId };
-  const plan = planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
+  // Apply lists required gear first. Prioritize withdrawals only if we need the space.
+  const ordered = ctx.replacements && planMoves(inventory, queue, { kind: "character", characterId }, context);
+  const plan = ordered && !ordered.left.length && !roomMoves(ordered.moves).some(s => s.place.kind === "vault")
+    ? ordered : planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
   let owner = plan.after.characters.find(c => c.id === characterId)!;
   for (const { item, problem } of plan.left) {
     const slot = owner.inventory[item.bucketHash] ?? [];
