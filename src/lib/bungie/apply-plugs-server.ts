@@ -458,8 +458,8 @@ export async function applyPlugTargets({
       const fresh = (await read([id])).get(id);
       if (fresh?.energy) energy = fresh.energy;
     }
-    // A cosmetic insert can confirm all sockets without confirming the read's energy.
-    const socketsConfirmed = confirmed || (plug.kind === "cosmetic" && checked.by === "response");
+    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && !!prev?.socketsConfirmed);
+    const socketsConfirmed = confirmed || (keepResponseSockets && checked.by === "response");
     finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, socketsConfirmed, energyConfirmed: confirmed && !!energy });
   };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
