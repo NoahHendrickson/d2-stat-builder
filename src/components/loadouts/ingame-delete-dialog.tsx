@@ -84,12 +84,12 @@ export function InGameDeleteDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="d2-scroll max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(15rem,1fr)_auto] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-3xl">
         <DialogHeader className="pr-8">
           <DialogTitle>Delete in-game loadouts</DialogTitle>
           <DialogDescription>
-            Pick the slots to empty in the game. This can&apos;t be undone. Loadouts saved
-            here stay as they are.
+            Pick the slots to empty {characters.length === 1 ? `on your ${className}` : "in the game"}.
+            This can&apos;t be undone. Loadouts saved in Conflux stay as they are.
           </DialogDescription>
         </DialogHeader>
 

@@ -74,7 +74,7 @@ export function InGameImportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-3xl">
         <DialogHeader className="pr-8">
           <DialogTitle>Import in-game loadouts</DialogTitle>
           <DialogDescription>

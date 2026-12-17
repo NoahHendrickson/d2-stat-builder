@@ -138,16 +138,18 @@ export function InGameSlotPicker({
   const allPicked = filled.length > 0 && chosen.length === filled.length;
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <section className="flex shrink-0 flex-col gap-2">
-        <h3 className="d2-label">Character</h3>
-        <CharacterEmblemTabs
-          characters={characters}
-          value={character?.id ?? ""}
-          onChange={selectCharacter}
-          disabled={disabled}
-        />
-      </section>
+    <div className="flex min-h-0 min-w-0 flex-col gap-4">
+      {characters.length > 1 && (
+        <section className="flex shrink-0 flex-col gap-2">
+          <h3 className="d2-label">Character</h3>
+          <CharacterEmblemTabs
+            characters={characters}
+            value={character?.id ?? ""}
+            onChange={selectCharacter}
+            disabled={disabled}
+          />
+        </section>
+      )}
 
       <section className="flex min-h-0 min-w-0 flex-col gap-2">
         <div className="flex items-center gap-3">
@@ -186,7 +188,7 @@ export function InGameSlotPicker({
             This character has nothing saved in its in-game loadouts yet.
           </p>
         ) : (
-          <ul className="d2-scroll -mx-2 flex max-h-[55vh] flex-col gap-1 overflow-y-auto">
+          <ul className="d2-scroll -mx-2 flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain">
             {filled.map((slot) => renderRow(slot, data.identifiers))}
           </ul>
         )}

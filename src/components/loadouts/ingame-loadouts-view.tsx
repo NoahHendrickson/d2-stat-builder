@@ -249,7 +249,7 @@ export function InGameLoadoutsView({
                     variant="outline"
                     className="flex-1"
                     onClick={() => setDialog({ kind: "delete-many" })}
-                    disabled={provisional || !!savingSlot || !!setRun || filled.every((slot) => editing?.has(slot.index))}
+                    disabled={gearLocked || settling || filled.every((slot) => editing?.has(slot.index))}
                   >
                     <HugeiconsIcon icon={Delete02Icon} aria-hidden />
                     Delete loadouts
