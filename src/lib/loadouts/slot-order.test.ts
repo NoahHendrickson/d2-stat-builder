@@ -33,6 +33,35 @@ function initial(gear: string[], items: Record<string, number[]>): SlotReplaySta
 }
 
 describe("orderSlots", () => {
+  // Plain and greedy both need seven inserts starting with [1,1,1].
+  const shared = () => [[2, 1, 2], [1, 1, 2], [1, 2, 1], [2, 1, 1]]
+    .map((plugs, i) => entry(i, ["helm"], "helm", plugs));
+
+  test("a single exchange improves on both greedy and plain order without changing the pinned end", () => {
+    const start = initial(["helm"], { helm: [1, 1, 1] });
+    const entries = shared();
+    // Five inserts instead, including the transition into the pinned slot.
+    expect(orderSlots(entries, start, 3)).toEqual([2, 1, 0, 3]);
+    expect(start.live.get("helm")?.sockets.map(s => s.plugHash)).toEqual([1, 1, 1]);
+    expect(entries).toEqual(shared());
+  });
+
+  test("declines an exchange that would change the last use of gear put away before the end", () => {
+    const entries = shared();
+    for (const i of [0, 2]) {
+      entries[i].gearIds = new Set(["helm", "boots"]);
+      entries[i].targets.items.push(...armorTargetsFor("boots", [1]).items);
+    }
+    const start = initial(["helm", "boots"], { helm: [1, 1, 1], boots: [1] });
+    expect(orderSlots(entries, start, 3)).toEqual([0, 1, 2, 3]);
+  });
+
+  test("keeps the current plan when fewer inserts would cost extra gear swaps", () => {
+    const entries = shared();
+    for (const [i, slot] of entries.entries()) slot.gearIds = new Set(["helm", i < 2 ? "a" : "b"]);
+    expect(orderSlots(entries, initial(["helm", "a"], { helm: [1, 1, 1] }), 3)).toEqual([0, 1, 2, 3]);
+  });
+
   test("groups interleaved loadouts sharing armor/mods back-to-back on replayed socket state", () => {
     const modA = [1, 2, 3, 4];
     const modB = [10, 20, 30, 40];

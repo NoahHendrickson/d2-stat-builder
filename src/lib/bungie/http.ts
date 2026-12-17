@@ -36,7 +36,10 @@ export class BungieHttpError extends Error {
  * Authenticated calls should run server-side (Node sends no Origin header, so
  * Bungie's OriginHeaderDoesNotMatchKey check never fires).
  */
-export function createBungieHttp(accessToken?: string): HttpClient {
+export function createBungieHttp(
+  accessToken?: string,
+  observe?: (path: string, ms: number, retry: boolean, code?: number) => void,
+): HttpClient {
   // Fail fast with a clear message — every Bungie call flows through here, and without
   // the key Bungie returns opaque errors. (A module-level throw in constants.ts would
   // break `next build` when the env is absent.)
@@ -65,13 +68,19 @@ export function createBungieHttp(accessToken?: string): HttpClient {
 
     let lastError: Error | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await fetch(url.toString(), init);
-      const text = await res.text();
+      const start = observe ? Date.now() : 0;
+      let res: Response;
       let json: (BungieErrorBody & Record<string, unknown>) | undefined;
       try {
-        json = text ? JSON.parse(text) : undefined;
-      } catch {
-        json = undefined;
+        res = await fetch(url.toString(), init);
+        const text = await res.text();
+        try {
+          json = text ? JSON.parse(text) : undefined;
+        } catch {
+          json = undefined;
+        }
+      } finally {
+        observe?.(url.pathname, Date.now() - start, attempt > 0, json?.ErrorCode);
       }
 
       // Bungie reports platform errors in the body (ErrorCode ≠ 1 = Success), sometimes

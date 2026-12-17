@@ -357,6 +357,7 @@ export async function applyPlugTargets({
   equip,
   liveData,
   onPlanned,
+  onEnergyReread,
   onOutcome,
   onProgress,
   ...inserter
@@ -369,6 +370,7 @@ export async function applyPlugTargets({
   /** Pre-fetched live item reads (e.g. overlapped with `stageAndEquip`). */
   liveData?: LiveApplyData;
   onPlanned?: (plan: LivePlan) => void;
+  onEnergyReread?: () => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
 }): Promise<{ verificationError?: string; plan: LivePlan; outcomes: PlugOutcome[]; items: Record<string, LiveItem> }> {
@@ -455,6 +457,7 @@ export async function applyPlugTargets({
           ? !!prev?.energyConfirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
           : plug.kind !== "armor"));
     if (armorCarried && !confirmed) {
+      onEnergyReread?.();
       const fresh = (await read([id])).get(id);
       if (fresh?.energy) energy = fresh.energy;
     }

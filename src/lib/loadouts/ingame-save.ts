@@ -234,15 +234,23 @@ export async function rereadInGameSlots(
   since: number = Date.now(),
   matches?: (response: InGameLoadoutsResponse) => boolean,
   lockCopies = true,
+  onRead?: () => void,
 ): Promise<InGameLoadoutsResponse | undefined> {
   const epoch = writeEpoch.get(characterId);
   let latest: InGameLoadoutsResponse | undefined;
   const release = lockCopies ? holdSlotsSettling(characterId) : undefined;
   try {
+    // Set verification can follow a lengthy final equip. Count time since the last
+    // slot write once, then return to the original schedule if the first read lags.
+    const written = lastSlotWriteAt.get(characterId);
+    const credit = matches && written !== undefined && written >= since
+      ? Math.min(SLOT_REREAD_DELAY_MS, Math.max(0, Date.now() - written)) : 0;
     for (let i = 0; i < SLOT_REREAD_TRIES; i++) {
-      await new Promise((r) => setTimeout(r, SLOT_REREAD_DELAY_MS));
+      const delay = SLOT_REREAD_DELAY_MS + (i === 0 ? -credit : i === 1 ? credit : 0);
+      if (delay) await new Promise((r) => setTimeout(r, delay));
       // The next quick edit owns the confirming read. Never interrupt set verification.
       if (!matches && (editingSlots.get().has(characterId) || epoch !== writeEpoch.get(characterId))) break;
+      onRead?.();
       const fresh = await fetchInGameLoadouts(characterId).catch(() => null);
       if (fresh && storeSlotsRead(queryClient, characterId, fresh, since)) {
         latest = fresh;

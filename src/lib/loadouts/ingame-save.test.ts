@@ -224,6 +224,27 @@ describe("rereadInGameSlots", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.unstubAllGlobals());
 
+  test.each([0, 1800, 4200])("set verification credits %i ms after the last save and keeps later attempts", async elapsed => {
+    const id = `restore-${elapsed}`;
+    const start = Date.now();
+    recordSlotWrite(id);
+    await vi.advanceTimersByTimeAsync(5000);
+    recordSlotWrite(id);
+    const written = Date.now();
+    await vi.advanceTimersByTimeAsync(elapsed);
+    const times: number[] = [];
+    vi.stubGlobal("fetch", async () => {
+      times.push(Date.now() - written);
+      // The first read is too old even when its contents match. The second is fresh but wrong.
+      return Response.json({ ...slots, mintedAt: times.length === 1 ? written + 1999 : Date.now(),
+        slots: times.length === 2 ? [] : slots.slots });
+    });
+    const pending = rereadInGameSlots(new QueryClient(), id, start, data => data.slots.length === 3);
+    await vi.runAllTimersAsync();
+    expect((await pending)?.slots).toEqual(slots.slots);
+    expect(times).toEqual([Math.max(3000, elapsed), elapsed + 6000, elapsed + 9000]);
+  });
+
   test("drops reads from before the write, and takes the first one after it", async () => {
     const queryClient = new QueryClient();
     queryClient.setQueryData(inGameLoadoutsKey("c-reread"), slots);

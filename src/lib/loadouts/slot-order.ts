@@ -1,6 +1,6 @@
 // Order the slots an activity set has to apply by replaying real socket state with
 // `planFromLive`: loadouts sharing armor, subclass, or artifact setups run back-to-back,
-// minimizing slow InsertSocketPlugFree calls. Keeps plain slot order whenever greedy isn't
+// minimizing slow InsertSocketPlugFree calls. Keeps plain slot order whenever replay isn't
 // strictly cheaper, and only reorders when every slot specifies weapons, subclass, and
 // artifact so reordering never changes what an unset slot inherits.
 // Pure — runtime imports stay relative so the module runs under vitest.
@@ -97,11 +97,19 @@ function applyStepCost(
   state: { gearIds: Set<string>; live: Map<string, LiveItem> },
   entry: Pick<OrderableSlot<unknown>, "targets" | "gearIds">,
   mutate: boolean,
+  totals?: ReplayTotals,
 ): number {
   const plan = planFromLive(entry.targets, (id) => state.live.get(id), NO_PROTECTED_PLUGS);
   let swaps = 0;
   for (const id of entry.gearIds) {
     if (!state.gearIds.has(id)) swaps++;
+  }
+  if (totals) {
+    totals.plugs += plan.plugs.length;
+    totals.swaps += swaps;
+    // Moving a perk can clear it from a socket the slot otherwise inherits.
+    if (plan.fromSnapshot.length || plan.kept.length || plan.overEnergy.length ||
+        plan.plugs.some(p => p.kind === "artifact" && p.clear)) totals.uncertain = true;
   }
   if (mutate) {
     for (const plug of plan.plugs) {
@@ -123,15 +131,69 @@ function applyStepCost(
   return plan.plugs.length * PLUG_WEIGHT + swaps * GEAR_WEIGHT;
 }
 
+interface ReplayTotals {
+  plugs: number;
+  swaps: number;
+  uncertain: boolean;
+}
+
 function replayTotalCost<T>(
   entries: readonly OrderableSlot<T>[],
   order: readonly number[],
   initial: SlotReplayState,
+  totals?: ReplayTotals,
 ): number {
   const state = cloneState(initial);
   let total = 0;
-  for (const idx of order) total += applyStepCost(state, entries[idx], true);
+  for (const idx of order) total += applyStepCost(state, entries[idx], true, totals);
   return total;
+}
+
+/** Try one exchange, always relative to the original winner. A full replay matters:
+ * two non-adjacent slots can touch the same piece. Keep the last use of every
+ * targeted item fixed so even gear put away before the final slot ends as before. */
+function improveOrder<T>(entries: readonly OrderableSlot<T>[], order: number[], initial: SlotReplayState) {
+  if (order.length < 3 || order.length > 10) return order;
+  const lastUses = (indices: number[]) => {
+    const uses = new Map<string, number>();
+    for (const i of indices) {
+      for (const target of entries[i].targets.items) uses.set(target.itemInstanceId, i);
+    }
+    return uses;
+  };
+  const lastUse = lastUses(order);
+  // Don't copy an entire vault for each trial.
+  const live = new Map<string, LiveItem>();
+  for (const id of lastUse.keys()) {
+    const item = initial.live.get(id);
+    if (!item) return order;
+    live.set(id, item);
+  }
+  const score = (trial: number[]) => {
+    const totals = { plugs: 0, swaps: 0, uncertain: false };
+    replayTotalCost(entries, trial, { gearIds: initial.gearIds, live }, totals);
+    return totals;
+  };
+  const finalUses = [...lastUse];
+  const baseline = score(order);
+  if (baseline.uncertain || !baseline.plugs) return order;
+  let best = order;
+  let fewest = baseline.plugs;
+  // Also preserve the last apply when a matched slot will be restored afterward.
+  for (let a = 0; a < order.length - 2; a++) {
+    for (let b = a + 1; b < order.length - 1; b++) {
+      const trial = [...order];
+      [trial[a], trial[b]] = [trial[b], trial[a]];
+      const trialLast = lastUses(trial);
+      if (finalUses.some(([id, i]) => trialLast.get(id) !== i)) continue;
+      const cost = score(trial);
+      if (!cost.uncertain && cost.swaps <= baseline.swaps && cost.plugs < fewest) {
+        best = trial;
+        fewest = cost.plugs;
+      }
+    }
+  }
+  return best;
 }
 
 function sameManagedSockets(entries: readonly OrderableSlot<unknown>[]): boolean {
@@ -177,8 +239,8 @@ export function canSafelyReorder(
 /**
  * Order `entries` by greedily picking the cheapest next slot on replayed socket state.
  * When `pinEndIndex` is set (0-based index into `entries`), that entry runs last so the
- * character naturally ends up wearing it. Keeps plain input order unless greedy is
- * strictly cheaper (and preserves input order on ties).
+ * character naturally ends up wearing it. Try a single pair exchange on the cheaper
+ * of greedy and plain order, keeping the existing order on ties.
  */
 export function orderSlots<T>(
   entries: readonly OrderableSlot<T>[],
@@ -227,5 +289,5 @@ export function orderSlots<T>(
   }
 
   const chosen = greedyCost < naturalCost ? greedyOrder : naturalOrder;
-  return chosen.map((i) => entries[i].item);
+  return improveOrder(entries, chosen, initial).map((i) => entries[i].item);
 }

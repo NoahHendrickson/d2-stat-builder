@@ -166,7 +166,10 @@ async function run(
   };
 
   let knownSockets: KnownSockets = new Map();
-  const state: RunState = {};
+  const runStart = Date.now();
+  const timing = { checkMs: 0, stageMs: 0, orderMs: 0, applyMs: 0, relabelMs: 0, restoreMs: 0, verifyMs: 0,
+    slotReads: 0, wearReads: 0 };
+  const state: RunState = { timing };
   let attemptedWrite = false;
   dismissApplyProgress();
   update({
@@ -178,6 +181,7 @@ async function run(
 
   settleMoves(queryClient);
   const check = await checkForRun(request);
+  timing.checkMs = Date.now() - runStart;
   if (check.kind === "error") {
     toast.error(`Couldn't run ${set.name}`, check.error);
     if (check.reauth) void handleSessionExpired(queryClient);
@@ -191,7 +195,9 @@ async function run(
   const { plans, character: initialCharacter, staging } = check;
   const { reserved, rotation } = staging;
   if (staging.moves.length) update({ phase: "Moving gear and making room…" });
+  const stageStart = Date.now();
   const staged = await stageSet(staging, queryClient, () => !!state.ended);
+  timing.stageMs = Date.now() - stageStart;
   if (staged.error) {
     toast.warning("Stopped before saving slots", staged.error);
     void refreshArmory();
@@ -208,6 +214,7 @@ async function run(
   const stageSlot = async (slot: RotationSlot) => {
     if (!slot.moves.length) return;
     update({ phase: `Moving gear for slot ${slot.index + 1}…` });
+    const rotationStart = Date.now();
     const room = staging.room.filter(step => step.beforeSlot === slot.index);
     let receipts: KnownSpots | undefined;
     if (room.length) {
@@ -222,6 +229,7 @@ async function run(
       if (!mintedAfterWrite(read.mintedAt, state.equippedAt, check.inventoryOffset, 1)) receipts = known;
     }
     const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts);
+    timing.stageMs += Date.now() - rotationStart;
     for (const { item, to } of room) {
       if (to.kind === "vault" && result.spots.get(item.key)?.location === "vault") vaulted.set(item.key, item.name);
     }
@@ -256,6 +264,7 @@ async function run(
 
   // Only reorder when every loadout being applied specifies weapons, subclass, and
   // artifact so reordering never changes what an unset slot inherits.
+  const orderStart = Date.now();
   const orderedApply =
     !rotation && toApply.length > 1 && canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter)
       ? orderSlots(
@@ -265,6 +274,7 @@ async function run(
         )
       : toApply;
 
+  timing.orderMs = Date.now() - orderStart;
   const workTotal = toRelabel.length + orderedApply.length;
   update({ total: Math.max(workTotal, 1), position: 0, phase: undefined });
   const actionGap = createLoadoutActionGap();
@@ -311,6 +321,8 @@ async function run(
       }
     }
 
+    timing.relabelMs = Date.now() - started;
+
     // Phase 2: full equip + plug + snapshot for slots that need gear/mod changes.
     for (const [i, { index, saved, identifiers, compiled }] of orderedApply.entries()) {
       if (state.ended) break;
@@ -338,6 +350,7 @@ async function run(
       const choice = { loadoutIndex: index, ...identifiers };
       attemptedWrite = true;
       recordSlotWrite(set.characterId);
+      const applyStart = Date.now();
       const outcome = await applySavedLoadout({
         saved,
         resolved,
@@ -354,6 +367,7 @@ async function run(
         known: knownSockets,
       });
       state.equippedAt = Date.now();
+      timing.applyMs += state.equippedAt - applyStart;
       recordSlotWrite(set.characterId);
       if (outcome) {
         known = spotsAfterApply(known, current, outcome.equip, set.characterId);
@@ -452,6 +466,14 @@ async function run(
     for (const { index, reason } of result.differences) settle(index, { status: "failed", reason });
   } finally {
     releaseSettling?.();
+    // Browser-only aggregate. No player, item, set or slot identifiers.
+    console.info(`[activity-set-apply] ${JSON.stringify({
+      ms: Date.now() - runStart, slots: slots.length, rotation: !!rotation,
+      updated: slots.filter(s => s.status === "updated").length,
+      matched: slots.filter(s => s.status === "matched").length,
+      relabeled: slots.filter(s => s.status === "relabeled").length,
+      ...timing,
+    })}`);
     if (state.ended !== "signed-out" && state.equippedAt !== undefined && !verified) void refreshArmory();
   }
 
@@ -466,6 +488,7 @@ async function run(
 }
 
 interface RunState {
+  timing: { restoreMs: number; verifyMs: number; slotReads: number; wearReads: number };
   ended?: "stopped" | "cancelled" | "signed-out" | "interrupted";
   /** Browser time at the last gear action's receipt, independent of later reads. */
   equippedAt?: number;
@@ -526,7 +549,11 @@ async function restoreLast(
 async function finishSet(request: FinishRequest) {
   const { state, last, check, slots, attemptedWrite, update, queryClient, manifest, started, refreshArmory } = request;
   let lastEquipFailure: string | undefined;
-  if (!state.ended && last && last.kind !== "apply") lastEquipFailure = await restoreLast(request, last);
+  if (!state.ended && last && last.kind !== "apply") {
+    const before = Date.now();
+    lastEquipFailure = await restoreLast(request, last);
+    state.timing.restoreMs = Date.now() - before;
+  }
   if (state.ended && last && !slots.some(s => s.index === last.index && s.status === "updated")) {
     lastEquipFailure = "Stopped before confirming the final loadout";
   }
@@ -539,7 +566,11 @@ async function finishSet(request: FinishRequest) {
   const final = !state.ended && !lastEquipFailure && state.equippedAt !== undefined && last
     ? { plan: last, inGame: check.inGame, equippedAt: state.equippedAt, profileMint: check.profile.mintedAt }
     : undefined;
+  const verifyStart = Date.now();
   const report = await verifySet(queryClient, check.character.id, expected, check.profile.data, manifest, started, refreshArmory, final);
+  state.timing.verifyMs = Date.now() - verifyStart;
+  state.timing.slotReads = report.slotReads;
+  state.timing.wearReads = report.wearReads;
   if (!report.worn) lastEquipFailure = "Couldn't confirm the final loadout on your character";
   return { lastEquipFailure, verified: !!final, differences: report.differences };
 }
