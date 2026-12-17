@@ -14,6 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-16",
     changes: [
+      "On the In-game tab of Loadouts, choose Delete loadouts to select all of your character’s loadouts at once.",
       "Items stays more responsive when searching perks, refreshing inventory, and locking several items at once.",
     ],
   },

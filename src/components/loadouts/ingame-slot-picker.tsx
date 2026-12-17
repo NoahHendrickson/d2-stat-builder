@@ -139,7 +139,7 @@ export function InGameSlotPicker({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <section className="flex flex-col gap-2">
+      <section className="flex shrink-0 flex-col gap-2">
         <h3 className="d2-label">Character</h3>
         <CharacterEmblemTabs
           characters={characters}
@@ -149,7 +149,7 @@ export function InGameSlotPicker({
         />
       </section>
 
-      <section className="flex min-w-0 flex-col gap-2">
+      <section className="flex min-h-0 min-w-0 flex-col gap-2">
         <div className="flex items-center gap-3">
           <h3 className="d2-label">In-game loadouts</h3>
           {filled.length > 1 && (

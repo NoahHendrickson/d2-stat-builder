@@ -84,7 +84,7 @@ export function InGameDeleteDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="d2-scroll max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(15rem,1fr)_auto] overflow-y-auto sm:max-w-3xl">
         <DialogHeader className="pr-8">
           <DialogTitle>Delete in-game loadouts</DialogTitle>
           <DialogDescription>
@@ -126,7 +126,7 @@ export function InGameDeleteDialog({
         <DialogFooter className="sm:items-center">
           {confirming ? (
             <>
-              <p role="alert" className="text-destructive text-sm sm:mr-auto">
+              <p role="alert" className="text-destructive text-sm max-sm:order-last sm:mr-auto">
                 Delete {what} from your {className}? This can&apos;t be undone.
               </p>
               <Button variant="outline" onClick={() => setConfirming(false)}>
