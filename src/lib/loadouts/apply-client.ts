@@ -1,6 +1,6 @@
 "use client";
 
-import { SINGLE_APPLY, SINGLE_SNAPSHOT, type ApplyPolicy } from "./apply-policy";
+import { SINGLE_APPLY, policyFor, type ApplyPolicy } from "./apply-policy";
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/lib/toast";
 import { signOutForReauth } from "@/lib/auth/sign-out";
@@ -94,8 +94,8 @@ export async function applySavedLoadout({
   manifest,
   queryClient,
   quiet,
+  policy: requestedPolicy,
   snapshot,
-  policy = snapshot ? SINGLE_SNAPSHOT : SINGLE_APPLY,
   known,
   stagedGear,
 }: {
@@ -131,6 +131,7 @@ export async function applySavedLoadout({
   // Callers may hand over a one-shot iterator (e.g. `map.values()`); it's walked more
   // than once below.
   const owned = Array.isArray(armory) ? (armory as ArmorPiece[]) : [...armory];
+  const policy = policyFor(requestedPolicy?.intent, !!snapshot);
   const compiled = compileLoadout({
     policy,
     saved,

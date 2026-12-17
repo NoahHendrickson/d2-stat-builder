@@ -536,7 +536,7 @@ export async function saveLoadoutInGame({
 }): Promise<ApplyOutcome | null> {
   recordSlotWrite(apply.character.id);
   // A caller can supply a one-shot iterator. Keep the pieces for the slot preview too.
-  const ownedPieces = Array.isArray(apply.armory) ? (apply.armory as ArmorPiece[]) : [...apply.armory];
+  const ownedPieces = [...apply.armory];
   const outcome = await applySavedLoadout({ ...apply, armory: ownedPieces, queryClient, snapshot: choice });
   recordSlotWrite(apply.character.id);
   if (!outcome) return null;

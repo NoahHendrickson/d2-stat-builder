@@ -163,12 +163,13 @@ export function compileLoadout({
   };
   if (policy.verify) compiled.problem = snapshotProblem(saved, resolved, character, compiled);
   if (policy.guardCosmetics && modsByBucket && !compiled.problem) {
-    const protectedShader = fashion.targets.some(t => t.sockets.some(s => s.protect !== undefined));
-    const requested = Object.values(modsByBucket).flat().length;
-    const planned = fashion.targets.reduce((count, t) => count + t.sockets.length, 0);
-    if (protectedShader) compiled.problem = "Changing the shader would lose one you cannot put back";
-    else if (requested !== planned) compiled.problem = fashion.skipped[0] ?? "Cannot identify a saved ornament or shader";
+    const sockets = fashion.targets.flatMap(t => t.sockets);
+    if (sockets.some(s => s.protect !== undefined)) compiled.problem = "Changing the shader would lose one you cannot put back";
+    else if (fashion.skipped.length) compiled.problem = fashion.skipped[0];
+    // Only snapshots require every stored pick, including hashes the fashion reader couldn't classify.
+    else if (sockets.length !== Object.values(modsByBucket).flat().length) compiled.problem = "Cannot identify a saved ornament or shader";
   }
+  if (policy.verify) compiled.problem ??= plan.skipped[0];
   return compiled;
 }
 
@@ -282,5 +283,4 @@ function snapshotProblem(
     }
     if (groups.some(g => new Set(g.desired).size !== g.desired.length)) return "Duplicate subclass selection";
   }
-  return plan.skipped[0];
 }

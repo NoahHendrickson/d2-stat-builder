@@ -378,16 +378,17 @@ export async function applyPlugTargets({
   const data = liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
   const live = withKnown(data.live, data.known);
   /** Each item's latest state, and whether it is sure: from Bungie's own insert answers. */
-  const finalLive = new Map<string, { item: LiveItem; confirmed: boolean | "sockets" }>(
-    [...live].map(([id, item]) => [id, { item, confirmed: !data.known?.[id] ? false : data.known[id].energy ? true : "sockets" }]),
-  );
+  const finalLive = new Map([...live].map(([id, item]) => {
+    const known = data.known?.[id];
+    return [id, { item, socketsConfirmed: !!known, energyConfirmed: !!known?.energy }] as const;
+  }));
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
   const liveItem = (id: string) => {
     const item = finalLive.get(id)?.item;
     return item && equipped.has(id) ? { ...item, worn: true } : item;
   };
-  const diff = () => planFromLive(targets, liveItem, data.protectedPlugs, policy);
+  const diff = (scope = targets) => planFromLive(scope, liveItem, data.protectedPlugs, policy);
   const plan = diff();
   // Aspect changes may expose a different set of fragments. Defer them until
   // the last aspect response, while keeping the original target unchanged.
@@ -451,15 +452,15 @@ export async function applyPlugTargets({
       checked.by === "response" &&
       (updated?.energy !== undefined ||
         (carried
-          ? prev?.confirmed === true && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
+          ? !!prev?.energyConfirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
           : plug.kind !== "armor"));
     if (armorCarried && !confirmed) {
       const fresh = (await read([id])).get(id);
       if (fresh?.energy) energy = fresh.energy;
     }
     // A cosmetic insert can confirm all sockets without confirming the read's energy.
-    const socketsOnly = policy.verify && plug.kind === "cosmetic" && checked.by === "response" && !confirmed;
-    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, confirmed: socketsOnly ? "sockets" : confirmed });
+    const socketsConfirmed = confirmed || (plug.kind === "cosmetic" && checked.by === "response");
+    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, socketsConfirmed, energyConfirmed: confirmed && !!energy });
   };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
@@ -477,7 +478,7 @@ export async function applyPlugTargets({
   /** Bungie accepted an insert on `id` that can't be shown in: its state is no longer sure. */
   const doubt = (id: string) => {
     const entry = finalLive.get(id);
-    if (entry?.confirmed) finalLive.set(id, { ...entry, confirmed: false });
+    if (entry) finalLive.set(id, { ...entry, socketsConfirmed: false, energyConfirmed: false });
   };
 
   function cosmeticStillSafe({ itemInstanceId, socketIndex }: PlugRequest, current?: number) {
@@ -603,20 +604,18 @@ export async function applyPlugTargets({
         changed.add(p.itemInstanceId);
       }
     }
-    return verificationProblem(targets, liveItem, diff(), armorWrites);
   }
-  let verificationError;
-  if (policy.verify) {
-    verificationError = await repairResidual();
-  } else if (policy.guardCosmetics) {
-    // A direct save must also catch protected plugs and earlier picks displaced
-    // by a later insert, without imposing the set's full-build rules.
-    const cosmetics = { items: targets.items.filter(t => t.kind === "cosmetic"), costs: {} };
-    verificationError = verificationProblem(cosmetics, liveItem, planFromLive(cosmetics, liveItem, data.protectedPlugs, policy), armorWrites);
-  }
+  if (policy.verify) await repairResidual();
+  // An equip or insert failure already blocks a direct save. Keep its specific error.
+  const checkLook = policy.guardCosmetics && !equipFailed.size && outcomes.every(o => o.result.ok);
+  const scope = policy.verify ? targets : checkLook
+    ? { ...targets, items: targets.items.filter(t => t.kind === "cosmetic") }
+    : undefined;
+  const verificationError = scope && verificationProblem(scope, liveItem, diff(scope), armorWrites);
   const items: Record<string, LiveItem> = {};
-  for (const [id, { item, confirmed }] of finalLive) {
-    items[id] = compactLiveItem(confirmed === "sockets" ? { sockets: item.sockets } : item, !!confirmed);
+  for (const [id, { item, socketsConfirmed, energyConfirmed }] of finalLive) {
+    const socketsOnly = socketsConfirmed && !energyConfirmed;
+    items[id] = compactLiveItem(socketsOnly ? { sockets: item.sockets } : item, socketsConfirmed);
   }
   return { plan: repairs.length ? { ...plan, plugs: [...plan.plugs, ...repairs] } : plan, outcomes, items, ...(verificationError ? { verificationError } : {}) };
 }

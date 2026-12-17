@@ -8,6 +8,7 @@ import type { Manifest } from "../manifest/load";
 import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics";
 import { SLOT_BUCKETS } from "../armory/stats";
 import type { SavedLoadoutData } from "./types";
+import { resolveLoadout } from "./resolve";
 
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/auth/sign-out", () => ({ signOutForReauth: vi.fn(), handleSessionExpired: vi.fn() }));
@@ -114,15 +115,10 @@ test("a loadout with armor missing is never saved to an in-game slot", async () 
 test("a direct slot save sends the requested look and stops before equipping if it is locked", async () => {
   const piece = page.pieces[1];
   const ref = { hash: piece.itemHash, id: piece.instanceId };
-  const request: Parameters<typeof applySavedLoadout>[0] = {
-    saved: {
-      ...outfit, id: "slot", createdAt: 0, updatedAt: 0,
-      loadout: { ...outfit.loadout, equipped: [ref], parameters: { ...outfit.loadout.parameters, mods: [] } },
-    },
-    resolved: {
-      actionable: true, equippable: true, missing: false, weapons: [],
-      armor: [{ piece, ref, name: piece.name, slot: piece.slot, missing: false }],
-    },
+  const loadout = { ...outfit.loadout, equipped: [ref], parameters: { ...outfit.loadout.parameters, mods: [] } };
+  const request = {
+    saved: { ...outfit, id: "slot", createdAt: 0, updatedAt: 0, loadout },
+    resolved: resolveLoadout(loadout, new Map([[piece.instanceId, piece]]), manifest),
     character: page.characters[0], armory: page.pieces, manifest, queryClient: {} as QueryClient,
     snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
   };

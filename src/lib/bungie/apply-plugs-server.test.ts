@@ -327,26 +327,7 @@ describe("fashion", () => {
     insertSocketPlugFree.mockReset();
   });
 
-  test("a direct save requires both the selected ornament and shader before snapshotting", async () => {
-    const COBALT = 3110332187;
-    const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, COBALT, 800] } };
-    fakeBungie(real);
-    const run = applyPlugTargets({
-      http, membershipType: 3, membershipId: "123", characterId: CHARACTER, policy: SINGLE_SNAPSHOT,
-      targets: {
-        items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [
-          { index: 3, plug: 901, current: 800 }, { index: 2, plug: 900, current: COBALT },
-        ] }],
-        costs: {},
-      },
-      equip: [],
-    });
-    await vi.runAllTimersAsync();
-    expect((await run).verificationError).toMatch(/protected shader/);
-    expect(real[HELMET].sockets).toEqual([E_GEN, E_HEAD, COBALT, 901]);
-  });
-
-  test("a protected shader is kept (not a failure); the rest goes in", async () => {
+  test.each([false, true])("a protected shader is kept and blocks only a snapshot (saving %s)", async saving => {
     const COBALT = 3110332187;
     const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, COBALT, 0] } };
     fakeBungie(real);
@@ -355,6 +336,7 @@ describe("fashion", () => {
       membershipType: 3,
       membershipId: "4611686018400000000",
       characterId: CHARACTER,
+      policy: saving ? SINGLE_SNAPSHOT : undefined,
       targets: {
         items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }, { index: 3, plug: 901 }] }],
         costs: {},
@@ -363,7 +345,8 @@ describe("fashion", () => {
     });
     await vi.runAllTimersAsync();
     // Bungie's settings can't be read here, so the known list (Cobalt Clash among them) is used.
-    const { plan, outcomes } = await run;
+    const { plan, outcomes, verificationError } = await run;
+    expect(verificationError).toBe(saving ? "A protected shader would be lost" : undefined);
     expect(plan.kept.map((p) => [p.plugItemHash, p.current])).toEqual([[900, COBALT]]);
     expect(outcomes.map((o) => [o.result.plugItemHash, o.result.ok])).toEqual([[901, true]]);
     expect(summarize(1, plan, outcomes)).toMatchObject({ sent: 1, kept: 1, failed: 0 });
@@ -380,10 +363,12 @@ describe("fashion", () => {
       membershipId: "4611686018400000000",
       characterId: CHARACTER,
       targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 2, plug: 900 }] }], costs: {} },
+      policy: SINGLE_SNAPSHOT,
       equip: [{ itemInstanceId: HELMET, ok: false, message: "Vault full" }],
     });
     await vi.runAllTimersAsync();
-    const { outcomes } = await run;
+    const { outcomes, verificationError } = await run;
+    expect(verificationError).toBeUndefined();
     expect(outcomes[0].result.message).toBe("Skipped — its armor piece wasn't equipped (Vault full)");
     expect(insertSocketPlugFree).not.toHaveBeenCalled();
   });
