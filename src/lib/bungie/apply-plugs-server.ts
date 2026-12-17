@@ -2,6 +2,7 @@
 // plan the inserts from them (apply-targets.ts), then run them one at a time, checking
 // each stayed in before the next. A plug Bungie accepted that isn't in its socket (or
 // can't be checked) gets one more try.
+import { energyWithSockets } from "../loadouts/energy";
 import { SINGLE_APPLY, type ApplyPolicy } from "../loadouts/apply-policy";
 import type { HttpClient } from "bungie-api-ts/http";
 import {
@@ -309,19 +310,27 @@ export async function readApplyLiveData(params: {
 /** DestinyFailedPlugInsertionRules: the mod can't go in, usually for want of armor energy. */
 const PLUG_RULES_FAILED = 1676;
 
+function energyFromRead(read: LiveItem, sockets: LiveSocket[], id: string, targets: ApplyTargets) {
+  const armor = targets.items.find(t => t.kind === "armor" && t.itemInstanceId === id);
+  if (armor?.kind !== "armor") return read.energy;
+  const before = armor.sockets.map(({ index }) => ({ index, plugHash: read.sockets[index]?.plugHash }));
+  return energyWithSockets(read.energy, before, sockets, h => targets.costs[h] ?? 0);
+}
+
 /**
  * The live reads with `known` laid over them: an item the client has a confirmed state for
- * is planned from that (its sockets and energy; the read's energy when it has none, and
+ * is planned from that (its sockets and energy; the read's energy adjusted for socket changes when absent, and
  * the read's `worn`), since GetItem can lag the run's own inserts by seconds.
  */
 export function withKnown(
   live: ReadonlyMap<string, LiveItem>,
   known: Readonly<Record<string, LiveItem>> | undefined,
+  targets: ApplyTargets,
 ): Map<string, LiveItem> {
   const out = new Map(live);
   for (const [id, item] of Object.entries(known ?? {})) {
     const read = live.get(id);
-    const energy = item.energy ?? read?.energy;
+    const energy = item.energy ?? (read && energyFromRead(read, item.sockets, id, targets));
     out.set(id, {
       sockets: item.sockets,
       ...(energy ? { energy } : {}),
@@ -376,7 +385,7 @@ export async function applyPlugTargets({
   const read = (ids: string[]) =>
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
   const data = liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
-  const live = withKnown(data.live, data.known);
+  const live = withKnown(data.live, data.known, targets);
   /** Each item's latest state, and whether it is sure: from Bungie's own insert answers. */
   const finalLive = new Map([...live].map(([id, item]) => {
     const known = data.known?.[id];
@@ -456,9 +465,9 @@ export async function applyPlugTargets({
           : plug.kind !== "armor"));
     if (armorCarried && !confirmed) {
       const fresh = (await read([id])).get(id);
-      if (fresh?.energy) energy = fresh.energy;
+      if (fresh?.energy) energy = energyFromRead(fresh, sockets, id, targets);
     }
-    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && !!prev?.socketsConfirmed);
+    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && plug.kind === "armor");
     const socketsConfirmed = confirmed || (keepResponseSockets && checked.by === "response");
     finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, socketsConfirmed, energyConfirmed: confirmed && !!energy });
   };
@@ -569,6 +578,7 @@ export async function applyPlugTargets({
       !outcome.result.ok &&
       outcome.code === PLUG_RULES_FAILED &&
       planned.kind === "armor" &&
+      !planned.temporary && // Retrying a clear after its refill would undo the final placement.
       (lastArmor.get(itemInstanceId) ?? -1) > index
     ) {
       deferred.push({ index, planned, outcome, landed: landed.get(itemInstanceId) ?? 0 });

@@ -233,7 +233,7 @@ export function classifySlotMatch({
   const itemName = (id: string, kind: PlannedPlug["kind"]) =>
     kind === "subclass" || kind === "artifact" ? kind : (pieceMap.get(id)?.name ?? "armor");
   const diff = planFromLive(targets, (id) => slotLive.get(id), NO_PROTECTED_PLUGS);
-  const differences: SlotDifference[] = diff.plugs.map((p) => ({
+  const differences: SlotDifference[] = diff.plugs.filter(p => !p.temporary).map((p) => ({
     kind: "plug",
     item: itemName(p.itemInstanceId, p.kind),
     ...(p.current !== undefined ? { current: p.current } : {}),

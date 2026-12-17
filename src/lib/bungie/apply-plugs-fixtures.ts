@@ -74,7 +74,8 @@ export function fakeBungie(
     bareResponses = false,
     takenOff = new Set<string>(),
     lagged,
-  }: { drop?: Map<string, number>; bareResponses?: boolean; takenOff?: Set<string>; lagged?: Gear } = {},
+    copyLimits = new Map<number, number>(),
+  }: { drop?: Map<string, number>; bareResponses?: boolean; takenOff?: Set<string>; lagged?: Gear; copyLimits?: Map<number, number> } = {},
 ) {
   getItem.mockImplementation(async (_http: HttpClient, req: { itemInstanceId: string }) => {
     const p = (lagged ?? real)[req.itemInstanceId];
@@ -86,6 +87,11 @@ export function fakeBungie(
       const p = real[req.itemId];
       const { socketIndex: i, plugItemHash: h } = req.plug;
       if (p.sockets[i] === h) throw new BungieHttpError(200, "DestinySocketAlreadyHasPlug", 1679);
+      // Synthetic per-piece limits, independent of whether a real mod stacks.
+      const limit = copyLimits.get(h);
+      if (limit !== undefined && p.sockets.filter(hash => hash === h).length >= limit) {
+        throw new BungieHttpError(200, "DestinyFailedPlugInsertionRules", 1676);
+      }
       if (used(p.sockets) - cost(p.sockets[i]) + cost(h) > p.capacity) {
         throw new BungieHttpError(200, "DestinyFailedPlugInsertionRules", 1676);
       }

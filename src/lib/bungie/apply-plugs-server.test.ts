@@ -12,7 +12,7 @@ import {
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
 import type { ItemResult } from "./equip-server";
-import { SINGLE_SNAPSHOT, setSlotPolicy } from "../loadouts/apply-policy";
+import { SINGLE_APPLY, SINGLE_SNAPSHOT, setSlotPolicy, type ApplyPolicy } from "../loadouts/apply-policy";
 
 const { applyPlugTargets, readApplyLiveData, summarize, withKnown, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
   await import("./apply-plugs-server");
@@ -27,7 +27,7 @@ async function apply(
   real: Gear,
   mods: number[],
   placements?: Record<string, Record<number, number>>,
-  opts: { equip?: ItemResult[] } = {},
+  opts: { equip?: ItemResult[]; policy?: ApplyPolicy } = {},
 ) {
   const pieces = planPieces(snapshot);
   const clientPlan = planLoadoutPlugs({ pieces, modHashes: mods, plugInfo, placements });
@@ -40,12 +40,14 @@ async function apply(
     characterId: CHARACTER,
     targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
     equip: opts.equip ?? [],
+    policy: opts.policy,
     onProgress: (e) =>
       events.push(e.phase === "start" ? `start ${e.plug.plugItemHash}` : `${e.result.ok ? "ok" : "fail"} ${e.result.plugItemHash}`),
   });
   await vi.runAllTimersAsync();
-  const { plan, outcomes } = await run;
+  const { plan, outcomes, verificationError } = await run;
   return {
+    verificationError,
     clientPlan,
     events,
     plan,
@@ -178,6 +180,63 @@ describe("planning from live sockets (NoahHendrickson/d2-conflux-feedback#9)", (
     expect(await settled).toBeInstanceOf(ApplyCancelledError);
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
     expect(outcomes.map((o) => o.result.ok)).toEqual([true]);
+  });
+});
+
+describe("moving pinned mods on one piece", () => {
+  test("clears the source before moving a unique mod to an empty socket", async () => {
+    const real = { [CLOAK]: { capacity: 2, sockets: [E_GEN, E_CLASS, POWERFUL_ATTRACTION] } };
+    fakeBungie(real, { copyLimits: new Map([[POWERFUL_ATTRACTION, 1]]) });
+    const out = await apply(clone(real), real, [POWERFUL_ATTRACTION], { [CLOAK]: { 1: POWERFUL_ATTRACTION } });
+    expect(out.events).toEqual([`start ${E_CLASS}`, `ok ${E_CLASS}`, `start ${POWERFUL_ATTRACTION}`, `ok ${POWERFUL_ATTRACTION}`]);
+    expect(real[CLOAK].sockets).toEqual([E_GEN, POWERFUL_ATTRACTION, E_CLASS]);
+  });
+
+  test("replaces the old copy before moving it, without a temporary clear", async () => {
+    const real = { [CLOAK]: { capacity: 5, sockets: [E_GEN, E_CLASS, POWERFUL_ATTRACTION] } };
+    fakeBungie(real, { copyLimits: new Map([[POWERFUL_ATTRACTION, 1]]) });
+    const pins = { [CLOAK]: { 1: POWERFUL_ATTRACTION, 2: CLASS_FONT } };
+    const out = await apply(clone(real), real, [POWERFUL_ATTRACTION, CLASS_FONT], pins);
+    expect(out.results.map(r => [r.socketIndex, r.ok])).toEqual([[2, true], [1, true]]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(2);
+    expect(real[CLOAK].sockets).toEqual([E_GEN, POWERFUL_ATTRACTION, CLASS_FONT]);
+  });
+
+  test("an impossible extra copy fails verification without displacing the installed one", async () => {
+    const real = { [CLOAK]: { capacity: 10, sockets: [E_GEN, POWERFUL_ATTRACTION, E_CLASS] } };
+    fakeBungie(real, { copyLimits: new Map([[POWERFUL_ATTRACTION, 1]]) });
+    const out = await apply(clone(real), real, [POWERFUL_ATTRACTION, POWERFUL_ATTRACTION], undefined,
+      { policy: setSlotPolicy() });
+    expect(out.verificationError).toBeTruthy();
+    expect(out.summary).toMatchObject({ failed: 1, codes: { 1676: 1 } });
+    expect(real[CLOAK].sockets).toEqual([E_GEN, POWERFUL_ATTRACTION, E_CLASS]);
+  });
+
+  test("never retries a refused temporary clear over the final mod", async () => {
+    const real = clone(APPLIED);
+    real[CLOAK].sockets = [E_GEN, CLASS_FONT, POWERFUL_ATTRACTION, CLASS_FONT];
+    fakeBungie(real);
+    insertSocketPlugFree.mockRejectedValueOnce(new BungieHttpError(200, "DestinyFailedPlugInsertionRules", 1676));
+    const out = await apply(clone(real), real, LOADOUT_MODS, PINS);
+    expect(out.results[0]).toMatchObject({ ok: false, plugItemHash: E_CLASS });
+    expect(insertSocketPlugFree.mock.calls.filter(([, req]) => req.plug.plugItemHash === E_CLASS)).toHaveLength(1);
+    expect(real).toEqual(APPLIED);
+  });
+
+  test.each([
+    ["Equip", SINGLE_APPLY], ["Save in-game", SINGLE_SNAPSHOT], ["activity set", setSlotPolicy()],
+  ] as const)("%s swaps two capped mods at full energy without a refused insert", async (_, policy) => {
+    // The page already shows the target. Only the live read reveals the swap.
+    const real = clone(APPLIED);
+    real[CLOAK].sockets = [E_GEN, CLASS_FONT, POWERFUL_ATTRACTION, CLASS_FONT];
+    fakeBungie(real, { copyLimits: new Map([[POWERFUL_ATTRACTION, 1], [CLASS_FONT, 2]]) });
+    const out = await apply(clone(APPLIED), real, LOADOUT_MODS, PINS, { policy });
+    expect(out.results.every(r => r.ok)).toBe(true);
+    expect(out.verificationError).toBeUndefined();
+    expect(real).toEqual(APPLIED);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(3);
+    expect(out.plan.plugs[0]).toMatchObject({ clear: true, plugItemHash: E_CLASS });
+    expect(out.plan.plugs.map(p => p.socketIndex)).not.toContain(3);
   });
 });
 
@@ -652,6 +711,36 @@ describe("a slot planned right after another slot changed the same piece", () =>
     expect(b.items[HELMET]).toMatchObject({ confirmed: true, energy: { capacity: 10, used: 10 } });
   });
 
+  test("a set restores a full piece after a sockets-only mod move despite stale sockets and energy", async () => {
+    const full = clone(APPLIED)[CLOAK];
+    const real = { [CLOAK]: clone(APPLIED)[CLOAK] };
+    fakeBungie(real, { lagged: clone(real), copyLimits: new Map([[POWERFUL_ATTRACTION, 1], [CLASS_FONT, 2]]) });
+    const insert = insertSocketPlugFree.getMockImplementation()!;
+    insertSocketPlugFree.mockImplementation(async (...args) => {
+      const { Response: { item } } = await insert(...args);
+      return { Response: { item: { sockets: item.sockets } }, ErrorCode: 1 };
+    });
+
+    let known: ReturnType<typeof socketsAfterApply> = new Map();
+    for (const sockets of [[E_GEN, E_CLASS, POWERFUL_ATTRACTION, CLASS_FONT], full.sockets]) {
+      const pieces = planPieces(clone(real));
+      const pins: Record<number, number> = { 2: sockets[2], 3: sockets[3] };
+      if (sockets[1] !== E_CLASS) pins[1] = sockets[1];
+      const armor = armorTargets(pieces, { assigned: { [CLOAK]: pins } });
+      const targets = { items: armor, costs: plugCosts(pieces, armor, plugInfo) };
+      const ids = { http, membershipType: 3, membershipId: "123", characterId: CHARACTER };
+      const liveData = { ...(await readApplyLiveData({ ...ids, targets })), known: knownFor(known, targets) };
+      const run = applyPlugTargets({ ...ids, targets, liveData, equip: [], policy: setSlotPolicy() });
+      await vi.runAllTimersAsync();
+      const out = await run;
+      expect(out.verificationError).toBeUndefined();
+      expect(real[CLOAK].sockets).toEqual(sockets);
+      expect(out.items[CLOAK]).toMatchObject({ confirmed: true });
+      expect(out.items[CLOAK].energy).toBeUndefined();
+      known = socketsAfterApply(known, out.items);
+    }
+  });
+
   test("a confirmed state with nothing to insert stays confirmed; a lagging read never is", async () => {
     const real = clone(SLOT_B);
     fakeBungie(real, { lagged: clone(BEFORE) });
@@ -684,7 +773,7 @@ describe("a slot planned right after another slot changed the same piece", () =>
     const merged = withKnown(live, {
       [HELMET]: { sockets: [{ plugHash: 2 }] },
       [CLOAK]: { sockets: [{ plugHash: 3 }], energy: { capacity: 10, used: 4 } },
-    });
+    }, { items: [], costs: {} });
     expect(merged.get(HELMET)).toEqual({ sockets: [{ plugHash: 2 }], energy: { capacity: 10, used: 1 }, worn: false });
     expect(merged.get(CLOAK)).toEqual({ sockets: [{ plugHash: 3 }], energy: { capacity: 10, used: 4 }, worn: false });
   });

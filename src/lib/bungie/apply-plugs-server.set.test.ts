@@ -25,6 +25,39 @@ describe("activity set snapshot verification", () => {
     insertSocketPlugFree.mockReset();
   });
 
+  test("moves a free mod to its pinned socket while retaining unnamed artifice and exotic tuning", async () => {
+    // Free activity mod, artifice, tuning, and a locked exotic payment socket outside the targets.
+    const real = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80, 81, 82, 83] } };
+    fakeBungie(real, { copyLimits: new Map([[80, 1]]) });
+    const pending = applyPlugTargets({ ...request, targets: { costs: {}, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [
+        { index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD },
+        { index: 3, empty: 91 }, { index: 4, empty: 92 },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    const result = await pending;
+    expect(result.verificationError).toBeUndefined();
+    expect(result.plan.plugs.map(p => p.socketIndex)).toEqual([2, 1]);
+    expect(real[HELMET].sockets).toEqual([E_GEN, 80, E_HEAD, 81, 82, 83]);
+  });
+
+  test("rotates three unique mods with one temporary clear using the socket's own empty plug", async () => {
+    const real = { [HELMET]: { capacity: 10, sockets: [E_GEN, 80, 81, 82] } };
+    fakeBungie(real, { copyLimits: new Map([[80, 1], [81, 1], [82, 1]]) });
+    const pending = applyPlugTargets({ ...request, targets: { costs: {}, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [
+        { index: 1, plug: 81 }, { index: 2, plug: 82, empty: 91 }, { index: 3, plug: 80 },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    const result = await pending;
+    expect(result.verificationError).toBeUndefined();
+    expect(result.plan.plugs.map(p => p.plugItemHash)).toEqual([91, 81, 80, 82]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(4);
+    expect(real[HELMET].sockets).toEqual([E_GEN, 81, 82, 80]);
+  });
+
   test("revisits an earlier in-place mod contradicted by the last response, without another read", async () => {
     const real = { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, E_HEAD, E_HEAD] } };
     fakeBungie(real, { lagged: { [HELMET]: { capacity: 10, sockets: [MAJOR_SUPER, E_HEAD, E_HEAD] } } });

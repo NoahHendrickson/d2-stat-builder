@@ -146,6 +146,8 @@ export interface PlannedPlug extends PlugRequest {
   current?: number;
   /** The insert empties the socket: a leftover mod is removed, or a perk is freed to move. */
   clear?: true;
+  /** Intermediate armor clear. The final write to this socket follows it. */
+  temporary?: true;
   /** Fashion for a piece the character no longer wears: reported as skipped, never sent. */
   notWorn?: true;
 }
@@ -215,11 +217,14 @@ function planArmor(target: ArmorTarget, item: LiveItem, cost: Cost, verify: bool
     const current = item.sockets[s.index]?.plugHash || undefined;
     const desired = s.plug ?? (clearsLeftover(current, s.empty, cost) ? s.empty : current);
     const unavailable = verify && (item.sockets[s.index]?.isVisible === false || (!current && desired === s.current));
-    return { index: s.index, current, desired, assigned: s.plug !== undefined, unavailable };
+    return { index: s.index, empty: s.empty, current, desired, assigned: s.plug !== undefined, unavailable };
   });
   const changes = diffArmorSockets(states.filter(s => !s.unavailable), cost);
-  const send = (c: SocketChange) =>
-    planned("armor", id, c.index, c.desired, c.current, !states.find((s) => s.index === c.index)?.assigned);
+  const send = (c: SocketChange): PlannedPlug => {
+    const state = states.find(s => s.index === c.index)!;
+    const plug = planned("armor", id, c.index, c.desired, state.current, !!c.temporary || !state.assigned);
+    return c.temporary ? { ...plug, temporary: true } : plug;
+  };
   let overEnergy = false;
   if (item.energy) {
     const base = baselineEnergy(item.energy, states.map((s) => s.current), cost);
