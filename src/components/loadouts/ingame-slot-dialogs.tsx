@@ -13,6 +13,7 @@ import type { InGameSlotChoice } from "@/lib/loadouts/ingame-save";
 import type { SavedLoadout } from "@/lib/loadouts/types";
 import { LoadoutPickList } from "@/components/loadouts/activity-set-panel";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
+import { InGameDeleteDialog } from "@/components/loadouts/ingame-delete-dialog";
 import { InGameSaveDialog, SlotCustomizeDialog } from "@/components/loadouts/ingame-save-dialog";
 import {
   Dialog,
@@ -27,6 +28,7 @@ export type SlotDialog =
   | { kind: "pick"; slot: InGameLoadoutSlot }
   | { kind: "save"; slot: InGameLoadoutSlot; saved: SavedLoadout }
   | { kind: "delete"; slot: InGameLoadoutSlot }
+  | { kind: "delete-many" }
   | { kind: "customize"; slot: InGameLoadoutSlot }
   | { kind: "customize-set-slot"; slot: InGameLoadoutSlot }
   | { kind: "delete-set"; set: ActivitySet };
@@ -113,6 +115,14 @@ export function InGameSlotDialogs({
           description="What this slot is called and how it looks in the game once the set is applied."
           onOpenChange={close}
           onConfirm={(labels) => closeAnd(() => onLabelSetSlot(dialog.slot.index, labels))}
+        />
+      )}
+      {dialog.kind === "delete-many" && character && (
+        <InGameDeleteDialog
+          open
+          onOpenChange={close}
+          characters={[character]}
+          manifest={manifest}
         />
       )}
       <ConfirmDialog

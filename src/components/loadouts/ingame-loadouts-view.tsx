@@ -3,7 +3,7 @@
 import { useState, type ComponentProps } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Add01Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, Delete02Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons/core-free-icons";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import type { Manifest } from "@/lib/manifest/load";
@@ -235,15 +235,26 @@ export function InGameLoadoutsView({
             <div className="flex flex-col gap-3">
               {slotGrid}
               {inGame && slots.length > 0 && (
-                <Button
-                  variant="emphatic"
-                  className="w-full gap-1.5"
-                  onClick={sets.startSetFromSlots}
-                  disabled={filled.length === 0 || atSetLimit || isFetching || provisional || !!savingSlot || settling || !!editing}
-                >
-                  <HugeiconsIcon icon={FloppyDiskIcon} aria-hidden />
-                  Save as set
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="emphatic"
+                    className="flex-1"
+                    onClick={sets.startSetFromSlots}
+                    disabled={filled.length === 0 || atSetLimit || isFetching || provisional || !!savingSlot || settling || !!editing}
+                  >
+                    <HugeiconsIcon icon={FloppyDiskIcon} aria-hidden />
+                    Save as set
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="flex-1"
+                    onClick={() => setDialog({ kind: "delete-many" })}
+                    disabled={gearLocked || settling || filled.every((slot) => editing?.has(slot.index))}
+                  >
+                    <HugeiconsIcon icon={Delete02Icon} aria-hidden />
+                    Delete loadouts
+                  </Button>
+                </div>
               )}
             </div>
           </SetCard>
