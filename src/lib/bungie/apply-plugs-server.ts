@@ -378,8 +378,8 @@ export async function applyPlugTargets({
   const data = liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
   const live = withKnown(data.live, data.known);
   /** Each item's latest state, and whether it is sure: from Bungie's own insert answers. */
-  const finalLive = new Map<string, { item: LiveItem; confirmed: boolean }>(
-    [...live].map(([id, item]) => [id, { item, confirmed: !!data.known?.[id] }]),
+  const finalLive = new Map<string, { item: LiveItem; confirmed: boolean | "sockets" }>(
+    [...live].map(([id, item]) => [id, { item, confirmed: !data.known?.[id] ? false : data.known[id].energy ? true : "sockets" }]),
   );
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
@@ -451,13 +451,15 @@ export async function applyPlugTargets({
       checked.by === "response" &&
       (updated?.energy !== undefined ||
         (carried
-          ? !!prev?.confirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
+          ? prev?.confirmed === true && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
           : plug.kind !== "armor"));
     if (armorCarried && !confirmed) {
       const fresh = (await read([id])).get(id);
       if (fresh?.energy) energy = fresh.energy;
     }
-    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, confirmed });
+    // A cosmetic insert can confirm all sockets without confirming the read's energy.
+    const socketsOnly = policy.verify && plug.kind === "cosmetic" && checked.by === "response" && !confirmed;
+    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, confirmed: socketsOnly ? "sockets" : confirmed });
   };
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
@@ -613,6 +615,8 @@ export async function applyPlugTargets({
     verificationError = verificationProblem(cosmetics, liveItem, planFromLive(cosmetics, liveItem, data.protectedPlugs, policy), armorWrites);
   }
   const items: Record<string, LiveItem> = {};
-  for (const [id, { item, confirmed }] of finalLive) items[id] = compactLiveItem(item, confirmed);
+  for (const [id, { item, confirmed }] of finalLive) {
+    items[id] = compactLiveItem(confirmed === "sockets" ? { sockets: item.sockets } : item, !!confirmed);
+  }
   return { plan: repairs.length ? { ...plan, plugs: [...plan.plugs, ...repairs] } : plan, outcomes, items, ...(verificationError ? { verificationError } : {}) };
 }

@@ -12,7 +12,7 @@ import {
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
 import type { ItemResult } from "./equip-server";
-import { SINGLE_SNAPSHOT } from "../loadouts/apply-policy";
+import { SINGLE_SNAPSHOT, setSlotPolicy } from "../loadouts/apply-policy";
 
 const { applyPlugTargets, readApplyLiveData, summarize, withKnown, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
   await import("./apply-plugs-server");
@@ -753,8 +753,8 @@ describe("a slot planned right after another slot changed the same piece", () =>
 
   test("a cosmetic answer without energy doesn't confirm energy carried over from a lagging read", async () => {
     const SHADER = 900;
-    const real: Gear = { [HELMET]: { capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD, 0] } };
-    fakeBungie(real, { lagged: { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD, 0] } } });
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [MAJOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD, 800] } };
+    fakeBungie(real, { lagged: { [HELMET]: { capacity: 10, sockets: [MINOR_SUPER, SUPER_FONT, SUPER_FONT, E_HEAD, 800] } } });
     insertSocketPlugFree.mockImplementation(async (_h: HttpClient, req: { plug: { socketIndex: number; plugItemHash: number } }) => {
       real[HELMET].sockets[req.plug.socketIndex] = req.plug.plugItemHash;
       const sockets = real[HELMET].sockets.map((plugHash) => ({ plugHash }));
@@ -765,13 +765,26 @@ describe("a slot planned right after another slot changed the same piece", () =>
       membershipType: 3,
       membershipId: "4611686018400000000",
       characterId: CHARACTER,
-      targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 4, plug: SHADER }] }], costs: {} },
+      targets: { items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [{ index: 4, plug: SHADER, current: 800 }] }], costs: {} },
       equip: [],
+      policy: setSlotPolicy(),
     });
     await vi.runAllTimersAsync();
     const { outcomes, items } = await run;
     expect(outcomes.map((o) => o.result.ok)).toEqual([true]);
-    expect(items[HELMET].confirmed).toBeUndefined();
+    expect(items[HELMET].energy).toBeUndefined();
+
+    // The next slot restores the original shader, which GetItem still shows.
+    const ids = { http, membershipType: 3, membershipId: "4611686018400000000", characterId: CHARACTER };
+    const targets = { items: [{ kind: "cosmetic" as const, itemInstanceId: HELMET, sockets: [{ index: 4, plug: 800, current: SHADER }] }], costs: {} };
+    const known = knownFor(socketsAfterApply(new Map(), items), targets);
+    const liveData = { ...(await readApplyLiveData({ ...ids, targets })), known };
+    const restore = applyPlugTargets({ ...ids, targets, liveData, equip: [], policy: setSlotPolicy() });
+    await vi.runAllTimersAsync();
+    const second = await restore;
+    expect(second.verificationError).toBeUndefined();
+    expect(real[HELMET].sockets[4]).toBe(800);
+    expect(second.items[HELMET].energy).toBeUndefined();
   });
 
   test.each([
