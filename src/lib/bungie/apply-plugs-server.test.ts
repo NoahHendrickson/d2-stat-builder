@@ -12,6 +12,7 @@ import {
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
 import type { ItemResult } from "./equip-server";
+import { SINGLE_SNAPSHOT } from "../loadouts/apply-policy";
 
 const { applyPlugTargets, readApplyLiveData, summarize, withKnown, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
   await import("./apply-plugs-server");
@@ -324,6 +325,25 @@ describe("fashion", () => {
     vi.useFakeTimers();
     getItem.mockReset();
     insertSocketPlugFree.mockReset();
+  });
+
+  test("a direct save requires both the selected ornament and shader before snapshotting", async () => {
+    const COBALT = 3110332187;
+    const real: Gear = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, COBALT, 800] } };
+    fakeBungie(real);
+    const run = applyPlugTargets({
+      http, membershipType: 3, membershipId: "123", characterId: CHARACTER, policy: SINGLE_SNAPSHOT,
+      targets: {
+        items: [{ kind: "cosmetic", itemInstanceId: HELMET, sockets: [
+          { index: 3, plug: 901, current: 800 }, { index: 2, plug: 900, current: COBALT },
+        ] }],
+        costs: {},
+      },
+      equip: [],
+    });
+    await vi.runAllTimersAsync();
+    expect((await run).verificationError).toMatch(/protected shader/);
+    expect(real[HELMET].sockets).toEqual([E_GEN, E_HEAD, COBALT, 901]);
   });
 
   test("a protected shader is kept (not a failure); the rest goes in", async () => {

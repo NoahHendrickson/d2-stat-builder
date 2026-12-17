@@ -16,7 +16,7 @@ import {
   type SavedLoadout,
   type SavedLoadoutData,
 } from "@/lib/loadouts/types";
-import { reportLoadoutError, useLoadoutMutations } from "@/lib/loadouts/use-loadouts";
+import { reportLoadoutError, useLoadoutMutations, useOutfits } from "@/lib/loadouts/use-loadouts";
 import { toast } from "@/lib/toast";
 import type { LoadoutDetailsValues } from "@/components/loadouts/loadout-editor-drawer";
 import {
@@ -97,6 +97,7 @@ export function useSlotEditor({
   saveToSlot: (saved: SavedLoadout, choice: InGameSlotChoice) => Promise<void>;
 }) {
   const { create, update } = useLoadoutMutations();
+  const outfits = useOutfits().data;
   const [editing, setEditing] = useState<Editing | null>(null);
   // Which save is in flight. The drawer can't be closed until it lands, so its result
   // can't arrive after the player has moved on.
@@ -259,6 +260,7 @@ export function useSlotEditor({
       initialName: editing?.data.loadout.name ?? "",
       initialNotes: editing?.data.loadout.notes ?? "",
       mods: editing?.mods,
+      fashion: editing?.mods && sections.fashion ? { ...sections.fashion, outfits } : undefined,
       subclass: sections.subclass,
       weapons: sections.weapons,
       artifact: sections.artifact,

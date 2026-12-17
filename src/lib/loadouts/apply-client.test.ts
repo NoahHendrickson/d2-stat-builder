@@ -47,7 +47,7 @@ const helmet = (instanceId: string, location: string) => ({
 });
 const armory = (worn: string, off: string) =>
   ({
-    characters: [{ id: CHAR, classType: 1 }],
+    characters: [{ id: CHAR, classType: 1, subclassItems: [] }],
     pieces: [helmet(off, "inventory"), helmet(worn, "equipped")],
     weapons: [],
     fashionUnlocks: new Set([SHADER]),
@@ -109,4 +109,30 @@ test("a loadout with armor missing is never saved to an in-game slot", async () 
   });
   expect(outcome).toBeNull();
   expect(sentBodies).toEqual([]);
+});
+
+test("a direct slot save sends the requested look and stops before equipping if it is locked", async () => {
+  const piece = page.pieces[1];
+  const ref = { hash: piece.itemHash, id: piece.instanceId };
+  const request: Parameters<typeof applySavedLoadout>[0] = {
+    saved: {
+      ...outfit, id: "slot", createdAt: 0, updatedAt: 0,
+      loadout: { ...outfit.loadout, equipped: [ref], parameters: { ...outfit.loadout.parameters, mods: [] } },
+    },
+    resolved: {
+      actionable: true, equippable: true, missing: false, weapons: [],
+      armor: [{ piece, ref, name: piece.name, slot: piece.slot, missing: false }],
+    },
+    character: page.characters[0], armory: page.pieces, manifest, queryClient: {} as QueryClient,
+    snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
+  };
+  const blocked = await applySavedLoadout({ ...request, fashionUnlocks: new Set() });
+  expect(blocked?.verificationError).toMatch(/isn't unlocked/);
+  expect(sentBodies).toEqual([]);
+
+  await applySavedLoadout({ ...request, fashionUnlocks: page.fashionUnlocks });
+  expect(sentBodies[0]).toMatchObject({
+    snapshot: request.snapshot,
+    targets: { items: [{ kind: "cosmetic", itemInstanceId: piece.instanceId, sockets: [{ index: 4, plug: SHADER }] }] },
+  });
 });

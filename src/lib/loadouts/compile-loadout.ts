@@ -162,6 +162,13 @@ export function compileLoadout({
     gearIds,
   };
   if (policy.verify) compiled.problem = snapshotProblem(saved, resolved, character, compiled);
+  if (policy.guardCosmetics && modsByBucket && !compiled.problem) {
+    const protectedShader = fashion.targets.some(t => t.sockets.some(s => s.protect !== undefined));
+    const requested = Object.values(modsByBucket).flat().length;
+    const planned = fashion.targets.reduce((count, t) => count + t.sockets.length, 0);
+    if (protectedShader) compiled.problem = "Changing the shader would lose one you cannot put back";
+    else if (requested !== planned) compiled.problem = fashion.skipped[0] ?? "Cannot identify a saved ornament or shader";
+  }
   return compiled;
 }
 
@@ -274,11 +281,6 @@ function snapshotProblem(
         && (g.emptyHash === hash || g.desired.includes(hash)))) return "Unsupported subclass selection";
     }
     if (groups.some(g => new Set(g.desired).size !== g.desired.length)) return "Duplicate subclass selection";
-  }
-  for (const target of targets.items) {
-    if (target.kind === "cosmetic" && target.sockets.some(s => s.protect !== undefined)) {
-      return "Changing the shader would lose one you cannot put back";
-    }
   }
   return plan.skipped[0];
 }

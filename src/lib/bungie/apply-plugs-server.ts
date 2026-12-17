@@ -603,7 +603,15 @@ export async function applyPlugTargets({
     }
     return verificationProblem(targets, liveItem, diff(), armorWrites);
   }
-  const verificationError = policy.verify ? await repairResidual() : undefined;
+  let verificationError;
+  if (policy.verify) {
+    verificationError = await repairResidual();
+  } else if (policy.guardCosmetics) {
+    // A direct save must also catch protected plugs and earlier picks displaced
+    // by a later insert, without imposing the set's full-build rules.
+    const cosmetics = { items: targets.items.filter(t => t.kind === "cosmetic"), costs: {} };
+    verificationError = verificationProblem(cosmetics, liveItem, planFromLive(cosmetics, liveItem, data.protectedPlugs, policy), armorWrites);
+  }
   const items: Record<string, LiveItem> = {};
   for (const [id, { item, confirmed }] of finalLive) items[id] = compactLiveItem(item, confirmed);
   return { plan: repairs.length ? { ...plan, plugs: [...plan.plugs, ...repairs] } : plan, outcomes, items, ...(verificationError ? { verificationError } : {}) };

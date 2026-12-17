@@ -16,6 +16,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     changes: [
       "Apply in-game keeps matching armor mods and warns when their effects may be inactive instead of skipping the activity set slot.",
       "Delete several in-game loadouts at once for the selected character from the In-game tab.",
+      "Choose armor ornaments, shaders, or a saved outfit when editing an in-game loadout or activity set slot.",
       "Items stays more responsive when searching perks, refreshing inventory, and locking several items at once.",
     ],
   },

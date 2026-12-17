@@ -24,6 +24,9 @@ export const SINGLE_APPLY: ApplyPolicy = {
   guardCosmetics: false, deferFragments: false, verify: false,
 };
 
+/** A direct save can still omit optional gear, but must confirm the requested look. */
+export const SINGLE_SNAPSHOT: ApplyPolicy = { ...SINGLE_APPLY, guardCosmetics: true };
+
 export function setSlotPolicy(reserved: readonly string[] = [], worn: readonly string[] = []): ApplyPolicy {
   return {
     intent: { kind: "set-slot", reserved, worn },
