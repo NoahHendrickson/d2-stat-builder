@@ -2,6 +2,7 @@
 // plan the inserts from them (apply-targets.ts), then run them one at a time, checking
 // each stayed in before the next. A plug Bungie accepted that isn't in its socket (or
 // can't be checked) gets one more try.
+import { energyWithSockets } from "../loadouts/energy";
 import { SINGLE_APPLY, type ApplyPolicy } from "../loadouts/apply-policy";
 import type { HttpClient } from "bungie-api-ts/http";
 import {
@@ -24,6 +25,7 @@ import {
 } from "./equip-server";
 import {
   HIDDEN_ARMOR,
+  socketInactive,
   NO_PROTECTED_PLUGS,
   planFromLive,
   verificationProblem,
@@ -311,17 +313,18 @@ const PLUG_RULES_FAILED = 1676;
 
 /**
  * The live reads with `known` laid over them: an item the client has a confirmed state for
- * is planned from that (its sockets and energy; the read's energy when it has none, and
+ * is planned from that (its sockets and energy; the read's energy adjusted for socket changes when absent, and
  * the read's `worn`), since GetItem can lag the run's own inserts by seconds.
  */
 export function withKnown(
   live: ReadonlyMap<string, LiveItem>,
   known: Readonly<Record<string, LiveItem>> | undefined,
+  energyFromRead: (read: LiveItem, sockets: LiveSocket[], id: string) => LiveItem["energy"] = read => read.energy,
 ): Map<string, LiveItem> {
   const out = new Map(live);
   for (const [id, item] of Object.entries(known ?? {})) {
     const read = live.get(id);
-    const energy = item.energy ?? read?.energy;
+    const energy = item.energy ?? (read && energyFromRead(read, item.sockets, id));
     out.set(id, {
       sockets: item.sockets,
       ...(energy ? { energy } : {}),
@@ -369,7 +372,7 @@ export async function applyPlugTargets({
   equip: readonly ItemResult[];
   /** Pre-fetched live item reads (e.g. overlapped with `stageAndEquip`). */
   liveData?: LiveApplyData;
-  onPlanned?: (plan: LivePlan) => void;
+  onPlanned?: (plan: Omit<LivePlan, "plugs"> & { plugs: Omit<PlannedPlug, "refill">[] }) => void;
   onEnergyReread?: () => void;
   onOutcome?: (outcome: PlugOutcome) => void;
   onProgress?: (event: PlugProgressEvent) => void;
@@ -378,7 +381,12 @@ export async function applyPlugTargets({
   const read = (ids: string[]) =>
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
   const data = liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
-  const live = withKnown(data.live, data.known);
+  const armor = new Map(targets.items.filter(t => t.kind === "armor").map(t => [t.itemInstanceId, t.sockets]));
+  const energyFromRead = (read: LiveItem, sockets: LiveSocket[], id: string) => {
+    const before = armor.get(id)?.map(({ index }) => ({ index, plugHash: read.sockets[index]?.plugHash }));
+    return energyWithSockets(read.energy, before ?? [], sockets, h => targets.costs[h] ?? 0);
+  };
+  const live = withKnown(data.live, data.known, energyFromRead);
   /** Each item's latest state, and whether it is sure: from Bungie's own insert answers. */
   const finalLive = new Map([...live].map(([id, item]) => {
     const known = data.known?.[id];
@@ -401,7 +409,11 @@ export async function applyPlugTargets({
   if (policy.deferFragments && plan.plugs.some(p => inGroup(p, "aspect"))) {
     plan.plugs = plan.plugs.filter(p => !inGroup(p, "fragment"));
   }
-  onPlanned?.(plan);
+  // Keep the temporary clear marker out of the progress stream.
+  onPlanned?.({ ...plan, plugs: plan.plugs.map(p => {
+    const { refill, ...step } = p;
+    return refill === undefined ? p : step;
+  }) });
 
   /** Why a planned insert isn't attempted, if it isn't. */
   const skipMessage = (plug: PlannedPlug): string | undefined => {
@@ -431,6 +443,14 @@ export async function applyPlugTargets({
    */
   const recordLive = async (plug: PlannedPlug, checked: { by: CheckedBy; item?: LiveItem }) => {
     const id = plug.itemInstanceId;
+    // A clear response can show the requested final plug instead. Keep the
+    // receipt without counting a write or inferring a confirmed energy delta.
+    if (checked.item && !holds(checked.item, plug)) {
+      const prior = finalLive.get(id)?.item;
+      const energy = checked.item.energy ?? (prior && energyFromRead(prior, checked.item.sockets, id));
+      finalLive.set(id, { item: { ...checked.item, energy }, socketsConfirmed: true, energyConfirmed: !!checked.item.energy });
+      return;
+    }
     if (plug.kind === "armor") {
       landed.set(id, (landed.get(id) ?? 0) + 1);
       armorWrites.add(`${id}:${plug.socketIndex}`);
@@ -446,10 +466,7 @@ export async function applyPlugTargets({
     const carried = updated?.energy === undefined && prevEnergy !== undefined;
     const armorCarried = carried && plug.kind === "armor";
     let energy = updated?.energy ?? prevEnergy;
-    if (armorCarried && prevEnergy) {
-      const delta = (targets.costs[plug.plugItemHash] ?? 0) - (targets.costs[prevHash] ?? 0);
-      energy = { ...prevEnergy, used: Math.max(0, Math.min(prevEnergy.capacity, prevEnergy.used + delta)) };
-    }
+    if (armorCarried && prev) energy = energyFromRead(prev.item, sockets, id);
     const confirmed =
       checked.by === "response" &&
       (updated?.energy !== undefined ||
@@ -459,20 +476,23 @@ export async function applyPlugTargets({
     if (armorCarried && !confirmed) {
       onEnergyReread?.();
       const fresh = (await read([id])).get(id);
-      if (fresh?.energy) energy = fresh.energy;
+      if (fresh?.energy) energy = energyFromRead(fresh, sockets, id);
     }
-    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && !!prev?.socketsConfirmed);
+    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && (plug.kind === "armor" || !!prev?.socketsConfirmed));
     const socketsConfirmed = confirmed || (keepResponseSockets && checked.by === "response");
     finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, socketsConfirmed, energyConfirmed: confirmed && !!energy });
   };
+  // Only live state and direct receipts can supersede a clear. A reread may lag.
+  const satisfied = (step: PlannedPlug, hash?: number) =>
+    hash === step.plugItemHash || (step.refill !== undefined && hash === step.refill);
   /** Is the plug in after an insert Bungie accepted? `inPlace` undefined: it can't be told. */
   const check = async (
-    plug: PlugRequest,
+    plug: PlannedPlug,
     attempt: Extract<PlugAttempt, { ok: true }>,
   ): Promise<{ inPlace?: boolean; by: CheckedBy; item?: LiveItem }> => {
     if (attempt.alreadyThere) return { inPlace: true, by: "already" };
     const fromRes = liveItemFrom(attempt.response?.item);
-    if (fromRes) return { inPlace: holds(fromRes, plug), by: "response", item: fromRes };
+    if (fromRes) return { inPlace: satisfied(plug, fromRes.sockets[plug.socketIndex]?.plugHash ?? 0), by: "response", item: fromRes };
     const item = (await read([plug.itemInstanceId])).get(plug.itemInstanceId);
     if (!item) return { by: "unchecked" };
     return { inPlace: holds(item, plug), by: "reread", item };
@@ -493,15 +513,14 @@ export async function applyPlugTargets({
   }
 
   /** Insert, check, and (once) retry one plug: done before the next, which may depend on it. */
-  const attemptPlug = async (planned: PlannedPlug): Promise<PlugOutcome> => {
+  const attemptWrite = async (planned: PlannedPlug): Promise<PlugOutcome> => {
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
-    if (policy.verify && planned.kind === "armor") {
+    if (planned.kind === "armor" && (policy.verify || planned.refill !== undefined)) {
       const socket = liveItem(itemInstanceId)?.sockets[socketIndex];
-      if (socket?.plugHash === plugItemHash) return { result: { ...plug, ok: true }, retried: false };
-      // Another insert can change this socket after planning.
-      if (socket?.isVisible === false) return { result: failed(plug, HIDDEN_ARMOR), retried: false };
+      if (satisfied(planned, socket?.plugHash)) return { result: { ...plug, ok: true }, retried: false };
+      if (policy.verify && socket?.isVisible === false) return { result: failed(plug, HIDDEN_ARMOR), retried: false };
     }
     if (planned.kind === "cosmetic") {
       const current = liveItem(itemInstanceId)?.sockets[socketIndex]?.plugHash;
@@ -513,7 +532,7 @@ export async function applyPlugTargets({
     const first = await insert(plug, start);
     if (!first.ok && first.unknown) doubt(itemInstanceId);
     if (!first.ok) return { result: { ...failed(plug, first.message), ...(first.unknown ? { unknown: true } : {}) }, code: first.code, retried: false };
-    const before = await check(plug, first);
+    const before = await check(planned, first);
     if (before.inPlace) {
       await recordLive(planned, before);
       return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
@@ -531,7 +550,7 @@ export async function applyPlugTargets({
       const message = before.inPlace === undefined ? UNCHECKED_MESSAGE : second.message;
       return { result: { ...failed(plug, message), ...(second.unknown ? { unknown: true } : {}) }, code: second.code, retried: true, checkedBy: before.by };
     }
-    const after = await check(plug, second);
+    const after = await check(planned, second);
     if (after.inPlace) {
       await recordLive(planned, after);
       return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
@@ -540,6 +559,38 @@ export async function applyPlugTargets({
     const message = after.inPlace === false ? NOT_STUCK_MESSAGE : UNCHECKED_MESSAGE;
     return { result: failed(plug, message), retried: true, checkedBy: after.by };
   };
+
+  // Unassigned free plugs normally stay. Only release one after a rules
+  // refusal at its new socket, and never take a requested or inactive copy.
+  async function attemptPlug(step: PlannedPlug): Promise<PlugOutcome> {
+    const refusal = await attemptWrite(step);
+    const { itemInstanceId: id, plugItemHash: hash } = step;
+    if (refusal.code !== PLUG_RULES_FAILED || refusal.retried || step.kind !== "armor" || step.clear || targets.costs[hash]) return refusal;
+    const live = liveItem(id)?.sockets;
+    const source = armor.get(id)?.find(s => s.plug === undefined && s.empty && s.empty !== hash &&
+      live?.[s.index]?.plugHash === hash && !socketInactive(live[s.index]));
+    if (!source?.empty) return refusal;
+    const writeSource = async (plugItemHash: number) => {
+      const out = await attemptWrite({ kind: "armor", itemInstanceId: id, socketIndex: source.index, plugItemHash });
+      onProgress?.({ phase: "result", result: out.result });
+      return out.result;
+    };
+    const cleared = await writeSource(source.empty);
+    if (!cleared.ok) {
+      return { retried: false, result: { ...refusal.result, message: cleared.message, unknown: cleared.unknown } };
+    }
+    const moved = await attemptWrite(step);
+    moved.retried = true;
+    if (!moved.result.ok && !moved.result.unknown && liveItem(id)?.sockets[source.index]?.plugHash === source.empty) {
+      const restored = await writeSource(hash);
+      if (!restored.ok) {
+        moved.code = undefined; // Do not defer a failed recovery.
+        moved.result.message += " Couldn't restore the original mod. Check the piece.";
+        moved.result.unknown = restored.unknown;
+      }
+    }
+    return moved;
+  }
 
   const outcomes: PlugOutcome[] = [];
   const settle = (index: number, outcome: PlugOutcome) => {
@@ -572,6 +623,7 @@ export async function applyPlugTargets({
       !outcome.result.ok &&
       outcome.code === PLUG_RULES_FAILED &&
       planned.kind === "armor" &&
+      planned.refill === undefined && // Retrying a clear after its refill would undo the final placement.
       (lastArmor.get(itemInstanceId) ?? -1) > index
     ) {
       deferred.push({ index, planned, outcome, landed: landed.get(itemInstanceId) ?? 0 });

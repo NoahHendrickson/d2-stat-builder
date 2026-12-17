@@ -1,5 +1,6 @@
 import type { Manifest } from "@/lib/manifest/load";
 import { STAT_HASH_TO_INDEX, plugKindForCategory } from "@/lib/armory/stats";
+import { plugEnergyCost } from "./energy";
 import type { PlugInfo } from "./apply-plan";
 
 /** Manifest-backed `plugInfo` for apply-plan: category, name, energy cost, tuned stat. */
@@ -27,7 +28,7 @@ export function plugInfoFromManifest(manifest: Manifest): (hash: number) => Plug
       info = {
         kind,
         name: def.displayProperties?.name ?? `#${hash}`,
-        cost: def.plug?.energyCost?.energyCost ?? 0,
+        cost: plugEnergyCost(def),
         ...(tunedPlus !== undefined ? { tunedPlus } : {}),
       };
     }

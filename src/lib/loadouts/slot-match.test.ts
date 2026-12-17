@@ -25,6 +25,7 @@ const E_GEN = 800;
 const E_SLOT = 801;
 const MOD_STAT_3 = 810; // cost 3
 const MOD_STAT_1 = 811; // cost 1
+const MOD_FINDER = 821;
 const MOD_FONT_3 = 820; // cost 3
 const SHADER_A = 900;
 const SHADER_UNOWNED = 901;
@@ -68,6 +69,10 @@ const items: Record<number, unknown> = {
     displayProperties: { name: "Minor Mod" },
     plug: { plugCategoryIdentifier: "enhancements.v2_general", energyCost: { energyCost: 1 } },
   },
+  [MOD_FINDER]: {
+    displayProperties: { name: "Finder" },
+    plug: { plugCategoryIdentifier: "enhancements.v2_head", energyCost: { energyCost: 3 } },
+  },
   [MOD_FONT_3]: {
     perks: [{ perkHash: 1 }],
     displayProperties: { name: "Font Mod" },
@@ -99,7 +104,7 @@ const manifest = {
     if (table === "DestinyPlugSetDefinition") {
       const sets: Record<number, number[]> = {
         1: [E_GEN, MOD_STAT_3, MOD_STAT_1],
-        2: [E_SLOT, MOD_FONT_3],
+        2: [E_SLOT, MOD_FONT_3, MOD_FINDER],
         3: [DEFAULT_SHADER_HASH, SHADER_A],
         4: [DEFAULT_ORNAMENT_HASH, ORNAMENT_A],
         10: [90, 101],
@@ -401,6 +406,19 @@ describe("classifySlotMatch says what differs", () => {
     });
     // Unpinned, the major mod may land on another piece, but it's still a change.
     expect(explain(slot, makeLoadout({ pinned: false })).kind).toBe("apply");
+  });
+
+  test("a pinned swap shows the two final differences without the temporary clear", () => {
+    const slot = matchingSlot();
+    Object.assign(slot.items[0].plugs!, { 1: MOD_FINDER, 2: MOD_FONT_3 });
+    const saved = makeLoadout({ mods: [MOD_STAT_3, MOD_FONT_3, MOD_FINDER] });
+    saved.modPlacement!["armor-helmet"][2] = MOD_FINDER;
+    const { differences } = explain(slot, saved);
+    expect(differences).toHaveLength(2);
+    expect(differences).toEqual(expect.arrayContaining([
+      { kind: "plug", item: "helmet", current: MOD_FINDER, wanted: MOD_FONT_3 },
+      { kind: "plug", item: "helmet", current: MOD_FONT_3, wanted: MOD_FINDER },
+    ]));
   });
 
   test("a leftover mod the loadout clears, and a subclass plug", () => {

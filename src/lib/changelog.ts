@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-17",
+    changes: [
+      "Loadouts and activity sets now move armor mods between sockets even when the piece is at its energy or mod copy limit.",
+    ],
+  },
+  {
     date: "2026-12-16",
     changes: [
       "Apply in-game keeps matching armor mods and warns when their effects may be inactive instead of skipping the activity set slot.",
