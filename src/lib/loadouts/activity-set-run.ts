@@ -207,7 +207,7 @@ async function run(
     return false;
   }
   let known: KnownSpots = staged.spots;
-  const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" ? [id] : []);
+  const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" && spot.characterId === set.characterId ? [id] : []);
   if (staging.moves.length) state.equippedAt = Date.now();
   let baseArmory = check.profile.data;
   let current = withKnownSpots(baseArmory, known);
@@ -450,13 +450,14 @@ async function run(
     }
 
     const finalStage = lastRunnable && rotationFor(lastRunnable.index);
-    if (!state.ended && finalStage && lastRunnable && lastRunnable.kind !== "apply") {
-      lastEquipFailure = await stageSlot(finalStage);
+    if (!state.ended && lastRunnable && lastRunnable.kind !== "apply") {
+      if (finalStage) lastEquipFailure = await stageSlot(finalStage);
+      const restoreWeapons = finalStage?.restoreWeapons ?? staging.restoreWeapons;
       // Use the same weapons for the guarded fallback and final wear check. Leave
       // the player's saved build and the original slot comparison untouched.
-      if (finalStage.restoreWeapons?.length) {
+      if (restoreWeapons?.length) {
         const { saved } = lastRunnable;
-        const equipped = [...saved.loadout.equipped, ...finalStage.restoreWeapons];
+        const equipped = [...saved.loadout.equipped, ...restoreWeapons];
         lastRunnable = { ...lastRunnable, saved: { ...saved, loadout: { ...saved.loadout, equipped } } };
       }
     }

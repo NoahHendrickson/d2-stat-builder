@@ -626,6 +626,18 @@ describe("activity set preflight and readback", () => {
     expect(plans.filter(p => p.kind === "exact").map(p => p.index + 1)).toEqual([9, 10, 11, 12, 13, 14, 17]);
   });
 
+  test("a weapon worn elsewhere reaches staging whether named or inherited from the final slot", () => {
+    const other = { ...weapon, characterId: "2", isExotic: true };
+    const armory = { pieces, characters: [character], weapons: [other], fashionUnlocks: new Set([SHADER_A, ORNAMENT_A]) };
+    for (const withWeapon of [true, false]) {
+      const plan = planFor(makeLoadout({ withWeapon }), armory);
+      expect(plan.kind).toBe("exact");
+      expect(planSetStaging([plan], CHAR, new QueryClient(), [other]).reserved).toContain(other.instanceId);
+      const resave = planSetStaging([{ ...plan, kind: "apply" }], CHAR, new QueryClient(), [other]);
+      expect(resave.reserved.includes(other.instanceId)).toBe(withWeapon);
+    }
+  });
+
   test("reserves and plans capacity for the legendary needed before a cross-slot exotic swap", () => {
     const saved = makeLoadout({ withWeapon: true });
     const armory = { pieces, characters: [character], weapons: [

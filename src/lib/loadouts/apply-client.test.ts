@@ -1,11 +1,14 @@
 // Applying an outfit: it dresses what the character wears now, read from Bungie at
 // click time, not the page's copy (which can be minutes old).
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import type { Armory } from "../armory/fetch";
 import type { RefreshResult } from "../armory/use-armory";
 import type { Manifest } from "../manifest/load";
 import { DEFAULT_ORNAMENT_HASH, DEFAULT_SHADER_HASH } from "../armory/cosmetics";
+import { BUCKETS } from "../inventory/buckets";
+import type { ManagerInventory } from "../inventory/build";
+import { planMove } from "../bungie/move-plan";
 import { SLOT_BUCKETS } from "../armory/stats";
 import type { SavedLoadoutData } from "./types";
 import { resolveLoadout } from "./resolve";
@@ -131,4 +134,49 @@ test("a direct slot save sends the requested look and stops before equipping if 
     snapshot: request.snapshot,
     targets: { items: [{ kind: "cosmetic", itemInstanceId: piece.instanceId, sockets: [{ index: 4, plug: SHADER }] }] },
   });
+});
+
+test.each([true, false])("a worn weapon is released before transfer and equip, replacement accepted = %s", async ok => {
+  const manager = await import("../inventory/use-inventory");
+  const { moveOps } = await import("../inventory/move-queue");
+  const { runGearJob } = await import("./gear-job");
+  const gun = { instanceId: "11", itemHash: 700, name: "Exotic", typeName: "Rifle", isExotic: true,
+    characterId: "2", location: "equipped" as const, slot: "kinetic" as const };
+  const item = { ...gun, key: "11", classType: 3, tierType: 6, bucketHash: BUCKETS.kinetic, locked: false, transferStatus: 1 };
+  const spare = { ...item, key: "12", instanceId: "12", name: "Spare", tierType: 5, transferStatus: 0 };
+  const inventory = { characters: [
+    { id: CHAR, classType: 1, equipped: {}, inventory: {}, postmaster: [] },
+    { id: "2", classType: 0, equipped: { [BUCKETS.kinetic]: item }, inventory: { [BUCKETS.kinetic]: [spare] }, postmaster: [] },
+  ], vault: {}, vaultCapacity: 700, vaultCount: 0, account: {} } as unknown as ManagerInventory;
+  const peek = vi.spyOn(manager, "peekInventory").mockReturnValue({ membershipId: "1", inventory });
+  const calls: string[] = [];
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (url === "/api/bungie/move") {
+      calls.push(...planMove(body).map(step => [step.kind, body.itemId, step.characterId].join("/")));
+      return Response.json(ok ? { ok } : { ok, error: "Go to orbit" });
+    }
+    calls.push("apply");
+    sentBodies.push(body);
+    return Response.json({ error: "stop" }, { status: 500 });
+  });
+  const loadout = { ...outfit.loadout, equipped: [{ id: "11", hash: 700 }], parameters: { mods: [], assumeArmorMasterwork: 4 } };
+  try {
+    const result = await runGearJob({ kind: "equip" }, () => applySavedLoadout({
+      saved: { ...outfit, id: "slot", createdAt: 0, updatedAt: 0, loadout },
+      resolved: resolveLoadout(loadout, new Map(), manifest, new Map([["11", gun]])),
+      character: page.characters[0], armory: [], weapons: [gun], manifest, queryClient: new QueryClient(),
+    }));
+    if (ok) {
+      expect(calls).toEqual(["equip/12/2", "toVault/11/2", `fromVault/11/${CHAR}`, "apply"]);
+      expect(sentBodies[0]).toMatchObject({ items: [{ itemInstanceId: "11", location: "inventory", characterId: CHAR }] });
+    } else {
+      expect(calls).toEqual(["equip/12/2"]);
+      expect(result?.verificationError).toMatch(/Spare.*Go to orbit/);
+    }
+  } finally {
+    moveOps.set([]);
+    peek.mockRestore();
+    vi.clearAllTimers();
+  }
 });

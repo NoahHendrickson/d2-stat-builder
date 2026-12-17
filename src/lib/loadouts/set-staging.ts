@@ -1,13 +1,14 @@
+import { profileKey } from "../armory/keys";
 import type { LoadoutWeapon } from "../armory/weapons";
 import { applyLocks, lockOps } from "../inventory/lock-queue";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { locate } from "../inventory/moves";
-import { planRotation } from "./set-rotation";
+import { inheritedWeapons, planRotation } from "./set-rotation";
 import type { MoveStep } from "../inventory/smart-moves";
 import type { QueryClient } from "@tanstack/react-query";
 import { annotationsStore } from "../inventory/annotations";
 import { recentlyMoved, requestMoves, moveOps } from "../inventory/move-queue";
-import { peekInventory } from "../inventory/use-inventory";
+import { peekInventory, settleMoves } from "../inventory/use-inventory";
 import { describeLeft, planGearMoves, roomMoves, type GearMovePlan } from "./gear-move-plan";
 import { spotFor, type GearSpot, type KnownSpots } from "./known-moves";
 import type { SetSlotPlan } from "./slot-match";
@@ -23,6 +24,7 @@ export interface RotationSlot {
 export interface SetStaging extends GearMovePlan {
   membershipId?: string;
   reserved: string[];
+  restoreWeapons?: RotationSlot["restoreWeapons"];
   room: (MoveStep & { beforeSlot?: number })[];
   rotation?: RotationSlot[];
 }
@@ -32,17 +34,20 @@ export function planSetStaging(
   plans: readonly SetSlotPlan[], characterId: string, queryClient: QueryClient, weapons: readonly LoadoutWeapon[] = [],
 ): SetStaging {
   const gear = new Map<string, { instanceId: string; name: string }>();
+  const last = plans.findLast(p => p.kind !== "blocked");
+  const inherited = last ? inheritedWeapons(last, weapons) : [];
+  const restoreWeapons = inherited.map(w => ({ id: w.instanceId, hash: w.itemHash }));
   let away = false;
   for (const plan of plans) {
     if (plan.kind === "blocked") continue;
-    for (const item of plan.gear) {
+    for (const item of plan === last ? [...plan.gear, ...inherited] : plan.gear) {
       gear.set(item.instanceId, item);
       if (item.characterId !== characterId || item.postmaster) away = true;
     }
   }
   const reserved = [...gear.keys()];
   const queued = moveOps.get().some(op => gear.has(op.itemKey));
-  if (!away && !queued) return { reserved, room: [], moves: [], left: [] };
+  if (!away && !queued) return { reserved, restoreWeapons, room: [], moves: [], left: [] };
   const account = peekInventory(queryClient);
   if (!account) return { reserved, room: [], moves: [],
     left: [{ reason: "Refresh your inventory before moving gear" }] };
@@ -53,7 +58,31 @@ export function planSetStaging(
     return { ...planRotation(plans, inventory, characterId, weapons, context), membershipId: account.membershipId };
   }
   const room = roomMoves(plan.moves);
-  return { ...plan, reserved, room, membershipId: account.membershipId };
+  return { ...plan, reserved, restoreWeapons, room, membershipId: account.membershipId };
+}
+
+/** Direct Equip and Save normally transfer on the server. A worn weapon first
+ * needs a replacement on its owner, so stage the weapons inside the same gear job. */
+export async function stageWeapons(weapons: readonly LoadoutWeapon[], characterId: string, queryClient: QueryClient) {
+  const before = peekInventory(queryClient);
+  const refresh = "Refresh your inventory before moving weapons";
+  if (!before) return refresh;
+  try {
+    await queryClient.refetchQueries({ queryKey: profileKey(before.membershipId) }, { throwOnError: true });
+  } catch {
+    return refresh;
+  }
+  settleMoves(queryClient);
+  const account = peekInventory(queryClient);
+  if (!account || account.membershipId !== before.membershipId) return refresh;
+  const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
+  // Unlike sets, single equips have no preview authorizing unrelated vault withdrawals.
+  const pinned = new Set(Object.values(inventory.vault).flat().map(item => item.key));
+  const plan = planGearMoves(inventory, weapons, characterId,
+    { pinned, annotations: annotationsStore.get(), recent: recentlyMoved() }, { applying: true });
+  const result = await stageSet({ ...plan, membershipId: account.membershipId, room: roomMoves(plan.moves),
+    reserved: weapons.map(w => w.instanceId) }, queryClient, () => false);
+  return result.error;
 }
 
 export async function stageSet(
@@ -67,7 +96,9 @@ export async function stageSet(
   }
   // Check the whole chain before moving even a vault spare. A later step can use
   // a spare the same slot just displaced, so replay the sources in order.
-  const room = slot ? roomMoves(slot.moves) : [];
+  const moves = slot?.moves ?? plan.moves;
+  const room = slot ? roomMoves(moves) : roomMoves(moves).filter(step =>
+    step.to.kind === "character" && step.to.equipped && !plan.reserved.includes(step.item.key));
   if (room.length) {
     const account = peekInventory(queryClient);
     const sources = new Map(receipts);
@@ -85,12 +116,22 @@ export async function stageSet(
     }
   }
   // Check each displacement immediately before sending it, including after vault relief.
-  const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
+  const batches = slot || room.length
+    ? moves.flatMap(move => move.steps.map(step => [step]))
+    : moves.map(m => m.steps);
   for (const steps of batches) {
     if (stop()) return { spots, error: "Stopped while moving gear" };
     if (room.includes(steps[0])) {
       const account = peekInventory(queryClient);
       const { key, name } = steps[0].item;
+      const to = steps[0].to;
+      if (to.kind === "character" && to.equipped && !plan.reserved.includes(key)) {
+        const owner = account?.inventory.characters.find(c => c.id === to.characterId);
+        const requested = moves.find(m => m.steps.includes(steps[0]))!.item;
+        if (owner?.equipped[requested.bucketHash]?.key !== requested.key) {
+          return { spots, error: `Refresh your gear before replacing ${requested.name}` };
+        }
+      }
       if (!account || account.membershipId !== plan.membershipId || locate(account.inventory, key)?.item.locked !== false
         || lockOps.get().some(op => op.instanceId === key && op.locked)) {
         return { spots, error: `Check the set again before moving ${name}` };
@@ -102,7 +143,7 @@ export async function stageSet(
     }
     // A partial hop is journalled by move-queue. Later moves depend on it,
     // so stop the run and let the next check reconcile the queue with the profile.
-    if (!result.ok) return { spots, error: result.message };
+    if (!result.ok) return { spots, error: `${result.title} — ${result.message}` };
   }
   return { spots };
 }

@@ -110,6 +110,39 @@ describe("planGearMoves", () => {
     });
   });
 
+  test("Apply frees a worn exotic with a local non-exotic, leaving other armor alone", () => {
+    const worn = gun("worn", { tierType: TIER_EXOTIC, transferStatus: 1 });
+    const i = inv([character("H", 1), character("T", 0, {
+      equipped: { [BUCKETS.kinetic]: worn, [BUCKETS.helmet]: helm("armor") },
+      inventory: kinetic([gun("exotic", { tierType: TIER_EXOTIC }), gun("reserved"), gun("spare")]),
+    })], [gun("vault")]);
+    const result = planGearMoves(i, [worn, helm("armor")], "H",
+      { annotations: {}, pinned: new Set(["reserved"]) }, { applying: true });
+    expect(result.left).toEqual([{ name: "armor", reason: "Equipped on your Titan" }]);
+    expect(result.moves[0].steps).toMatchObject([
+      { item: { key: "spare" }, to: { characterId: "T", equipped: true } },
+      { item: { key: "worn" }, place: { characterId: "T", equipped: false }, to: { characterId: "H" } },
+    ]);
+  });
+
+  test("no spare, a bound weapon or a full vault blocks the swap before any writes", () => {
+    const worn = gun("worn");
+    const spare = gun("spare", { locked: true });
+    const i = inv([character("H", 1), character("T", 0, {
+      equipped: { [BUCKETS.kinetic]: worn },
+      inventory: kinetic([spare, gun("exotic", { tierType: TIER_EXOTIC }), gun("wrong class", { classType: 1 })]),
+    })], [gun("vault")]);
+    const attempt = () => planGearMoves(i, [worn], "H", { annotations: {} }, { applying: true });
+    expect(attempt()).toMatchObject({ moves: [], left: [{ name: "worn", reason: expect.stringContaining("Titan") }] });
+    spare.locked = false;
+    worn.transferStatus = 2;
+    expect(attempt().left[0].reason).toMatch(/Cannot transfer/);
+    worn.transferStatus = 1;
+    i.vaultCapacity = 1;
+    i.vault[BUCKETS.kinetic][0].transferStatus = 2;
+    expect(attempt()).toMatchObject({ moves: [], left: [{ reason: expect.stringContaining("Vault is full") }] });
+  });
+
   test("a full slot sends out its least wanted item, never one of the gear", () => {
     // h0 has the lowest power, so it would go first if it weren't part of the gear.
     const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new")]);

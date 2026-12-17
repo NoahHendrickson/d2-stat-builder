@@ -173,7 +173,7 @@ export async function checkActivitySet(
     return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input,
       room: staging.room, rotation: staging.rotation, left: staging.left };
   }
-  const resaveStaging = !forceAll && (staging.rotation || staging.left.length) &&
+  const resaveStaging = !forceAll && (staging.rotation || staging.left.length || staging.restoreWeapons?.length) &&
     plans.some(p => p.kind === "exact" || p.kind === "relabel-only")
     ? planSetStaging(forceApply(plans), set.characterId, queryClient, armory.weapons) : undefined;
   return { kind: "checked", ...input, startedAt, revision, manifest, staging, resaveStaging, plans, forced: forceAll,
@@ -185,9 +185,9 @@ function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {
 }
 
 const work = { exact: 1, "relabel-only": 2, apply: 3 };
-function moveSignature({ rotation, room }: Pick<SetStaging, "rotation" | "room">) {
+function moveSignature({ rotation, room, restoreWeapons }: Pick<SetStaging, "rotation" | "room" | "restoreWeapons">) {
   const steps = (moves: SetStaging["room"]) => moves.map(({ item, place, to }) => [item.key, place, to]);
-  return JSON.stringify([steps(room), rotation?.map(({ index, gearIds, moves }) =>
+  return JSON.stringify([steps(room), restoreWeapons ?? [], rotation?.map(({ index, gearIds, moves }) =>
     [index, gearIds, moves.map(m => steps(m.steps))])]);
 }
 

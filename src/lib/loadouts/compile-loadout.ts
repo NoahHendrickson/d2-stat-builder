@@ -259,7 +259,10 @@ function snapshotProblem(
   for (const item of [...equipArmor, ...equipWeapons]) {
     if (item.classType !== undefined && item.classType !== character.classType) return `${item.name} belongs to another class`;
     if ("transferable" in item && item.transferable === false && item.characterId !== character.id && !item.postmaster) return `${item.name} cannot transfer`;
-    if (item.location === "equipped" && item.characterId !== character.id) return `${item.name} is equipped on another character`;
+  }
+  // Set staging can replace a worn weapon on its owner. Never change their armor.
+  for (const piece of equipArmor) {
+    if (piece.location === "equipped" && piece.characterId !== character.id) return `${piece.name} is equipped on another character`;
   }
   for (const { ref, name } of [...resolved.armor, ...resolved.weapons]) {
     if (Object.keys(ref.socketOverrides ?? {}).length) return `${name} has unsupported socket overrides`;

@@ -26,6 +26,7 @@ import type {
 import type { ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
+import { stageWeapons } from "./set-staging";
 import { compileLoadout } from "./compile-loadout";
 import { knownFor } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
@@ -150,6 +151,20 @@ export async function applySavedLoadout({
   if (stagedGear && (planTransfers(items, character.id).length ||
       [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
     return { plan, equip: [], plugs: [], inPlace: [], verificationError: "Gear changed. Check the set again." };
+  }
+  if (!policy.intent && equipWeapons.some(w => w.location === "equipped" && w.characterId !== character.id)) {
+    const error = await stageWeapons(equipWeapons, character.id, queryClient);
+    if (error) {
+      if (!snapshot) toast.error("Couldn't equip loadout", error);
+      return { plan, equip: [], plugs: [], inPlace: [], verificationError: error };
+    }
+    // Bungie's cached profile can still show the previous wearer after a successful move.
+    for (const item of items) {
+      if (!equipWeapons.some(w => w.instanceId === item.itemInstanceId)) continue;
+      item.location = "inventory";
+      item.characterId = character.id;
+      item.postmaster = false;
+    }
   }
   const spares = stagedGear ? {} : planSpares([...owned, ...ownedWeapons], items, character.id, policy.intent?.reserved);
   const pieceName = (id: string) =>

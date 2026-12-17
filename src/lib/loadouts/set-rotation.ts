@@ -7,6 +7,13 @@ import { planGearMoves, roomMoves } from "./gear-move-plan";
 import type { RotationSlot, SetStaging } from "./set-staging";
 import type { SetSlotPlan } from "./slot-match";
 
+/** A matched final slot keeps the guns in positions left unspecified by Conflux. */
+export function inheritedWeapons(plan: Exclude<SetSlotPlan, { kind: "blocked" }>, owned: readonly LoadoutWeapon[]) {
+  return plan.kind === "apply" ? [] : owned.filter(w =>
+    plan.slot.items.some(item => item.itemInstanceId === w.instanceId) &&
+    !plan.resolved.weapons.some(item => item.weapon?.slot === w.slot));
+}
+
 /** Replay in assignment order. Only actual saves and the final outfit need to land. */
 export function planRotation(
   plans: readonly SetSlotPlan[], inventory: ManagerInventory, characterId: string,
@@ -30,9 +37,7 @@ export function planRotation(
     const desired = plan.resolved.weapons.flatMap(w => w.weapon ?? []);
     // A skipped final keeps its in-game weapons, including positions Conflux left
     // unspecified. Reserve them before picking an automatic exotic replacement.
-    const inherited = plan.kind === "apply" ? [] : owned.filter(w =>
-      plan.slot.items.some(item => item.itemInstanceId === w.instanceId) &&
-      !desired.some(item => item.slot === w.slot));
+    const inherited = inheritedWeapons(plan, owned);
     const swap = planWeaponSwap([...desired, ...inherited], owned, character);
     if (swap.blocked) return blocked([{ reason: `Slot ${plan.index + 1} — ${swap.blocked}` }]);
     const gear = [...plan.compiled.equipArmor, ...swap.equip];
