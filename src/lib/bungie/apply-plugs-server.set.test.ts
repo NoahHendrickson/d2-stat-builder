@@ -25,21 +25,22 @@ describe("activity set snapshot verification", () => {
     insertSocketPlugFree.mockReset();
   });
 
-  test("moves a free mod to its pinned socket while retaining unnamed artifice and exotic tuning", async () => {
+  test.each([false, true])("moves a free mod and preserves artifice and exotic tuning (repair=%s)", async repair => {
     // Free activity mod, artifice, tuning, and a locked exotic payment socket outside the targets.
     const real = { [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80, 81, 82, 83] } };
-    fakeBungie(real, { copyLimits: new Map([[80, 1]]) });
-    const pending = applyPlugTargets({ ...request, targets: { costs: {}, items: [{
+    const lagged = repair ? { [HELMET]: { capacity: 10, sockets: [E_GEN, 80, E_HEAD, 81, 82, 83] } } : undefined;
+    fakeBungie(real, { lagged, copyLimits: new Map([[80, 1]]) });
+    const pending = applyPlugTargets({ ...request, targets: { costs: targets.costs, items: [{
       kind: "armor", itemInstanceId: HELMET, sockets: [
-        { index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD },
+        { index: 0, plug: MINOR_SUPER }, { index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD },
         { index: 3, empty: 91 }, { index: 4, empty: 92 },
       ],
     }] } });
     await vi.runAllTimersAsync();
     const result = await pending;
     expect(result.verificationError).toBeUndefined();
-    expect(insertSocketPlugFree.mock.calls.map(([, r]) => r.plug.socketIndex)).toEqual([1, 2, 1]);
-    expect(real[HELMET].sockets).toEqual([E_GEN, 80, E_HEAD, 81, 82, 83]);
+    expect(insertSocketPlugFree.mock.calls.map(([, r]) => r.plug.socketIndex)).toEqual(repair ? [0, 1, 2, 1] : [1, 2, 1, 0]);
+    expect(real[HELMET].sockets).toEqual([MINOR_SUPER, 80, E_HEAD, 81, 82, 83]);
   });
 
   test.each([

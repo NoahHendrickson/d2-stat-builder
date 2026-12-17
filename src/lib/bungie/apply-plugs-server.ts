@@ -510,7 +510,7 @@ export async function applyPlugTargets({
   }
 
   /** Insert, check, and (once) retry one plug: done before the next, which may depend on it. */
-  const attemptPlug = async (planned: PlannedPlug): Promise<PlugOutcome> => {
+  const attemptWrite = async (planned: PlannedPlug): Promise<PlugOutcome> => {
     const { itemInstanceId, socketIndex, plugItemHash } = planned;
     const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
     const start = () => onProgress?.({ phase: "start", plug });
@@ -559,14 +559,16 @@ export async function applyPlugTargets({
 
   // Unassigned free plugs normally stay. Only release one after a rules
   // refusal at its new socket, and never take a requested or inactive copy.
-  async function moveFreeCopy(step: PlannedPlug, refusal: PlugOutcome): Promise<PlugOutcome> {
+  async function attemptPlug(step: PlannedPlug): Promise<PlugOutcome> {
+    const refusal = await attemptWrite(step);
     const { itemInstanceId: id, plugItemHash: hash } = step;
+    if (refusal.code !== PLUG_RULES_FAILED || refusal.retried || step.kind !== "armor" || step.clear || targets.costs[hash]) return refusal;
     const live = liveItem(id)?.sockets;
     const source = armor.get(id)?.find(s => s.plug === undefined && s.empty && s.empty !== hash &&
       live?.[s.index]?.plugHash === hash && !socketInactive(live[s.index]));
     if (!source?.empty) return refusal;
     const writeSource = async (plugItemHash: number) => {
-      const out = await attemptPlug({ kind: "armor", itemInstanceId: id, socketIndex: source.index, plugItemHash });
+      const out = await attemptWrite({ kind: "armor", itemInstanceId: id, socketIndex: source.index, plugItemHash });
       onProgress?.({ phase: "result", result: out.result });
       return out.result;
     };
@@ -574,7 +576,7 @@ export async function applyPlugTargets({
     if (!cleared.ok) {
       return { retried: false, result: { ...refusal.result, message: cleared.message, unknown: cleared.unknown } };
     }
-    const moved = await attemptPlug(step);
+    const moved = await attemptWrite(step);
     moved.retried = true;
     if (!moved.result.ok && !moved.result.unknown && liveItem(id)?.sockets[source.index]?.plugHash === source.empty) {
       const restored = await writeSource(hash);
@@ -609,11 +611,7 @@ export async function applyPlugTargets({
       settle(index, { result: failed(plug, message), retried: false, skipped: true });
       continue;
     }
-    let outcome = await attemptPlug(planned);
-    if (outcome.code === PLUG_RULES_FAILED && !outcome.retried && planned.kind === "armor" &&
-        !planned.clear && !targets.costs[plugItemHash]) {
-      outcome = await moveFreeCopy(planned, outcome);
-    }
+    const outcome = await attemptPlug(planned);
     if (policy.abortOnAmbiguous && outcome.result.unknown) {
       settle(index, outcome);
       break;
