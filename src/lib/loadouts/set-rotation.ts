@@ -63,7 +63,7 @@ export function planRotation(
   for (const { index, position, gear, inherited } of schedule) {
     const pinned = new Set(locked);
     for (const [id, last] of lastUse) if (!finished.has(id) || last >= position) pinned.add(id);
-    const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished });
+    const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished, swapInventory: inventory });
     if (left.length) return blocked(left.map(item => ({ ...item, reason: `Slot ${index + 1} — ${item.reason}` })));
     const gearIds = gear.map(item => item.instanceId);
     const restoreWeapons = inherited.map(w => ({ id: w.instanceId, hash: w.itemHash }));

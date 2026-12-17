@@ -64,13 +64,13 @@ export function planGearMoves(
   inventory: ManagerInventory,
   gear: readonly WantedGear[],
   characterId: string,
-  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished">,
+  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished" | "swapInventory">,
   { applying = false }: { applying?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map((g) => ({ name: g.name, reason: "Their character is gone" })) };
   const setIds = new Set(gear.flatMap((g) => g.instanceId ?? []));
-  const localWeaponSwap = applying || !!ctx.finished;
+  const swapInventory = applying ? inventory : ctx.swapInventory;
   const protectedIds = new Set([...setIds, ...(ctx.pinned ?? [])]);
   if (applying) {
     for (const c of inventory.characters) {
@@ -91,7 +91,7 @@ export function planGearMoves(
     if (!usableBy(item, target)) {
       left.push({ name: item.name, reason: `Your ${characterName(target)} can't wear` });
     } else if (place.kind === "character" && place.equipped &&
-        !(localWeaponSwap && WEAPON_ROWS.some(row => row.hash === item.bucketHash))) {
+        !(swapInventory && WEAPON_ROWS.some(row => row.hash === item.bucketHash))) {
       const wearer = inventory.characters.find((c) => c.id === place.characterId)!;
       left.push({ name: item.name, reason: `Equipped on your ${characterName(wearer)}` });
     } else {
@@ -102,7 +102,7 @@ export function planGearMoves(
   }
 
   // A full vault is eased onto the other characters, so the room here goes to the gear.
-  const context = { ...ctx, localWeaponSwap, pinned: protectedIds, spare: characterId };
+  const context = { ...ctx, swapInventory, pinned: protectedIds, spare: characterId };
   const plan = planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
   let owner = plan.after.characters.find(c => c.id === characterId)!;
   for (const { item, problem } of plan.left) {

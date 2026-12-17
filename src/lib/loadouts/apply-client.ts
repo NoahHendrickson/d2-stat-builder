@@ -152,15 +152,15 @@ export async function applySavedLoadout({
       [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
     return { plan, equip: [], plugs: [], inPlace: [], verificationError: "Gear changed. Check the set again." };
   }
-  if (!policy.intent && equipWeapons.some(w => w.location === "equipped" && w.characterId !== character.id)) {
-    const error = await stageWeapons(equipWeapons, character.id, queryClient);
+  if (!policy.intent && equipWeapons.some(w => w.characterId && w.characterId !== character.id)) {
+    const { error, staged } = await stageWeapons(equipWeapons, equipArmor, character.id, queryClient);
     if (error) {
       if (!snapshot) toast.error("Couldn't equip loadout", error);
       return { plan, equip: [], plugs: [], inPlace: [], verificationError: error };
     }
     // Bungie's cached profile can still show the previous wearer after a successful move.
     for (const item of items) {
-      if (!equipWeapons.some(w => w.instanceId === item.itemInstanceId)) continue;
+      if (!staged?.has(item.itemInstanceId)) continue;
       item.location = "inventory";
       item.characterId = character.id;
       item.postmaster = false;

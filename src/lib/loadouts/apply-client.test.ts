@@ -136,18 +136,25 @@ test("a direct slot save sends the requested look and stops before equipping if 
   });
 });
 
-test.each([true, false])("a worn weapon is released before transfer and equip, replacement accepted = %s", async ok => {
+test.each(["worn", "stale", "full", "refused"])("release a worn weapon before transfer and equip (%s)", async scenario => {
+  const ok = scenario !== "refused";
+  const full = scenario === "full";
   const manager = await import("../inventory/use-inventory");
   const { moveOps } = await import("../inventory/move-queue");
   const { runGearJob } = await import("./gear-job");
   const gun = { instanceId: "11", itemHash: 700, name: "Exotic", typeName: "Rifle", isExotic: true,
-    characterId: "2", location: "equipped" as const, slot: "kinetic" as const };
+    characterId: "2", location: scenario === "stale" ? "inventory" as const : "equipped" as const, slot: "kinetic" as const };
   const item = { ...gun, key: "11", classType: 3, tierType: 6, bucketHash: BUCKETS.kinetic, locked: false, transferStatus: 1 };
   const spare = { ...item, key: "12", instanceId: "12", name: "Spare", tierType: 5, transferStatus: 0 };
   const inventory = { characters: [
     { id: CHAR, classType: 1, equipped: {}, inventory: {}, postmaster: [] },
     { id: "2", classType: 0, equipped: { [BUCKETS.kinetic]: item }, inventory: { [BUCKETS.kinetic]: [spare] }, postmaster: [] },
   ], vault: {}, vaultCapacity: 700, vaultCount: 0, account: {} } as unknown as ManagerInventory;
+  const armor = full ? [{ ...page.pieces[1], location: "vault" as const, characterId: undefined }] : [];
+  if (full) {
+    inventory.vaultCount = inventory.vaultCapacity = 1;
+    inventory.vault[BUCKETS.helmet] = [{ ...spare, key: "1001", instanceId: "1001", bucketHash: BUCKETS.helmet } as never];
+  }
   const peek = vi.spyOn(manager, "peekInventory").mockReturnValue({ membershipId: "1", inventory });
   const calls: string[] = [];
   vi.mocked(fetch).mockImplementation(async (url, init) => {
@@ -160,16 +167,18 @@ test.each([true, false])("a worn weapon is released before transfer and equip, r
     sentBodies.push(body);
     return Response.json({ error: "stop" }, { status: 500 });
   });
-  const loadout = { ...outfit.loadout, equipped: [{ id: "11", hash: 700 }], parameters: { mods: [], assumeArmorMasterwork: 4 } };
+  const loadout = { ...outfit.loadout, equipped: [...armor.map(p => ({ id: p.instanceId, hash: p.itemHash })), { id: "11", hash: 700 }], parameters: { mods: [], assumeArmorMasterwork: 4 } };
   try {
     const result = await runGearJob({ kind: "equip" }, () => applySavedLoadout({
       saved: { ...outfit, id: "slot", createdAt: 0, updatedAt: 0, loadout },
-      resolved: resolveLoadout(loadout, new Map(), manifest, new Map([["11", gun]])),
-      character: page.characters[0], armory: [], weapons: [gun], manifest, queryClient: new QueryClient(),
+      resolved: resolveLoadout(loadout, new Map(armor.map(p => [p.instanceId, p])), manifest, new Map([["11", gun]])),
+      character: page.characters[0], armory: armor, weapons: [gun], manifest, queryClient: new QueryClient(),
     }));
     if (ok) {
-      expect(calls).toEqual(["equip/12/2", "toVault/11/2", `fromVault/11/${CHAR}`, "apply"]);
-      expect(sentBodies[0]).toMatchObject({ items: [{ itemInstanceId: "11", location: "inventory", characterId: CHAR }] });
+      expect(calls).toEqual([...(full ? [`fromVault/1001/${CHAR}`] : []), "equip/12/2", "toVault/11/2", `fromVault/11/${CHAR}`, "apply"]);
+      expect(sentBodies[0]).toMatchObject({ items: loadout.equipped.map(ref => ({
+        itemInstanceId: ref.id, location: "inventory", characterId: CHAR,
+      })) });
     } else {
       expect(calls).toEqual(["equip/12/2"]);
       expect(result?.verificationError).toMatch(/Spare.*Go to orbit/);

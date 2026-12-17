@@ -1,8 +1,9 @@
 import { profileKey } from "../armory/keys";
+import type { ArmorPiece } from "../armory/normalize";
 import type { LoadoutWeapon } from "../armory/weapons";
 import { applyLocks, lockOps } from "../inventory/lock-queue";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
-import { locate } from "../inventory/moves";
+import { locate, moveProblem } from "../inventory/moves";
 import { inheritedWeapons, planRotation } from "./set-rotation";
 import type { MoveStep } from "../inventory/smart-moves";
 import type { QueryClient } from "@tanstack/react-query";
@@ -40,7 +41,10 @@ export function planSetStaging(
   let away = false;
   for (const plan of plans) {
     if (plan.kind === "blocked") continue;
-    for (const item of plan === last ? [...plan.gear, ...inherited] : plan.gear) {
+    const items = plan === last && inherited.length
+      ? [...plan.gear.filter(item => !inherited.some(w => w.slot === item.slot)), ...inherited]
+      : plan.gear;
+    for (const item of items) {
       gear.set(item.instanceId, item);
       if (item.characterId !== characterId || item.postmaster) away = true;
     }
@@ -63,26 +67,41 @@ export function planSetStaging(
 
 /** Direct Equip and Save normally transfer on the server. A worn weapon first
  * needs a replacement on its owner, so stage the weapons inside the same gear job. */
-export async function stageWeapons(weapons: readonly LoadoutWeapon[], characterId: string, queryClient: QueryClient) {
+export async function stageWeapons(
+  weapons: readonly LoadoutWeapon[], armor: readonly ArmorPiece[], characterId: string, queryClient: QueryClient,
+): Promise<{ error?: string; staged?: Set<string> }> {
   const before = peekInventory(queryClient);
   const refresh = "Refresh your inventory before moving weapons";
-  if (!before) return refresh;
+  if (!before) return { error: refresh };
   try {
     await queryClient.refetchQueries({ queryKey: profileKey(before.membershipId) }, { throwOnError: true });
   } catch {
-    return refresh;
+    return { error: refresh };
   }
   settleMoves(queryClient);
   const account = peekInventory(queryClient);
-  if (!account || account.membershipId !== before.membershipId) return refresh;
+  if (!account || account.membershipId !== before.membershipId) return { error: refresh };
   const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
+  // Keep the server transfer path when the refreshed locations still agree and no swap is needed.
+  if (weapons.every(w => {
+    const place = locate(inventory, w.instanceId)?.place;
+    return place?.kind === "vault" ? w.location === "vault" :
+      place?.kind === "character" && !w.postmaster && w.characterId === place.characterId &&
+      (place.characterId === characterId || (!place.equipped && w.location !== "equipped"));
+  })) return {};
+  // With a full vault, an easy withdrawal of requested armor can open the transit space.
+  const withdrawals = inventory.vaultCount === inventory.vaultCapacity ? armor.filter(piece => {
+    const at = locate(inventory, piece.instanceId);
+    return at?.place.kind === "vault" && !moveProblem(inventory, at.item, at.place, { kind: "character", characterId });
+  }) : [];
+  const gear = [...withdrawals, ...weapons];
   // Unlike sets, single equips have no preview authorizing unrelated vault withdrawals.
   const pinned = new Set(Object.values(inventory.vault).flat().map(item => item.key));
-  const plan = planGearMoves(inventory, weapons, characterId,
+  const plan = planGearMoves(inventory, gear, characterId,
     { pinned, annotations: annotationsStore.get(), recent: recentlyMoved() }, { applying: true });
   const result = await stageSet({ ...plan, membershipId: account.membershipId, room: roomMoves(plan.moves),
-    reserved: weapons.map(w => w.instanceId) }, queryClient, () => false);
-  return result.error;
+    reserved: gear.map(w => w.instanceId) }, queryClient, () => false);
+  return { error: result.error, staged: new Set(gear.map(w => w.instanceId)) };
 }
 
 export async function stageSet(

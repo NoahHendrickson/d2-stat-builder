@@ -39,7 +39,7 @@ export interface SmartContext {
   /** Saved set pieces may go to the vault only after ordinary spares, and stay there. */
   finished?: ReadonlySet<string>;
   /** Apply may borrow a worn weapon only with a non-exotic already on its owner. */
-  localWeaponSwap?: boolean;
+  swapInventory?: ManagerInventory;
 }
 
 const WEAPON_BUCKETS = new Set<number>([BUCKETS.kinetic, BUCKETS.energy, BUCKETS.power]);
@@ -200,8 +200,10 @@ export function planSmartMove(
    */
   const equipReplacement = (c: ManagerCharacter, bucket: number, exoticIncoming = false) => {
     const current = character(c.id).equipped[bucket];
-    const exoticOk = !ctx.localWeaponSwap && !exoticIncoming && !equippedExoticBesides(character(c.id), bucket);
+    const exoticOk = !ctx.swapInventory && !exoticIncoming && !equippedExoticBesides(character(c.id), bucket);
+    const original = ctx.swapInventory?.characters.find(owner => owner.id === c.id)?.inventory[bucket];
     const fits = (i: InventoryItem) =>
+      (!ctx.swapInventory || original?.some(local => local.key === i.key)) &&
       movable(i) && usableBy(i, c) && (exoticOk || i.tierType !== TIER_EXOTIC);
     const better = (a: InventoryItem, b: InventoryItem) => {
       const sameType = (i: InventoryItem) => (i.typeName === current?.typeName ? 1 : 0);
@@ -209,7 +211,7 @@ export function planSmartMove(
       return junk(a) - junk(b) || sameType(b) - sameType(a) || (b.power ?? 0) - (a.power ?? 0);
     };
     let replacement = (character(c.id).inventory[bucket] ?? []).filter(fits).sort(better)[0];
-    if (!replacement && ctx.localWeaponSwap) {
+    if (!replacement && ctx.swapInventory) {
       throw new PlanError(`Equipped on your ${characterName(c)}. Put an unlocked non-exotic spare in that slot first.`);
     }
     if (!replacement) {
