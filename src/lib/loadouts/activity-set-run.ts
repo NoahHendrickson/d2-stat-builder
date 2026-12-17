@@ -38,7 +38,7 @@ import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
 import { stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
-import { canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
+import { canReorderSharedArmor, canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
 import type { SavedLoadout } from "./types";
 
 // Running an activity set: skip slots whose fresh in-game copy already matches on-character
@@ -277,15 +277,15 @@ async function run(
     }
   }
 
-  // Only reorder when every loadout being applied specifies weapons, subclass, and
-  // artifact so reordering never changes what an unset slot inherits.
   const orderStart = Date.now();
+  // Keep the last use of shared armor fixed even if a matched slot is restored later.
+  const sharedArmor = !rotation && canReorderSharedArmor(toApply, current.fashionUnlocks);
   const orderedApply =
-    !rotation && toApply.length > 1 && canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter)
+    !rotation && toApply.length > 1 && (sharedArmor || canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter))
       ? orderSlots(
           toApply.map(item => ({ item, targets: item.compiled.targets, gearIds: item.compiled.gearIds })),
           initialSlotState(current, initialCharacter),
-          lastRunnable ? toApply.findIndex((s) => s.index === lastRunnable!.index) : undefined,
+          sharedArmor || lastRunnable?.kind === "apply" ? toApply.length - 1 : undefined,
         )
       : toApply;
 

@@ -117,6 +117,25 @@ describe("general stat mods", () => {
 describe("mods the loadout doesn't list", () => {
   const clearable = (index: number, current: number): PlanSocket => ({ index, kind: "general", current, empty: EMPTY_GENERAL });
 
+  test("an automatic mod replaces a departing mod in one write on interchangeable sockets", () => {
+    const accepts = new Set([601, 602, EMPTY_HELMET]);
+    const slots = [
+      { ...helmetSlot(), index: 1, empty: EMPTY_HELMET, accepts },
+      { ...helmetSlot(601), index: 2, empty: EMPTY_HELMET, accepts },
+    ];
+    const apply = (sockets: PlanSocket[], placements?: PlanInput["placements"]) => planLoadoutPlugs({
+      pieces: [piece({ instanceId: "p", sockets, energy: { used: 4, capacity: 4 } })],
+      modHashes: [602], plugInfo, placements,
+    });
+    const result = apply(slots);
+    expect(result.plugs.map(p => [p.socketIndex, p.plugItemHash])).toEqual([[2, 602]]);
+    expect(result.assigned.p).toEqual({ 2: 602 });
+    expect(result.placement.p).toEqual({ 2: 602 });
+    expect(apply(slots, { p: { 1: 602 } }).assigned.p).toEqual({ 1: 602 });
+    expect(apply([slots[0], { ...slots[1], disabled: true }]).assigned.p).toEqual({ 1: 602 });
+    expect(apply([slots[0], { ...slots[1], accepts: new Set([602]) }]).assigned.p).toEqual({ 1: 602 });
+  });
+
   test("are cleared first, freeing the energy the loadout's mods need", () => {
     // Two leftover majors (6 of 10 used) leave no room for the loadout's two majors.
     const plan = planLoadoutPlugs({

@@ -129,7 +129,42 @@ export function assignArtifactPerks(
     }
     return out;
   };
-  return place(true) ?? place(false);
+  const kept = place(true);
+  if (kept) return kept;
+
+  const fallback = place(false);
+  // Only a full selection can move freely without changing inherited perks.
+  // Bound the fallback search to the seven sockets on Artifacts 2.0.
+  const wanted = new Set(picks);
+  if (!fallback || sockets.length > 7 || picks.length !== sockets.length || wanted.size !== sockets.length) {
+    return fallback;
+  }
+
+  // Each replacement costs one insert, plus a clear if the old perk moves
+  // elsewhere. Keep the original fallback on ties.
+  let best = fallback;
+  let fewest = planArtifactPlugs(sockets, fallback, current).steps.length;
+  const candidate: Record<number, number> = {};
+  const used = new Set<number>();
+  const search = (position: number, writes: number) => {
+    if (writes >= fewest) return;
+    if (position === sockets.length) {
+      best = { ...candidate };
+      fewest = writes;
+      return;
+    }
+    const { index, options } = sockets[position];
+    const old = current[index];
+    for (const hash of picks) {
+      if (used.has(hash) || !options.includes(hash)) continue;
+      candidate[index] = hash;
+      used.add(hash);
+      search(position + 1, writes + (hash === old ? 0 : wanted.has(old) ? 2 : 1));
+      used.delete(hash);
+    }
+  };
+  search(0, 0);
+  return best;
 }
 
 /** One artifact a character owns. */

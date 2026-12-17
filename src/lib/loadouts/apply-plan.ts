@@ -21,6 +21,7 @@ import { baselineEnergy, clearsLeftover } from "./energy";
 export interface PlanSocket {
   index: number;
   kind: ArmorSocketKind;
+  disabled?: boolean;
   /** Currently socketed plug. */
   current?: number;
   /**
@@ -420,6 +421,22 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
   const placement: Record<string, Record<number, number>> = {};
   for (const st of states.values()) {
     const { instanceId, name } = st.piece;
+    // Swap an automatic assignment with a pending clear on this same piece.
+    // Waiting until placement is complete preserves all pins and energy choices.
+    for (const socket of st.piece.sockets) {
+      const hash = st.plugs.get(socket.index);
+      if (!socket.accepts || socket.disabled || !socket.empty || socket.current !== socket.empty ||
+          !hash || !cost(hash) || !st.taken.has(socket.index) || pinned.get(instanceId)?.taken.has(socket.index)) continue;
+      // plugSetHashes shares a set for all sockets with the same manifest plug set.
+      const outgoing = st.piece.sockets.find(s => !s.disabled && s.kind === socket.kind &&
+        s.accepts === socket.accepts && s.empty === socket.empty && !st.taken.has(s.index) &&
+        clearsLeftover(s.current, s.empty, cost));
+      if (!outgoing) continue;
+      st.taken.set(outgoing.index, st.taken.get(socket.index)!);
+      st.taken.delete(socket.index);
+      st.plugs.set(outgoing.index, hash);
+      st.plugs.set(socket.index, socket.empty);
+    }
     const row: Record<number, number> = (placement[instanceId] = {});
     const changes = diffArmorSockets(
       st.piece.sockets.map((socket) => {

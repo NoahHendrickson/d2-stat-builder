@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { BUCKETS } from "../inventory/buckets";
 import type { ManagerInventory } from "../inventory/build";
 import type { Armory } from "../armory/fetch";
+import { ARMOR_SLOTS } from "../armory/stats";
 import type { Manifest } from "../manifest/load";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
 import type { SetSlotPlan, SlotMatchKind } from "./slot-match";
@@ -59,9 +60,9 @@ vi.mock("./slot-match", () => ({
   planSetSlots: (...args: unknown[]) => planSetSlots(...args),
   offCharacterItem: (...args: unknown[]) => offCharacterItem(...args),
 }));
-vi.mock("./slot-order", () => ({
+vi.mock("./slot-order", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./slot-order")>()),
   canSafelyReorder: (...args: unknown[]) => canSafelyReorder(...args),
-  initialSlotState: () => ({ gearIds: new Set(), live: new Map() }),
   orderSlots: (...args: unknown[]) => orderSlots(...args),
 }));
 vi.mock("./resolve", () => ({ resolveLoadout: () => ({ actionable: true, armor: [], weapons: [] }) }));
@@ -460,6 +461,48 @@ describe("runActivitySet", () => {
   const runArgs = () => ({
     set, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(), forceAll: false,
     refreshArmory: async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }),
+  });
+
+  test("shared armor reuses the current mods first and keeps each destination and final slot", async () => {
+    const actual = await vi.importActual<typeof import("./slot-order")>("./slot-order");
+    orderSlots.mockImplementation(actual.orderSlots);
+    const pieces = ARMOR_SLOTS.map(slot => ({
+      ...lagging.pieces[0], slot, instanceId: slot, characterId: CHAR, location: "equipped" as const,
+    }));
+    const armory = { ...lagging, pieces };
+    const three = { ...set, slots: [...set.slots, { index: 2, loadoutId: "c" }] };
+    const plans = planFor(["apply", "apply", "apply"], three).map((plan, i) => {
+      if (plan.kind === "blocked") throw Error(plan.reason);
+      const plug = [11, 10, 11][i];
+      plan.gear = pieces;
+      plan.compiled.equipArmor = pieces;
+      plan.compiled.gearIds = new Set(pieces.map(p => p.instanceId));
+      plan.compiled.targets.items = pieces.map(({ instanceId }) => ({
+        kind: "armor", itemInstanceId: instanceId, sockets: [{ index: 0, current: 10, plug }],
+      }));
+      plan.saved = { ...plan.saved, modPlacement: Object.fromEntries(pieces.map(p => [p.instanceId, { 0: plug }])) };
+      return plan;
+    });
+    planSetSlots.mockReturnValue(plans);
+    await runActivitySet({ ...runArgs(), set: three, armory,
+      refreshArmory: async () => ({ data: armory, mintedAt: Date.now(), isSuccess: true, error: null }) });
+    expect(orderSlots.mock.calls[0][2]).toBe(2);
+    expect(applySavedLoadout.mock.calls.map(([arg]) => [arg.saved.id, arg.snapshot.loadoutIndex]))
+      .toEqual([["b", 1], ["a", 0], ["c", 2]]);
+
+    const first = plans[0];
+    for (const plan of plans) plan.compiled.targets.items.push({
+      kind: "cosmetic", itemInstanceId: "helmet", sockets: [{ index: 4, current: 90, plug: 91 }],
+    });
+    expect(actual.canReorderSharedArmor(plans)).toBe(false);
+    expect(actual.canReorderSharedArmor(plans, new Set([90, 91]))).toBe(true);
+    for (const plan of plans) plan.compiled.targets.items.pop();
+    expect(actual.canReorderSharedArmor([first, { ...plans[1], saved: loadouts[1] }])).toBe(false);
+    first.compiled.equipArmor = [...pieces.slice(1), { ...pieces[0], instanceId: "other" }];
+    expect(actual.canReorderSharedArmor(plans)).toBe(false);
+    first.compiled.equipArmor = pieces;
+    first.resolved.weapons = [{} as never];
+    expect(actual.canReorderSharedArmor(plans)).toBe(false);
   });
 
   describe("vault rotation", () => {

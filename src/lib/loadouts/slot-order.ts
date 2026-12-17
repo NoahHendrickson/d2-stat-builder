@@ -1,12 +1,13 @@
 // Order the slots an activity set has to apply by replaying real socket state with
 // `planFromLive`: loadouts sharing armor, subclass, or artifact setups run back-to-back,
 // minimizing slow InsertSocketPlugFree calls. Keeps plain slot order whenever replay isn't
-// strictly cheaper, and only reorders when every slot specifies weapons, subclass, and
-// artifact so reordering never changes what an unset slot inherits.
+// strictly cheaper. The caller checks that reordering preserves inherited gear.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
+import { ARMOR_SLOTS } from "../armory/stats";
 import { NO_PROTECTED_PLUGS, planFromLive, socketInactive, type ApplyTargets, type LiveItem, type LiveSocket } from "./apply-targets";
 import type { ResolvedLoadout } from "./resolve";
+import type { SetSlotPlan } from "./slot-match";
 
 /** Relative cost weights (approx. 0.1 s units under busy Bungie: ~2.0 s/plug, ~0.4 s/gear swap). */
 const PLUG_WEIGHT = 20;
@@ -203,11 +204,7 @@ function sameManagedSockets(entries: readonly OrderableSlot<unknown>[]): boolean
   return true;
 }
 
-/**
- * Reordering is only safe when every loadout being applied specifies all 3 weapon slots,
- * a subclass owned by `character`, and an artifact owned by `character` — otherwise
- * snapshots capture whatever unset gear the previous slot left equipped.
- */
+/** Fully specified builds cannot inherit optional gear from the preceding slot. */
 export function canSafelyReorder(
   resolved: readonly ResolvedLoadout[],
   character: ArmoryCharacter,
@@ -222,6 +219,30 @@ export function canSafelyReorder(
     const hasArtifact =
       !!r.artifact && (character.artifacts ?? []).some((a) => a.itemHash === r.artifact!.itemHash);
     return hasArtifact;
+  });
+}
+
+/** When every build leaves weapons, subclass and artifact alone, those stay
+ * constant. Require fixed mod positions so recompiling after each snapshot
+ * cannot change the replayed targets. orderSlots also checks socket coverage. */
+export function canReorderSharedArmor(
+  slots: readonly Exclude<SetSlotPlan, { kind: "blocked" }>[],
+  fashionUnlocks?: Armory["fashionUnlocks"],
+): boolean {
+  if (slots.length < 2) return false;
+  const armor = slots[0].compiled.gearIds;
+  if (armor.size !== ARMOR_SLOTS.length) return false;
+  return slots.every(({ compiled, resolved, saved }) => {
+    if (resolved.weapons.length || resolved.subclass || resolved.artifact ||
+        compiled.equipArmor.length !== armor.size || compiled.equipArmor.some(p => !armor.has(p.instanceId))) return false;
+    return compiled.targets.items.every(target => {
+      // Without unlocks, a shader installed earlier in the run can become protected.
+      if (target.kind === "cosmetic") return !!fashionUnlocks &&
+        target.sockets.every(s => s.protect === undefined && s.current !== undefined);
+      if (target.kind !== "armor") return false;
+      const pins = saved.modPlacement?.[target.itemInstanceId];
+      return target.sockets.every(s => s.current !== undefined && (s.plug === undefined || pins?.[s.index] === s.plug));
+    });
   });
 }
 
