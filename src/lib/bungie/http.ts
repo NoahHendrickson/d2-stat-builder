@@ -38,7 +38,7 @@ export class BungieHttpError extends Error {
  */
 export function createBungieHttp(
   accessToken?: string,
-  observe?: (path: string, ms: number, retry: boolean, code?: number) => void,
+  observe?: (event: { kind: string; ms: number; retry: boolean; code?: number }) => void,
 ): HttpClient {
   // Fail fast with a clear message — every Bungie call flows through here, and without
   // the key Bungie returns opaque errors. (A module-level throw in constants.ts would
@@ -80,7 +80,17 @@ export function createBungieHttp(
           json = undefined;
         }
       } finally {
-        observe?.(url.pathname, Date.now() - start, attempt > 0, json?.ErrorCode);
+        if (observe) {
+          // Only fixed categories leave the client. Paths can contain player and item IDs.
+          const path = url.pathname;
+          const kind = path.includes("/Item/") ? "item"
+            : path.endsWith("/InsertSocketPlugFree/") ? "insert"
+            : path.endsWith("/EquipItems/") ? "equip"
+            : path.endsWith("/TransferItem/") ? "transfer"
+            : path.endsWith("/PullFromPostmaster/") ? "pull"
+            : path.endsWith("/SnapshotLoadout/") ? "snapshot" : "other";
+          observe({ kind, ms: Date.now() - start, retry: attempt > 0, code: json?.ErrorCode });
+        }
       }
 
       // Bungie reports platform errors in the body (ErrorCode ≠ 1 = Success), sometimes

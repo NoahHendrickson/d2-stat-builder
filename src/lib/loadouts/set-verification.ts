@@ -71,7 +71,7 @@ export async function verifySet(
   let slotReads = 0;
   let wearReads = 0;
   const slots = !expected.length ? undefined : rereadInGameSlots(
-    queryClient, characterId, since, data => !differences(data).length, true, () => slotReads++,
+    queryClient, characterId, since, { verification: { matches: data => !differences(data).length, onRead: () => slotReads++ } },
   );
   const verifyWear = async () => {
     if (!final) return true;

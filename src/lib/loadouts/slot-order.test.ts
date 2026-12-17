@@ -71,6 +71,9 @@ describe("orderSlots", () => {
     const entries = [[10, 21, 31], [10, 20, 31], [11, 20, 30], [11, 21, 31]]
       .map((plugs, i) => entry(i, ["helm"], "helm", plugs));
     expect(orderSlots(entries, state, 3)).toEqual([0, 1, 2, 3]);
+    // Greedy would start with the one-insert slot that removes the inactive 10.
+    const greedy = [entries[0], entries[2], entries[3]];
+    expect(orderSlots(greedy, state, 2)).toEqual([0, 2, 3]);
   });
 
   test("avoids introducing a direct swap of two copy-limited mods on one piece", () => {

@@ -12,12 +12,6 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
-    date: "2026-12-17",
-    changes: [
-      "Activity sets can apply faster by making fewer mod changes and checking saved slots sooner after restoring your final loadout.",
-    ],
-  },
-  {
     date: "2026-12-16",
     changes: [
       "Apply in-game keeps matching armor mods and warns when their effects may be inactive instead of skipping the activity set slot.",

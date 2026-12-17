@@ -146,19 +146,6 @@ function applyTiming() {
     energyRereads: 0, readRetries: 0, retryableThrottles: 0,
     requests: {} as Record<string, { count: number; ms: number }>,
   };
-  const observe = (path: string, ms: number, retry: boolean, code?: number) => {
-    const kind = path.includes("/Item/") ? "item"
-      : path.endsWith("/InsertSocketPlugFree/") ? "insert"
-      : path.endsWith("/EquipItems/") ? "equip"
-      : path.endsWith("/TransferItem/") ? "transfer"
-      : path.endsWith("/PullFromPostmaster/") ? "pull"
-      : path.endsWith("/SnapshotLoadout/") ? "snapshot" : "other";
-    const calls = totals.requests[kind] ??= { count: 0, ms: 0 };
-    calls.count++;
-    calls.ms += ms;
-    if (retry) totals.readRetries++;
-    if (code !== undefined && THROTTLE_CODES.has(code)) totals.retryableThrottles++;
-  };
   let started = Date.now();
   let phase: "prepareMs" | "plugsMs" | "snapshotMs" = "prepareMs";
   const mark = (next?: typeof phase) => {
@@ -167,7 +154,7 @@ function applyTiming() {
     started = now;
     if (next) phase = next;
   };
-  return { totals, observe, mark };
+  return { totals, mark };
 }
 
 function streamError(err: unknown): Extract<ApplyStreamEvent, { type: "error" }> {
@@ -217,11 +204,22 @@ export async function POST(request: Request) {
   }
 
   const timing = applyTiming();
-  const http = createBungieHttp(token, timing.observe);
+  const { totals } = timing;
+  const http = createBungieHttp(token, ({ kind, ms, retry, code }) => {
+    const calls = totals.requests[kind] ??= { count: 0, ms: 0 };
+    calls.count++;
+    calls.ms += ms;
+    if (retry) totals.readRetries++;
+    if (code !== undefined && THROTTLE_CODES.has(code)) totals.retryableThrottles++;
+  });
   const membershipType = user.destinyMembershipType;
   const membershipId = user.destinyMembershipId;
   const { characterId, items, targets, spares, applyId, snapshot, known } = body;
   const policy = policyFor(body.policy, !!snapshot);
+  let applyKind: "set" | "save" | "equip" | "outfit" = "outfit";
+  if (body.policy) applyKind = "set";
+  else if (snapshot) applyKind = "save";
+  else if (items.length) applyKind = "equip";
   const confirmedWorn = new Set(body.policy?.worn);
   const reads = { ...targets, items: targets.items.filter(t => {
     const item = known?.[t.itemInstanceId];
@@ -339,7 +337,7 @@ export async function POST(request: Request) {
             plan = p;
             send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace, kept: p.kept });
           },
-          onEnergyReread: () => timing.totals.energyRereads++,
+          onEnergyReread: () => totals.energyRereads++,
           onOutcome: (o) => outcomes.push(o),
           onProgress: (event) => {
             if (event.phase === "start") send({ type: "plug-start", plug: event.plug });
@@ -387,8 +385,8 @@ export async function POST(request: Request) {
         timing.mark();
         logApply({
           outcome,
-          kind: body.policy ? "set" : snapshot ? "save" : items.length ? "equip" : "outfit",
-          timing: timing.totals,
+          kind: applyKind,
+          timing: totals,
           ms: Date.now() - startedAt,
           equip: equipCounts,
           plugs: plan && summarize(targets.items.length, plan, outcomes),

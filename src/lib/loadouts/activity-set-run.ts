@@ -151,6 +151,10 @@ export async function runActivitySet(request: SetRunRequest): Promise<boolean> {
   }
 }
 
+const emptyTiming = {
+  checkMs: 0, stageMs: 0, orderMs: 0, applyMs: 0, relabelMs: 0, restoreMs: 0, verifyMs: 0, slotReads: 0, wearReads: 0,
+};
+
 async function run(
   request: SetRunRequest,
   initialSlots: readonly SetSlotProgress[],
@@ -167,9 +171,8 @@ async function run(
 
   let knownSockets: KnownSockets = new Map();
   const runStart = Date.now();
-  const timing = { checkMs: 0, stageMs: 0, orderMs: 0, applyMs: 0, relabelMs: 0, restoreMs: 0, verifyMs: 0,
-    slotReads: 0, wearReads: 0 };
-  const state: RunState = { timing };
+  const timing = { ...emptyTiming };
+  const state: RunState = {};
   let attemptedWrite = false;
   dismissApplyProgress();
   update({
@@ -214,13 +217,13 @@ async function run(
   const stageSlot = async (slot: RotationSlot) => {
     if (!slot.moves.length) return;
     update({ phase: `Moving gear for slot ${slot.index + 1}…` });
-    const rotationStart = Date.now();
     const room = staging.room.filter(step => step.beforeSlot === slot.index);
     let receipts: KnownSpots | undefined;
     if (room.length) {
       // Refetch the profile behind peekInventory. Only positions can be newer in our
       // receipts. Never substitute an earlier lock or transfer status for this read.
-      const read = await readProfileOnce(refreshArmory);
+      const readStart = Date.now();
+      const read = await readProfileOnce(refreshArmory).finally(() => { timing.stageMs += Date.now() - readStart; });
       if (!read || read.data.incomplete || !Number.isFinite(read.mintedAt) ||
           (read.mintedAt ?? 0) < (check.profile.mintedAt ?? 0)) {
         state.ended ??= "interrupted";
@@ -228,8 +231,9 @@ async function run(
       }
       if (!mintedAfterWrite(read.mintedAt, state.equippedAt, check.inventoryOffset, 1)) receipts = known;
     }
-    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts);
-    timing.stageMs += Date.now() - rotationStart;
+    const rotationStart = Date.now();
+    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts)
+      .finally(() => { timing.stageMs += Date.now() - rotationStart; });
     for (const { item, to } of room) {
       if (to.kind === "vault" && result.spots.get(item.key)?.location === "vault") vaulted.set(item.key, item.name);
     }
@@ -457,7 +461,7 @@ async function run(
       }
     }
     const result = await finishSet({
-      state, last: lastRunnable, check, current, slots, manifest, queryClient, refreshArmory, update,
+      state, timing, last: lastRunnable, check, current, slots, manifest, queryClient, refreshArmory, update,
       attemptedWrite, started, actionGap, policy: setSlotPolicy(finalStage?.gearIds ?? reserved, worn()), knownSockets,
       stagedGear: finalStage?.gearIds,
     });
@@ -488,7 +492,6 @@ async function run(
 }
 
 interface RunState {
-  timing: { restoreMs: number; verifyMs: number; slotReads: number; wearReads: number };
   ended?: "stopped" | "cancelled" | "signed-out" | "interrupted";
   /** Browser time at the last gear action's receipt, independent of later reads. */
   equippedAt?: number;
@@ -496,6 +499,7 @@ interface RunState {
 
 interface FinishRequest extends Pick<SetRunRequest, "queryClient" | "manifest" | "refreshArmory"> {
   state: RunState;
+  timing: typeof emptyTiming;
   last?: RunnableSlot;
   check: Extract<SetCheck, { kind: "checked" }>;
   current: Armory;
@@ -547,12 +551,11 @@ async function restoreLast(
 }
 
 async function finishSet(request: FinishRequest) {
-  const { state, last, check, slots, attemptedWrite, update, queryClient, manifest, started, refreshArmory } = request;
+  const { state, timing, last, check, slots, attemptedWrite, update, queryClient, manifest, started, refreshArmory } = request;
   let lastEquipFailure: string | undefined;
   if (!state.ended && last && last.kind !== "apply") {
     const before = Date.now();
-    lastEquipFailure = await restoreLast(request, last);
-    state.timing.restoreMs = Date.now() - before;
+    lastEquipFailure = await restoreLast(request, last).finally(() => { timing.restoreMs = Date.now() - before; });
   }
   if (state.ended && last && !slots.some(s => s.index === last.index && s.status === "updated")) {
     lastEquipFailure = "Stopped before confirming the final loadout";
@@ -567,10 +570,10 @@ async function finishSet(request: FinishRequest) {
     ? { plan: last, inGame: check.inGame, equippedAt: state.equippedAt, profileMint: check.profile.mintedAt }
     : undefined;
   const verifyStart = Date.now();
-  const report = await verifySet(queryClient, check.character.id, expected, check.profile.data, manifest, started, refreshArmory, final);
-  state.timing.verifyMs = Date.now() - verifyStart;
-  state.timing.slotReads = report.slotReads;
-  state.timing.wearReads = report.wearReads;
+  const report = await verifySet(queryClient, check.character.id, expected, check.profile.data, manifest, started, refreshArmory, final)
+    .finally(() => { timing.verifyMs = Date.now() - verifyStart; });
+  timing.slotReads = report.slotReads;
+  timing.wearReads = report.wearReads;
   if (!report.worn) lastEquipFailure = "Couldn't confirm the final loadout on your character";
   return { lastEquipFailure, verified: !!final, differences: report.differences };
 }
