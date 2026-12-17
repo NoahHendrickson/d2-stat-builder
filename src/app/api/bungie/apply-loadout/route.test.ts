@@ -54,7 +54,7 @@ test("apply timing counts attempts and energy-only reads without logging identif
   expect(JSON.parse(line.slice("[apply-loadout] ".length))).toMatchObject({
     kind: "save", ms: 3200,
     timing: {
-      prepareMs: 800, plugsMs: 1300, snapshotMs: 1100, readRetries: 1, throttles: 1, energyRereads: 1,
+      prepareMs: 800, plugsMs: 1300, snapshotMs: 1100, readRetries: 1, retryableThrottles: 1, energyRereads: 1,
       requests: { item: { count: 3, ms: 300 }, insert: { count: 2, ms: 200 }, snapshot: { count: 1, ms: 100 } },
     },
   });

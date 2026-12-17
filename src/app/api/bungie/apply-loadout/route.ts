@@ -143,7 +143,7 @@ function logApply(line: {
 function applyTiming() {
   const totals = {
     prepareMs: 0, plugsMs: 0, snapshotMs: 0,
-    energyRereads: 0, readRetries: 0, throttles: 0,
+    energyRereads: 0, readRetries: 0, retryableThrottles: 0,
     requests: {} as Record<string, { count: number; ms: number }>,
   };
   const observe = (path: string, ms: number, retry: boolean, code?: number) => {
@@ -157,7 +157,7 @@ function applyTiming() {
     calls.count++;
     calls.ms += ms;
     if (retry) totals.readRetries++;
-    if (code !== undefined && THROTTLE_CODES.has(code)) totals.throttles++;
+    if (code !== undefined && THROTTLE_CODES.has(code)) totals.retryableThrottles++;
   };
   let started = Date.now();
   let phase: "prepareMs" | "plugsMs" | "snapshotMs" = "prepareMs";

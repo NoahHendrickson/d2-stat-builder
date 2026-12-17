@@ -5,7 +5,7 @@
 // artifact so reordering never changes what an unset slot inherits.
 // Pure — runtime imports stay relative so the module runs under vitest.
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
-import { NO_PROTECTED_PLUGS, planFromLive, type ApplyTargets, type LiveItem, type LiveSocket } from "./apply-targets";
+import { NO_PROTECTED_PLUGS, planFromLive, socketInactive, type ApplyTargets, type LiveItem, type LiveSocket } from "./apply-targets";
 import type { ResolvedLoadout } from "./resolve";
 
 /** Relative cost weights (approx. 0.1 s units under busy Bungie: ~2.0 s/plug, ~0.4 s/gear swap). */
@@ -63,8 +63,12 @@ export function initialSlotState(armory: Armory, character: ArmoryCharacter): Sl
     if (p.cosmeticSockets?.shader?.plugHash !== undefined) {
       entries.push([p.cosmeticSockets.shader.index, p.cosmeticSockets.shader.plugHash]);
     }
+    const sockets = sparseSockets(entries);
+    for (const s of p.armorSockets ?? []) {
+      if (s.disabled) sockets[s.index] = { plugHash: s.plugHash, isEnabled: false };
+    }
     live.set(p.instanceId, {
-      sockets: sparseSockets(entries),
+      sockets,
       worn: true,
       ...(p.energy ? { energy: { ...p.energy } } : {}),
     });
@@ -108,8 +112,14 @@ function applyStepCost(
     totals.plugs += plan.plugs.length;
     totals.swaps += swaps;
     // Moving a perk can clear it from a socket the slot otherwise inherits.
-    if (plan.fromSnapshot.length || plan.kept.length || plan.overEnergy.length ||
-        plan.plugs.some(p => p.kind === "artifact" && p.clear)) totals.uncertain = true;
+    // A mod already in another socket can hit a copy limit or be refitted
+    // elsewhere by the next slot's compiler. Check before replaying any clears.
+    if (plan.kept.length || plan.overEnergy.length || plan.plugs.some(p =>
+      (p.kind === "artifact" && p.clear) ||
+      (p.kind === "armor" && !p.clear && state.live.get(p.itemInstanceId)?.sockets.some(
+        (socket, index) => index !== p.socketIndex && socket.plugHash === p.plugItemHash,
+      ))
+    )) totals.uncertain = true;
   }
   if (mutate) {
     for (const plug of plan.plugs) {
@@ -166,7 +176,8 @@ function improveOrder<T>(entries: readonly OrderableSlot<T>[], order: number[], 
   const live = new Map<string, LiveItem>();
   for (const id of lastUse.keys()) {
     const item = initial.live.get(id);
-    if (!item) return order;
+    // A matching inactive mod may stay installed but fail if removed and reinserted.
+    if (!item || item.sockets.some(socketInactive)) return order;
     live.set(id, item);
   }
   const score = (trial: number[]) => {
