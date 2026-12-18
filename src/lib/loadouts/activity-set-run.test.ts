@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { BUCKETS } from "../inventory/buckets";
 import type { ManagerInventory } from "../inventory/build";
 import type { Armory } from "../armory/fetch";
+import { ARMOR_SLOTS } from "../armory/stats";
 import type { Manifest } from "../manifest/load";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
 import type { SetSlotPlan, SlotMatchKind } from "./slot-match";
@@ -21,7 +22,6 @@ const handleSessionExpired = vi.fn();
 const planSetSlots = vi.fn<(...args: unknown[]) => SetSlotPlan[]>();
 const offCharacterItem = vi.fn();
 const orderSlots = vi.fn();
-const canSafelyReorder = vi.fn();
 const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
 
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
@@ -59,9 +59,8 @@ vi.mock("./slot-match", () => ({
   planSetSlots: (...args: unknown[]) => planSetSlots(...args),
   offCharacterItem: (...args: unknown[]) => offCharacterItem(...args),
 }));
-vi.mock("./slot-order", () => ({
-  canSafelyReorder: (...args: unknown[]) => canSafelyReorder(...args),
-  initialSlotState: () => ({ gearIds: new Set(), live: new Map() }),
+vi.mock("./slot-order", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./slot-order")>()),
   orderSlots: (...args: unknown[]) => orderSlots(...args),
 }));
 vi.mock("./resolve", () => ({ resolveLoadout: () => ({ actionable: true, armor: [], weapons: [] }) }));
@@ -140,7 +139,6 @@ describe("runActivitySet", () => {
     planSetSlots.mockReset();
     offCharacterItem.mockReset();
     orderSlots.mockReset();
-    canSafelyReorder.mockReset();
     toastMock.success.mockReset();
     toastMock.warning.mockReset();
     toastMock.error.mockReset();
@@ -152,7 +150,6 @@ describe("runActivitySet", () => {
     isSlotsFreshForSkip.mockReturnValue(true);
     holdSlotsSettling.mockReturnValue(vi.fn());
     offCharacterItem.mockReturnValue(undefined);
-    canSafelyReorder.mockReturnValue(false);
     orderSlots.mockImplementation((entries: { item: unknown }[]) => entries.map((e) => e.item));
     planSetSlots.mockImplementation((arg: unknown) => {
       const { set: s } = arg as { set: ActivitySet };
@@ -462,6 +459,34 @@ describe("runActivitySet", () => {
     refreshArmory: async () => ({ data: lagging, mintedAt: Date.now(), isSuccess: true, error: null }),
   });
 
+  test("shared armor reuses the current mods first and keeps each destination and final slot", async () => {
+    const actual = await vi.importActual<typeof import("./slot-order")>("./slot-order");
+    orderSlots.mockImplementation(actual.orderSlots);
+    const pieces = ARMOR_SLOTS.map(slot => ({
+      ...lagging.pieces[0], slot, instanceId: slot, characterId: CHAR, location: "equipped" as const,
+    }));
+    const armory = { ...lagging, pieces };
+    const three = { ...set, slots: [...set.slots, { index: 2, loadoutId: "c" }] };
+    const plans = planFor(["apply", "apply", "apply"], three).map((plan, i) => {
+      if (plan.kind === "blocked") throw Error(plan.reason);
+      const plug = [11, 10, 11][i];
+      plan.gear = pieces;
+      plan.compiled.equipArmor = pieces;
+      plan.compiled.gearIds = new Set(pieces.map(p => p.instanceId));
+      plan.compiled.targets.items = pieces.map(({ instanceId }) => ({
+        kind: "armor", itemInstanceId: instanceId, sockets: [{ index: 0, current: 10, plug }],
+      }));
+      plan.saved = { ...plan.saved, modPlacement: Object.fromEntries(pieces.map(p => [p.instanceId, { 0: plug }])) };
+      return plan;
+    });
+    planSetSlots.mockReturnValue(plans);
+    await runActivitySet({ ...runArgs(), set: three, armory,
+      refreshArmory: async () => ({ data: armory, mintedAt: Date.now(), isSuccess: true, error: null }) });
+    expect(orderSlots.mock.calls[0][2]).toBe(2);
+    expect(applySavedLoadout.mock.calls.map(([arg]) => [arg.saved.id, arg.snapshot.loadoutIndex]))
+      .toEqual([["b", 1], ["a", 0], ["c", 2]]);
+  });
+
   describe("vault rotation", () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
@@ -501,7 +526,6 @@ describe("runActivitySet", () => {
 
     test("waits for successful snapshots, moves the finished copy, then equips the matched final", async () => {
       const { args, moves } = crowded();
-      canSafelyReorder.mockReturnValue(true);
       await runActivitySet({ ...args, preview: await checkActivitySet(args) });
       expect(orderSlots).not.toHaveBeenCalled();
       expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);

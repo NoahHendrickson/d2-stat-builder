@@ -91,10 +91,13 @@ export function artifactPerkColumns(sockets: readonly ArtifactPerkSocket[]): num
   return columns;
 }
 
+const MAX_SEARCH_SOCKETS = 7;
+
 /**
  * Put each picked perk in a socket that takes it, or null when they can't all fit (too
  * many from a later column). Perks already in a socket that takes them stay put when
- * that still leaves room for the rest, so applying moves as little as possible.
+ * that leaves room for the rest. Otherwise minimize writes for full selections
+ * on the seven-socket artifact. Partial selections inherit untouched sockets.
  *
  * The pools nest (a later socket takes everything an earlier one does), so placing the
  * most constrained perk first, into the narrowest free socket, always finds a fit when
@@ -129,7 +132,40 @@ export function assignArtifactPerks(
     }
     return out;
   };
-  return place(true) ?? place(false);
+  const kept = place(true);
+  if (kept) return kept;
+
+  const fallback = place(false);
+  if (!fallback || sockets.length > MAX_SEARCH_SOCKETS || picks.length !== sockets.length ||
+      new Set(picks).size !== sockets.length) return fallback;
+  return fewestWrites(sockets, picks, current, fallback);
+}
+
+function fewestWrites(
+  sockets: readonly ArtifactPerkSocket[], picks: readonly number[],
+  current: Readonly<Record<number, number>>, fallback: Record<number, number>,
+) {
+  let best = fallback;
+  let fewest = planArtifactPlugs(sockets, best, current).steps.length;
+  const candidate: Record<number, number> = {};
+  const search = (position: number, remaining: readonly number[]) => {
+    if (!remaining.length) {
+      const writes = planArtifactPlugs(sockets, candidate, current).steps.length;
+      if (writes < fewest) {
+        best = { ...candidate };
+        fewest = writes;
+      }
+      return;
+    }
+    const { index, options } = sockets[position];
+    for (const hash of remaining) {
+      if (!options.includes(hash)) continue;
+      candidate[index] = hash;
+      search(position + 1, remaining.filter(h => h !== hash));
+    }
+  };
+  search(0, picks);
+  return best;
 }
 
 /** One artifact a character owns. */

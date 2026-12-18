@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Armory, ArmoryCharacter } from "../armory/fetch";
 import type { ApplyTargets, LiveItem } from "./apply-targets";
 import type { ResolvedLoadout } from "./resolve";
-import { canSafelyReorder, initialSlotState, orderSlots, type OrderableSlot, type SlotReplayState } from "./slot-order";
+import { reorderPolicy, canSafelyReorder, initialSlotState, orderSlots, type OrderableSlot, type SlotReplayState } from "./slot-order";
 
 function armorTargetsFor(itemId: string, plugs: number[]): ApplyTargets {
   return {
@@ -171,6 +171,24 @@ describe("canSafelyReorder", () => {
       subclass: { itemHash: 100 },
       artifact: { itemHash: 200 },
     }) as unknown as ResolvedLoadout;
+
+  test.each([
+    ["fixed mods", true], ["missing pin", false], ["different armor", false], ["weapon", false],
+    ["unknown unlocks", false], ["known unlocks", true], ["rotation", false],
+  ] as const)("shared armor policy with %s", (reason, allowed) => {
+    const resolved = { ...full(), weapons: [], subclass: undefined, artifact: undefined };
+    const gear = ["a", "b", "c", "d", "e"];
+    const slot = { ...entry(0, gear, "a", [10]), resolved, pins: { a: { 0: 10 } } };
+    slot.targets.items[0] = { kind: "armor", itemInstanceId: "a", sockets: [{ index: 0, current: 9, plug: 10 }] };
+    if (reason.endsWith("unlocks")) slot.targets.items.push({
+      kind: "cosmetic", itemInstanceId: "a", sockets: [{ index: 4, current: 90, plug: 91 }],
+    });
+    const other = { ...slot, pins: reason === "missing pin" ? undefined : slot.pins,
+      gearIds: new Set(reason === "different armor" ? [...gear.slice(1), "f"] : gear),
+      resolved: reason === "weapon" ? { ...resolved, weapons: full().weapons } : resolved };
+    expect(!!reorderPolicy([slot, other], character, { rotation: reason === "rotation", applyLast: false,
+      fashionUnlocks: reason === "known unlocks" ? new Set([90, 91]) : undefined })).toBe(allowed);
+  });
 
   test("allows reordering only when every loadout specifies all 3 weapons, subclass, and artifact", () => {
     expect(canSafelyReorder([full(), full()], character)).toBe(true);

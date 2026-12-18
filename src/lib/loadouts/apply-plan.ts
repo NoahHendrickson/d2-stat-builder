@@ -21,6 +21,9 @@ import { baselineEnergy, clearsLeftover } from "./energy";
 export interface PlanSocket {
   index: number;
   kind: ArmorSocketKind;
+  plugSetHash?: number;
+  /** Auto-placement can only keep an inactive mod. Preserve explicit pins for slot comparison and verification. */
+  disabled?: boolean;
   /** Currently socketed plug. */
   current?: number;
   /**
@@ -189,7 +192,7 @@ function reseatMods(
     const seen = new Set<string>();
     for (const seat of seats.sort((a, b) => rank(a) - rank(b) || freeEnergy(b.st) - freeEnergy(a.st))) {
       const { st, socket } = seat;
-      const key = [st.piece.instanceId, socket.current, ...rest.map(m => socket.accepts?.has(m.hash) ?? true)].join("/");
+      const key = [st.piece.instanceId, socket.current, socket.disabled, ...rest.map(m => socket.accepts?.has(m.hash) ?? true)].join("/");
       if (seen.has(key)) continue;
       seen.add(key);
       seatMod(seat, entry);
@@ -233,6 +236,8 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
   /** Can `hash` go into this socket now (kind, plug set, tuning roll, energy)? */
   const fits = (st: PieceState, socket: PlanSocket, hash: number, info: PlugInfo) => {
     if (st.taken.has(socket.index)) return false;
+    if (socket.disabled && socket.current !== hash &&
+        input.placements?.[st.piece.instanceId]?.[socket.index] !== hash) return false;
     if (socket.kind !== info.kind) return false;
     if (socket.accepts && !socket.accepts.has(hash)) return false;
     if (info.kind === "tuning" && info.tunedPlus !== undefined) {
@@ -410,6 +415,25 @@ export function planLoadoutPlugs(input: PlanInput): ApplyPlan {
       states = solution;
       skipped.length = before.skipped;
       unplaced.length = before.unplaced;
+    }
+  }
+
+  // Pass 5: only replace an outgoing mod once we know its socket stays unused.
+  // Swapping earlier can force a later mod to spend an extra write freeing energy.
+  for (const [id, st] of states) {
+    for (const socket of st.piece.sockets) {
+      const { index, plugSetHash, empty } = socket;
+      if (!plugSetHash || !empty || socket.current !== empty || pinned.get(id)?.taken.has(index)) continue;
+      const hash = st.plugs.get(index);
+      const label = st.taken.get(index);
+      if (!label || !hash || !cost(hash)) continue;
+      const outgoing = st.piece.sockets.find(s => s.plugSetHash === plugSetHash && s.kind === socket.kind &&
+        s.empty === empty && !s.disabled && !st.taken.has(s.index) && unfilled(s) !== s.current);
+      if (!outgoing) continue;
+      st.taken.set(outgoing.index, label);
+      st.taken.delete(index);
+      st.plugs.set(outgoing.index, hash);
+      st.plugs.set(index, empty);
     }
   }
 

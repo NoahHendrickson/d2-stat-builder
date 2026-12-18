@@ -84,6 +84,21 @@ test("perks already in a socket that takes them stay, unless that blocks the res
   expect(assignArtifactPerks(sockets, [1, 7, 8], { 5: 1 })).toEqual({ 0: 1, 5: 7, 6: 8 });
 });
 
+test("making room for one wide perk moves only the perk blocking it", () => {
+  const current = [2, 1, 6, 3, 4, 7, 5];
+  const picks = [1, 2, 4, 5, 3, 9, 7];
+  const target = assignArtifactPerks(sockets, picks, current)!;
+  expect(Object.values(target)).toEqual([2, 1, 5, 3, 4, 7, 9]);
+  expect(planArtifactPlugs(sockets, target, current).steps).toHaveLength(3);
+  expect(assignArtifactPerks(sockets, picks, target)).toEqual(target);
+});
+
+test("leaves the original assignment on ties and for partial perk lists", () => {
+  const picks = [2, 1, 4, 5, 6, 7, 8];
+  expect(Object.values(assignArtifactPerks(sockets, picks, { 5: 1, 6: 8 })!)).toEqual(picks);
+  expect(assignArtifactPerks(sockets, [1, 7, 8], { 5: 1, 6: 7 })).toEqual({ 0: 1, 5: 7, 6: 8 });
+});
+
 test("plan empties sockets whose perk moves, then inserts", () => {
   const plan = planArtifactPlugs(sockets, { 0: 1, 5: 7, 6: 8 }, { 5: 1, 6: 8, 2: 4 });
   expect(plan.steps).toEqual([

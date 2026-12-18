@@ -38,7 +38,7 @@ import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
 import { stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
-import { canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
+import { initialSlotState, orderSlots, reorderPolicy } from "./slot-order";
 import type { SavedLoadout } from "./types";
 
 // Running an activity set: skip slots whose fresh in-game copy already matches on-character
@@ -277,17 +277,17 @@ async function run(
     }
   }
 
-  // Only reorder when every loadout being applied specifies weapons, subclass, and
-  // artifact so reordering never changes what an unset slot inherits.
   const orderStart = Date.now();
-  const orderedApply =
-    !rotation && toApply.length > 1 && canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter)
-      ? orderSlots(
-          toApply.map(item => ({ item, targets: item.compiled.targets, gearIds: item.compiled.gearIds })),
-          initialSlotState(current, initialCharacter),
-          lastRunnable ? toApply.findIndex((s) => s.index === lastRunnable!.index) : undefined,
-        )
-      : toApply;
+  const entries = toApply.map(item => ({
+    item, targets: item.compiled.targets, gearIds: item.compiled.gearIds,
+    resolved: item.resolved, pins: item.saved.modPlacement,
+  }));
+  const policy = reorderPolicy(entries, initialCharacter, {
+    rotation: !!rotation, applyLast: lastRunnable?.kind === "apply", fashionUnlocks: current.fashionUnlocks,
+  });
+  const orderedApply = policy
+    ? orderSlots(entries, initialSlotState(current, initialCharacter), policy.pinEndIndex)
+    : toApply;
 
   timing.orderMs = Date.now() - orderStart;
   const workTotal = toRelabel.length + orderedApply.length;
