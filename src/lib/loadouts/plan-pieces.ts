@@ -11,6 +11,7 @@ export function planPiecesFromArmor(pieces: ArmorPiece[], manifest: Manifest): P
     sockets: (p.armorSockets ?? []).map((s) => ({
       index: s.index,
       kind: s.kind,
+      plugSetHash: s.plugSetHash,
       ...(s.disabled ? { disabled: true } : {}),
       current: s.plugHash,
       empty: s.emptyPlugHash,

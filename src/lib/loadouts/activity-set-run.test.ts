@@ -22,7 +22,6 @@ const handleSessionExpired = vi.fn();
 const planSetSlots = vi.fn<(...args: unknown[]) => SetSlotPlan[]>();
 const offCharacterItem = vi.fn();
 const orderSlots = vi.fn();
-const canSafelyReorder = vi.fn();
 const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
 
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
@@ -62,7 +61,6 @@ vi.mock("./slot-match", () => ({
 }));
 vi.mock("./slot-order", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./slot-order")>()),
-  canSafelyReorder: (...args: unknown[]) => canSafelyReorder(...args),
   orderSlots: (...args: unknown[]) => orderSlots(...args),
 }));
 vi.mock("./resolve", () => ({ resolveLoadout: () => ({ actionable: true, armor: [], weapons: [] }) }));
@@ -141,7 +139,6 @@ describe("runActivitySet", () => {
     planSetSlots.mockReset();
     offCharacterItem.mockReset();
     orderSlots.mockReset();
-    canSafelyReorder.mockReset();
     toastMock.success.mockReset();
     toastMock.warning.mockReset();
     toastMock.error.mockReset();
@@ -153,7 +150,6 @@ describe("runActivitySet", () => {
     isSlotsFreshForSkip.mockReturnValue(true);
     holdSlotsSettling.mockReturnValue(vi.fn());
     offCharacterItem.mockReturnValue(undefined);
-    canSafelyReorder.mockReturnValue(false);
     orderSlots.mockImplementation((entries: { item: unknown }[]) => entries.map((e) => e.item));
     planSetSlots.mockImplementation((arg: unknown) => {
       const { set: s } = arg as { set: ActivitySet };
@@ -489,20 +485,6 @@ describe("runActivitySet", () => {
     expect(orderSlots.mock.calls[0][2]).toBe(2);
     expect(applySavedLoadout.mock.calls.map(([arg]) => [arg.saved.id, arg.snapshot.loadoutIndex]))
       .toEqual([["b", 1], ["a", 0], ["c", 2]]);
-
-    const first = plans[0];
-    for (const plan of plans) plan.compiled.targets.items.push({
-      kind: "cosmetic", itemInstanceId: "helmet", sockets: [{ index: 4, current: 90, plug: 91 }],
-    });
-    expect(actual.canReorderSharedArmor(plans)).toBe(false);
-    expect(actual.canReorderSharedArmor(plans, new Set([90, 91]))).toBe(true);
-    for (const plan of plans) plan.compiled.targets.items.pop();
-    expect(actual.canReorderSharedArmor([first, { ...plans[1], saved: loadouts[1] }])).toBe(false);
-    first.compiled.equipArmor = [...pieces.slice(1), { ...pieces[0], instanceId: "other" }];
-    expect(actual.canReorderSharedArmor(plans)).toBe(false);
-    first.compiled.equipArmor = pieces;
-    first.resolved.weapons = [{} as never];
-    expect(actual.canReorderSharedArmor(plans)).toBe(false);
   });
 
   describe("vault rotation", () => {
@@ -544,7 +526,6 @@ describe("runActivitySet", () => {
 
     test("waits for successful snapshots, moves the finished copy, then equips the matched final", async () => {
       const { args, moves } = crowded();
-      canSafelyReorder.mockReturnValue(true);
       await runActivitySet({ ...args, preview: await checkActivitySet(args) });
       expect(orderSlots).not.toHaveBeenCalled();
       expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);

@@ -91,10 +91,13 @@ export function artifactPerkColumns(sockets: readonly ArtifactPerkSocket[]): num
   return columns;
 }
 
+const MAX_SEARCH_SOCKETS = 7;
+
 /**
  * Put each picked perk in a socket that takes it, or null when they can't all fit (too
  * many from a later column). Perks already in a socket that takes them stay put when
- * that still leaves room for the rest, so applying moves as little as possible.
+ * that leaves room for the rest. Otherwise minimize writes for full selections
+ * on the seven-socket artifact. Partial selections inherit untouched sockets.
  *
  * The pools nest (a later socket takes everything an earlier one does), so placing the
  * most constrained perk first, into the narrowest free socket, always finds a fit when
@@ -133,37 +136,35 @@ export function assignArtifactPerks(
   if (kept) return kept;
 
   const fallback = place(false);
-  // Only a full selection can move freely without changing inherited perks.
-  // Bound the fallback search to the seven sockets on Artifacts 2.0.
-  const wanted = new Set(picks);
-  if (!fallback || sockets.length > 7 || picks.length !== sockets.length || wanted.size !== sockets.length) {
-    return fallback;
-  }
+  if (!fallback || sockets.length > MAX_SEARCH_SOCKETS || picks.length !== sockets.length ||
+      new Set(picks).size !== sockets.length) return fallback;
+  return fewestWrites(sockets, picks, current, fallback);
+}
 
-  // Each replacement costs one insert, plus a clear if the old perk moves
-  // elsewhere. Keep the original fallback on ties.
+function fewestWrites(
+  sockets: readonly ArtifactPerkSocket[], picks: readonly number[],
+  current: Readonly<Record<number, number>>, fallback: Record<number, number>,
+) {
   let best = fallback;
-  let fewest = planArtifactPlugs(sockets, fallback, current).steps.length;
+  let fewest = planArtifactPlugs(sockets, best, current).steps.length;
   const candidate: Record<number, number> = {};
-  const used = new Set<number>();
-  const search = (position: number, writes: number) => {
-    if (writes >= fewest) return;
-    if (position === sockets.length) {
-      best = { ...candidate };
-      fewest = writes;
+  const search = (position: number, remaining: readonly number[]) => {
+    if (!remaining.length) {
+      const writes = planArtifactPlugs(sockets, candidate, current).steps.length;
+      if (writes < fewest) {
+        best = { ...candidate };
+        fewest = writes;
+      }
       return;
     }
     const { index, options } = sockets[position];
-    const old = current[index];
-    for (const hash of picks) {
-      if (used.has(hash) || !options.includes(hash)) continue;
+    for (const hash of remaining) {
+      if (!options.includes(hash)) continue;
       candidate[index] = hash;
-      used.add(hash);
-      search(position + 1, writes + (hash === old ? 0 : wanted.has(old) ? 2 : 1));
-      used.delete(hash);
+      search(position + 1, remaining.filter(h => h !== hash));
     }
   };
-  search(0, 0);
+  search(0, picks);
   return best;
 }
 

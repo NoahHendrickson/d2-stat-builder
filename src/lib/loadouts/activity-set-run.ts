@@ -38,7 +38,7 @@ import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
 import { stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
-import { canReorderSharedArmor, canSafelyReorder, initialSlotState, orderSlots } from "./slot-order";
+import { initialSlotState, orderSlots, reorderPolicy } from "./slot-order";
 import type { SavedLoadout } from "./types";
 
 // Running an activity set: skip slots whose fresh in-game copy already matches on-character
@@ -278,16 +278,16 @@ async function run(
   }
 
   const orderStart = Date.now();
-  // Keep the last use of shared armor fixed even if a matched slot is restored later.
-  const sharedArmor = !rotation && canReorderSharedArmor(toApply, current.fashionUnlocks);
-  const orderedApply =
-    !rotation && toApply.length > 1 && (sharedArmor || canSafelyReorder(toApply.map((s) => s.resolved), initialCharacter))
-      ? orderSlots(
-          toApply.map(item => ({ item, targets: item.compiled.targets, gearIds: item.compiled.gearIds })),
-          initialSlotState(current, initialCharacter),
-          sharedArmor || lastRunnable?.kind === "apply" ? toApply.length - 1 : undefined,
-        )
-      : toApply;
+  const entries = toApply.map(item => ({
+    item, targets: item.compiled.targets, gearIds: item.compiled.gearIds,
+    resolved: item.resolved, pins: item.saved.modPlacement,
+  }));
+  const policy = reorderPolicy(entries, initialCharacter, {
+    rotation: !!rotation, applyLast: lastRunnable?.kind === "apply", fashionUnlocks: current.fashionUnlocks,
+  });
+  const orderedApply = policy
+    ? orderSlots(entries, initialSlotState(current, initialCharacter), policy.pinEndIndex)
+    : toApply;
 
   timing.orderMs = Date.now() - orderStart;
   const workTotal = toRelabel.length + orderedApply.length;

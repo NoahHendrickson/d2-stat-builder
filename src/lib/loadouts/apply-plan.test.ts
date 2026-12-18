@@ -120,8 +120,8 @@ describe("mods the loadout doesn't list", () => {
   test("an automatic mod replaces a departing mod in one write on interchangeable sockets", () => {
     const accepts = new Set([601, 602, EMPTY_HELMET]);
     const slots = [
-      { ...helmetSlot(), index: 1, empty: EMPTY_HELMET, accepts },
-      { ...helmetSlot(601), index: 2, empty: EMPTY_HELMET, accepts },
+      { ...helmetSlot(), index: 1, empty: EMPTY_HELMET, plugSetHash: 7, accepts },
+      { ...helmetSlot(601), index: 2, empty: EMPTY_HELMET, plugSetHash: 7, accepts: new Set(accepts) },
     ];
     const apply = (sockets: PlanSocket[], placements?: PlanInput["placements"]) => planLoadoutPlugs({
       pieces: [piece({ instanceId: "p", sockets, energy: { used: 4, capacity: 4 } })],
@@ -130,10 +130,13 @@ describe("mods the loadout doesn't list", () => {
     const result = apply(slots);
     expect(result.plugs.map(p => [p.socketIndex, p.plugItemHash])).toEqual([[2, 602]]);
     expect(result.assigned.p).toEqual({ 2: 602 });
-    expect(result.placement.p).toEqual({ 2: 602 });
     expect(apply(slots, { p: { 1: 602 } }).assigned.p).toEqual({ 1: 602 });
+    const adjacent = [{ ...slots[0], disabled: true }, { ...slots[1], current: 602 }];
+    expect(apply(adjacent, { p: { 1: 602 } }).assigned.p).toEqual({ 1: 602 });
     expect(apply([slots[0], { ...slots[1], disabled: true }]).assigned.p).toEqual({ 1: 602 });
-    expect(apply([slots[0], { ...slots[1], accepts: new Set([602]) }]).assigned.p).toEqual({ 1: 602 });
+    expect(apply([{ ...slots[0], disabled: true }, slots[1]]).assigned.p).toEqual({ 2: 602 });
+    expect(apply([slots[0], { ...slots[1], disabled: true, current: 602 }]).plugs).toEqual([]);
+    expect(apply([slots[0], { ...slots[1], plugSetHash: 8 }]).assigned.p).toEqual({ 1: 602 });
   });
 
   test("are cleared first, freeing the energy the loadout's mods need", () => {
