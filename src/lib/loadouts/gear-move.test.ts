@@ -226,7 +226,7 @@ test("a failed second hop can fill the vault and prevent the next swap", async (
   ]);
 });
 
-test.each(["refused", "lost", "incomplete"])("rechecks space and locks before another swap (%s)", async result => {
+test.each(["refused", "lost", "incomplete", "stale"])("rechecks space and locks before another swap (%s)", async result => {
   const carried = Array.from({ length: 8 }, (_, i) => gun(String(i)));
   inventory.characters[0].inventory[BUCKETS.kinetic] = carried;
   titan();
@@ -235,6 +235,7 @@ test.each(["refused", "lost", "incomplete"])("rechecks space and locks before an
     lockOps.set([{ id: 1, instanceId: "loose", locked: true, status: "pending", at: Date.now() }]);
     if (result === "refused") return { ok: false, error: "Refused" };
     refreshArmory.mockImplementationOnce(async () => {
+      if (result === "stale") return { data: {}, mintedAt: Date.now() - 500, isSuccess: true };
       inventory = applyMoves(inventory, [{ itemKey: "a", to: { kind: "character", characterId: "H" } }]);
       return { data: { incomplete: result === "incomplete" }, mintedAt: Date.now(), isSuccess: true };
     });

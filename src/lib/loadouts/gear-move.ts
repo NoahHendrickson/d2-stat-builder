@@ -2,7 +2,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import type { ArmoryCharacter } from "@/lib/armory/fetch";
-import { rereadProfile } from "@/lib/armory/fresh-armory";
+import { rereadProfile, rereadProfileResult } from "@/lib/armory/fresh-armory";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { vaultedNote } from "@/lib/bungie/equip-client";
@@ -56,9 +56,10 @@ async function run(
   update: (patch: Partial<GearMoveJob>) => void,
 ): Promise<void> {
   const attempted = new Set<string>();
-  const plan = async (original?: ReadonlyMap<string, string>) => {
-    const profile = await rereadProfile(refreshArmory, original ? Date.now() : 0);
-    if (!profile || profile.incomplete) return;
+  const plan = async (original?: ReadonlyMap<string, string>, since = 0) => {
+    const profile = await rereadProfileResult(refreshArmory, since);
+    if (!profile || profile.data.incomplete) return;
+    if (since && (!profile.mintedAt || profile.mintedAt < since)) return;
     settleMoves(queryClient);
     const account = gearInventory(queryClient, original);
     if (!account) return;
@@ -118,7 +119,7 @@ async function run(
     madeRoom.push(...room);
     if (!outcome.ok) {
       // A lost response or full slot can invalidate the space needed for the next swap.
-      const current = "reauth" in outcome && outcome.reauth ? undefined : await plan(account.context.replacements);
+      const current = "reauth" in outcome && outcome.reauth ? undefined : await plan(account.context.replacements, error ? 0 : Date.now());
       if (current?.membershipId === membershipId) {
         pending = current;
         const place = locate(current.inventory, item.key)?.place;
