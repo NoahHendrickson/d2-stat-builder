@@ -176,6 +176,25 @@ describe("activity set snapshot verification", () => {
       message: expect.stringMatching(/during an activity.*Couldn't restore the original mod/) } }]);
   });
 
+  test("a throttled move still ends the slot's mods when the mod can't go back", async () => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } });
+    const answer = insertSocketPlugFree.getMockImplementation()!;
+    const codes = [1676, undefined, 1672, 1672, 1672, 1676];
+    insertSocketPlugFree.mockImplementation(async (...args: unknown[]) => {
+      const code = codes.shift();
+      if (code) throw new BungieHttpError(500, "raw", code);
+      return answer(...args);
+    });
+    const pending = applyPlugTargets({ ...request, targets: { costs: { [MINOR_SUPER]: 1 }, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [
+        { index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD }, { index: 0, plug: MINOR_SUPER, empty: E_GEN },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).outcomes).toMatchObject([{ recoveryFailed: true, result: { plugItemHash: 80, code: 1672, blocked: true } }]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(6);
+  });
+
   test("an ambiguous first insert invalidates earlier confirmation", async () => {
     const item = { sockets: [MINOR_SUPER, SUPER_FONT, E_HEAD].map(plugHash => ({ plugHash })), energy: { used: 4, capacity: 10 } };
     insertSocketPlugFree.mockRejectedValue(new Error("lost response"));
