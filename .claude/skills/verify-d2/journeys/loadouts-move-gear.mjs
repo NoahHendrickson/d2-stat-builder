@@ -46,7 +46,7 @@ export default async function ({ page, app, stub, step, shot, expect }) {
   const [incoming, carried, , titanWorn] = slots[1].items;
   const second = slots[2].items[0];
 
-  await step("lo-move-gear: an in-game loadout's gear moves without equipping", async () => {
+  await step("lo-move-gear: moving a slot swaps a weapon only on its original character", async () => {
     await app.open("/loadouts");
     await page.click({ role: "tab", name: "In-game" });
     await page.click({ role: "radio", name: "Slot 2, Dungeon" });
@@ -56,13 +56,15 @@ export default async function ({ page, app, stub, step, shot, expect }) {
     await page.click(move);
     await page.waitForText(/Partially moved Dungeon gear/, { timeout: 30000 });
     const sent = moves();
-    expect(sent.length === 2 && sent[0].to.kind === "vault", `a spare made room first (${JSON.stringify(sent.map((m) => m.to))})`);
+    expect(sent.length === 5 && sent[0].to.kind === "vault", `a spare made room first (${JSON.stringify(sent.map((m) => m.to))})`);
     expect(sent[0].itemId !== carried.itemInstanceId, "the spare isn't part of the loadout");
     expect(sent[1].itemId === incoming.itemInstanceId && sent[1].to.characterId === "c1", "then the missing weapon moved");
-    expect(sent.every((m) => !m.to.equip), "nothing was equipped");
-    expect(!sent.some((m) => m.itemId === titanWorn.itemInstanceId), "what the Titan wears stayed");
-    await page.waitForText(/Equipped on your Titan: /);
-    await page.waitForText(/No longer in your inventory: 1 item/);
+    const swaps = sent.filter(m => m.to.equip);
+    expect(swaps.length === 1 && swaps[0].to.characterId === sent[1].from.characterId, "only the Titan equipped a spare");
+    expect(sent[3].to.kind === "vault" && sent[3].itemId !== carried.itemInstanceId, "a second spare made room");
+    expect(sent[4].itemId === titanWorn.itemInstanceId && sent[4].to.characterId === "c1", "the worn weapon followed");
+    await page.waitForText(/Your Titan equipped .* in place of/);
+    await page.waitForText(/1 item — No longer in your inventory/);
     await page.waitForText(/Sent to the vault to make room: /);
     await shot("slot-moved");
     await ready();
@@ -80,7 +82,7 @@ export default async function ({ page, app, stub, step, shot, expect }) {
     await shot("set");
     const before = moves().length;
     await page.click(move);
-    await page.waitForText(/Partially moved Trials gear/, { timeout: 30000 });
+    await page.waitForText(/Trials gear moved/, { timeout: 30000 });
     const sent = moves().slice(before);
     expect(sent.filter((m) => m.to.kind === "character").map((m) => m.itemId).join() === second.itemInstanceId, "only the weapon not there yet moved");
     const own = new Set(slots.flatMap((s) => s.items.map((i) => i.itemInstanceId)));

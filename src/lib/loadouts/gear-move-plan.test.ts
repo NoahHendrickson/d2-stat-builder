@@ -95,21 +95,21 @@ describe("planGearMoves", () => {
     });
   });
 
-  test("leaves what's equipped elsewhere, gone, or for another class, and says why", () => {
+  test("skips missing and wrong-class gear and frees a worn weapon", () => {
     const i = inv(
       [character("H", 1), character("T", 0, { equipped: { [BUCKETS.kinetic]: gun("titans") }, inventory: kinetic([gun("spare")]) })],
       [helm("titan helm", 0), gun("optional", { bucketHash: BUCKETS.energy })],
     );
-    expect(plan(i, ["titans", "gone", "titan helm"])).toEqual({
+    expect(plan(i, ["gone", "titan helm"])).toEqual({
       steps: [],
       left: [
-        "titans: Equipped on your Titan",
         "gone: No longer in your inventory",
         "titan helm: Your Hunter can't wear",
       ],
     });
     // Apply can free the required gun before risking a refused optional withdrawal.
-    const apply = planGearMoves(i, [gun("titans"), gun("optional")], "H", { annotations: {}, replacements: new Map([["spare", "T"]]) });
+    const apply = planGearMoves(i, [gun("titans"), gun("optional")], "H", { annotations: {} });
+    expect(apply.moves[0].steps[0].replaces?.key).toBe("titans");
     expect(apply.moves.map(m => m.item.key)).toEqual(["titans", "optional"]);
   });
 
@@ -236,16 +236,16 @@ test("wantedGear keeps each weapon and armor piece once, and items known only by
   ]);
 });
 
-test("notes group items by reason and count past the first few", () => {
+test("notes name every item, even in large sets", () => {
   expect(
     leftNotes([
       ...["a", "b", "c", "d", "e"].map((name) => ({ name, reason: "No room" })),
       { name: "f", reason: "Equipped on your Titan" },
       { reason: "No longer in your inventory" },
-    ]),
-  ).toEqual(["No room: a, b, c and 2 more", "Equipped on your Titan: f", "No longer in your inventory: 1 item"]);
+    ], inv([])),
+  ).toEqual(["a", "b", "c", "d", "e"].map(n => `${n} — No room`).concat("f — Equipped on your Titan", "1 item — No longer in your inventory"));
   const vault = { kind: "vault" } as const;
-  expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }])).toEqual([
+  expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }], inv([]))).toEqual([
     "Sent to the vault to make room: old",
   ]);
 });
