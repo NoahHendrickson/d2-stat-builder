@@ -341,6 +341,10 @@ export async function POST(request: Request) {
             plan = p;
             send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace, kept: p.kept });
           },
+          onReplanned: ({ plugs, ...change }) => {
+            if (plan) plan = { ...plan, plugs };
+            send({ type: "plugs-replanned", ...change });
+          },
           onEnergyReread: () => totals.energyRereads++,
           onOutcome: (o) => outcomes.push(o),
           onProgress: (event) => {
@@ -349,6 +353,7 @@ export async function POST(request: Request) {
           },
         });
 
+        outcomes.splice(0, outcomes.length, ...out.outcomes); // A repair can replace an earlier outcome.
         const plugsOut = out.outcomes.map((o) => o.result);
         const snapshotOutcome = out.verificationError ? undefined : await snapshotAfterApply({
           http,

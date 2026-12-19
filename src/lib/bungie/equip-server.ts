@@ -145,6 +145,8 @@ export type ApplyStreamEvent =
    * live sockets, and which target plugs are already in place. Replaces the client's guess.
    */
   | { type: "plugs-planned"; plugs: PlannedPlug[]; inPlace: PlugRequest[]; kept?: PlannedPlug[] }
+  /** The plan changed while running: fragments planned again after the aspects, or a repair. */
+  | { type: "plugs-replanned"; dropped: PlugRequest[]; added: PlannedPlug[]; inPlace: PlugRequest[] }
   | { type: "plug-start"; plug: PlugRequest }
   | { type: "plug"; result: PlugResult }
   /** Sent right before the server waits and calls SnapshotLoadout for the requested slot. */

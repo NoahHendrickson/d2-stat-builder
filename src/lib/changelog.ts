@@ -15,6 +15,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-19",
     changes: [
       "Applying a loadout counts mods already in place as done and stops at once during an activity, and an activity set skips a slot Bungie refuses.",
+      "Equip and Save in-game now put in every fragment when aspects change, and Save in-game leaves the slot alone if a weapon is gone or a mod won't stay in.",
     ],
   },
   {

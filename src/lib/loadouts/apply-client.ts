@@ -47,6 +47,7 @@ import {
   plugStepId,
   readNdjsonLines,
   replaceApplyPlugSteps,
+  replanApplyPlugSteps,
   type ApplyStep,
 } from "./apply-progress";
 
@@ -83,8 +84,8 @@ export interface ApplyOutcome {
  * the apply card. The server plans the inserts from the items' live sockets and reports
  * what it found (`plugs-planned`), so the card shows what really happened. Returns null
  * when the request itself failed (already toasted). Requires `resolved.equippable`; with a
- * `snapshot` it refuses unless `resolved.actionable`, since the slot would keep whatever is
- * worn in a missing piece's place.
+ * `snapshot` it refuses when anything is missing, since the slot would keep whatever is
+ * worn in its place.
  */
 export async function applySavedLoadout({
   saved,
@@ -126,8 +127,9 @@ export async function applySavedLoadout({
   /** During rotation every gear transfer must already have happened in the previewed order. */
   stagedGear?: readonly string[];
 }): Promise<ApplyOutcome | null> {
-  if (snapshot && !resolved.actionable) {
-    if (!quiet) toast.warning("Not saved in-game", `${saved.loadout.name} has armor that isn't in your inventory`);
+  if (snapshot && (resolved.missing || !resolved.actionable)) {
+    const gone = [...resolved.armor, ...resolved.weapons].find((item) => item.missing)?.name ?? "Some of its gear";
+    if (!quiet) toast.warning("Not saved in-game", `${gone} isn't in your inventory`);
     return null;
   }
   // Callers may hand over a one-shot iterator (e.g. `map.values()`); it's walked more
@@ -518,6 +520,18 @@ async function streamApply({
             ...event.inPlace.map((p) => plugStep(p, "ok")),
             ...event.plugs.map((p) => plugStep(p, "pending")),
             ...(event.kept ?? []).map(keptStep),
+          ]);
+        }
+        continue;
+      }
+      if (event.type === "plugs-replanned") {
+        const moved = new Set([...event.dropped, ...event.added].map(plugStepId));
+        inPlace = [...inPlace.filter((p) => !moved.has(plugStepId(p))), ...event.inPlace];
+        for (const p of event.added) planned?.set(plugStepId(p), p);
+        if (showCard) {
+          replanApplyPlugSteps(session, event.dropped.map(plugStepId), [
+            ...event.inPlace.map((p) => plugStep(p, "ok")),
+            ...event.added.map((p) => plugStep(p, "pending")),
           ]);
         }
         continue;

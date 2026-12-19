@@ -88,8 +88,8 @@ export interface ResolvedLoadout {
   /** True when any armor piece or weapon failed to resolve to a live instance. */
   missing: boolean;
   /**
-   * Every armor piece resolved and none is a synthetic (theoretical) roll, so the whole
-   * set can be written to an in-game slot. A missing weapon doesn't count against it.
+   * Every armor piece resolved and none is a synthetic (theoretical) roll. A missing weapon
+   * doesn't count against it, though an in-game slot needs that too (`missing`).
    */
   actionable: boolean;
   /**

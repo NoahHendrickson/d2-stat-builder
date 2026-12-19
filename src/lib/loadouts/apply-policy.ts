@@ -14,14 +14,13 @@ export interface ApplyPolicy {
   reequipWorn: boolean;
   preferReceipts: boolean;
   guardCosmetics: boolean;
-  deferFragments: boolean;
   verify: boolean;
 }
 
 export const SINGLE_APPLY: ApplyPolicy = {
   abortOnAmbiguous: false, allOrNothing: false, checkBetweenHops: false,
   cancelOnDisconnect: false, reequipWorn: false, preferReceipts: false,
-  guardCosmetics: false, deferFragments: false, verify: false,
+  guardCosmetics: false, verify: false,
 };
 
 /** A direct save can still omit optional gear, but must confirm the requested look. */
@@ -38,7 +37,7 @@ export function setSlotPolicy(reserved: readonly string[] = [], worn: readonly s
     intent: { kind: "set-slot", reserved, worn },
     abortOnAmbiguous: true, allOrNothing: true, checkBetweenHops: true,
     cancelOnDisconnect: true, reequipWorn: true, preferReceipts: true,
-    guardCosmetics: true, deferFragments: true, verify: true,
+    guardCosmetics: true, verify: true,
   };
 }
 

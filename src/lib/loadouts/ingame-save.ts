@@ -590,11 +590,8 @@ export async function saveLoadoutInGame({
 
   // Skips are known before anything is sent (a mod with no socket, a subclass this
   // character lacks); retrying wouldn't place them, so the slot is saved without them.
-  toast.success(
-    `Saved to ${slot}`,
-    outcome.plan.skipped.length > 0
-      ? "Some of the loadout couldn't be applied, so the in-game copy is missing it"
-      : undefined,
-  );
+  const [skipped, ...rest] = outcome.plan.skipped;
+  if (skipped === undefined) toast.success(`Saved to ${slot}`);
+  else toast.warning(`Saved to ${slot} with parts left out`, rest.length ? `${skipped} +${rest.length} more` : skipped);
   return outcome;
 }

@@ -16,6 +16,7 @@ import {
   readNdjsonLines,
   replaceApplyPlugSteps,
   withPlugSteps,
+  withReplannedSteps,
   type ApplyStep,
 } from "./apply-progress";
 
@@ -139,6 +140,16 @@ describe("withPlugSteps", () => {
     ];
     expect(withPlugSteps([helm, guess], live)).toEqual([helm, ...live]);
   });
+});
+
+test("a replan puts new steps in front of the ones still waiting, and moves back one that was knocked off", () => {
+  const [done, seen, next, hidden] = [0, 1, 2, 3].map((socketIndex) =>
+    step(plugStepId({ itemInstanceId: "sub", socketIndex, plugItemHash: 9 })));
+  const steps = [step(itemStepId("helm"), "ok"), { ...done, status: "ok" as const }, seen, next];
+  expect(withReplannedSteps(steps, [seen.id], [seen, hidden]).map((s) => s.id))
+    .toEqual([steps[0].id, done.id, seen.id, hidden.id, next.id]);
+  expect(withReplannedSteps([{ ...done, status: "ok" }, { ...next, status: "ok" }], [], [done]).map((s) => [s.id, s.status]))
+    .toEqual([[next.id, "ok"], [done.id, "pending"]]);
 });
 
 describe("snapshot-start phase and live ETA", () => {
