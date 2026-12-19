@@ -561,17 +561,99 @@ describe("stageAndEquip spacing and alreadyWorn", () => {
       membershipId: "m",
       characterId: TARGET,
       items: [exotic, leg],
-      alreadyWorn: async () => new Set(["exo"]),
-      onProgress: (e) => events.push(e.phase === "start" ? `start:${e.itemInstanceId}` : `ok:${e.result.itemInstanceId}`),
+      alreadyWorn: { ids: new Set(["exo", "leg"]), read: async () => new Set(["exo"]) },
+      onProgress: (e) => events.push(e.type === "item" ? `ok:${e.result.itemInstanceId}` : `${e.type}:${e.itemInstanceId}`),
     });
     expect(equipItems).toHaveBeenCalledTimes(1);
     expect(equipItems.mock.calls[0][1]).toMatchObject({ itemIds: ["leg"] });
     expect(results).toEqual([
-      { itemInstanceId: "exo", ok: true },
       { itemInstanceId: "leg", ok: true },
+      { itemInstanceId: "exo", ok: true },
     ]);
-    expect(events).toContain("start:exo");
+    expect(events).toContain("item-start:exo");
     expect(events).toContain("ok:exo");
+  });
+
+  test("a transferred item waits as staged, and starts again when it's equipped", async () => {
+    transferItem.mockResolvedValue({});
+    const chest = { itemInstanceId: "chest", itemHash: 8, location: "inventory" as const, characterId: "other" };
+    const events: string[] = [];
+    await run({
+      http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm, chest],
+      onProgress: (e) => events.push(e.type === "item" ? `ok:${e.result.itemInstanceId}` : `${e.type}:${e.itemInstanceId}`),
+    });
+    expect(events).toEqual([
+      "item-start:helm", "item-staged:helm",
+      "item-start:chest", "item-staged:chest",
+      "item-start:helm", "item-start:chest", "ok:helm", "ok:chest",
+    ]);
+  });
+
+  test.each([
+    ["nothing could already be worn", "inventory" as const],
+    // Weapons have no mods to set, so they're never read.
+    ["the only worn item isn't one they cover", "equipped" as const],
+  ])("never waits for the live reads when %s", async (_, location) => {
+    const read = vi.fn(() => new Promise<ReadonlySet<string>>(() => {}));
+    const weapon = { itemInstanceId: "weapon", itemHash: 3, location, characterId: TARGET };
+    const exotic = { itemInstanceId: "exo", itemHash: 2, location: "inventory" as const, characterId: TARGET, isExotic: true };
+    const results = await run({
+      http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [exotic, weapon],
+      alreadyWorn: { ids: new Set(["exo"]), read },
+    });
+    expect(results).toEqual([{ itemInstanceId: "weapon", ok: true }, { itemInstanceId: "exo", ok: true }]);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  describe("with a legendary to equip, one the page thinks is worn, and an exotic", () => {
+    const items = [
+      { itemInstanceId: "exo", itemHash: 2, location: "inventory" as const, characterId: TARGET, isExotic: true },
+      { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET },
+      { itemInstanceId: "worn", itemHash: 4, location: "equipped" as const, characterId: TARGET },
+    ];
+    const calls = async (worn: string[], policy?: ReturnType<typeof setSlotPolicy>) => {
+      const out: string[] = [];
+      equipItems.mockImplementation(async (_http: unknown, body: { itemIds: string[] }) => {
+        out.push(body.itemIds.join());
+        return { Response: { equipResults: body.itemIds.map((id) => ({ itemInstanceId: id, equipStatus: 1 })) } };
+      });
+      const results = await run({
+        http, membershipType: 3, membershipId: "m", characterId: TARGET, items, policy,
+        alreadyWorn: {
+          ids: new Set(["exo", "leg", "worn"]),
+          read: () => new Promise((resolve) => setTimeout(() => { out.push("reads"); resolve(new Set(worn)); }, 3000)),
+        },
+      });
+      expect(results.map((r) => [r.itemInstanceId, r.ok]).sort()).toEqual([["exo", true], ["leg", true], ["worn", true]]);
+      return out;
+    };
+
+    test("the legendary goes on during the reads and the exotic still goes last", async () => {
+      expect(await calls(["worn"])).toEqual(["leg", "reads", "exo"]);
+    });
+
+    test("a piece that turns out not to be worn goes on before the exotic", async () => {
+      expect(await calls([])).toEqual(["leg", "reads", "worn", "exo"]);
+    });
+
+    test("an activity set still waits, so its legendaries stay in one batch", async () => {
+      expect(await calls([], setSlotPolicy())).toEqual(["reads", "leg,worn", "exo"]);
+    });
+  });
+
+  test.each([
+    { early: [["leg"]], policy: undefined },
+    { early: [], policy: setSlotPolicy() },
+  ])("a cancel during the reads stops before the next equip (early: $early)", async ({ early, policy }) => {
+    const worn = { itemInstanceId: "worn", itemHash: 4, location: "equipped" as const, characterId: TARGET };
+    const leg = { itemInstanceId: "leg", itemHash: 3, location: "inventory" as const, characterId: TARGET };
+    let cancelled = false;
+    await expect(stageAndEquip({
+      http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [worn, leg], policy,
+      alreadyWorn: { ids: new Set(["worn", "leg"]), read: async () => { cancelled = true; return new Set(); } },
+      confirmStop: async () => cancelled,
+    })).rejects.toThrow("Apply cancelled");
+    expect(equipItems.mock.calls.map((c) => c[1].itemIds)).toEqual(early);
   });
 
   test("never skips EquipItems for an item that had to be transferred or that client says is in inventory", async () => {
@@ -583,7 +665,7 @@ describe("stageAndEquip spacing and alreadyWorn", () => {
       membershipId: "m",
       characterId: TARGET,
       items: [helm, inInventory],
-      alreadyWorn: async () => new Set(["helm", "leg"]),
+      alreadyWorn: { ids: new Set(["helm", "leg"]), read: async () => new Set(["helm", "leg"]) },
     });
     expect(equipItems).toHaveBeenCalledTimes(1);
     expect(equipItems.mock.calls[0][1]).toMatchObject({ itemIds: ["helm", "leg"] });

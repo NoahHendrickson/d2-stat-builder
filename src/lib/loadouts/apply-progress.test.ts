@@ -2,6 +2,7 @@ import { test, expect, describe } from "vitest";
 import {
   applyStreamEvent,
   beginApplyProgress,
+  checkingLabel,
   dismissApplyProgress,
   estimateRemainingMs,
   finishApplyProgress,
@@ -42,6 +43,14 @@ describe("applyStreamEvent", () => {
     expect(fail[0]).toMatchObject({ status: "fail", message: "exotic conflict" });
   });
 
+  test("an item waiting to be equipped is staged, and stops with the rest on a cancel", () => {
+    const active = applyStreamEvent(items, { type: "item-start", itemInstanceId: "helm" });
+    const staged = applyStreamEvent(active, { type: "item-staged", itemInstanceId: "helm" });
+    expect(staged[0].status).toBe("staged");
+    expect(applyStreamEvent(staged, { type: "item-start", itemInstanceId: "helm" })[0].status).toBe("active");
+    expect(applyStreamEvent(staged, { type: "cancelled" })[0].status).toBe("skipped");
+  });
+
   test("marks a plug active, then ok", () => {
     const plug = { itemInstanceId: "helm", socketIndex: 1, plugItemHash: 9 };
     const active = applyStreamEvent(items, { type: "plug-start", plug });
@@ -71,6 +80,18 @@ test("cancelled marks what hadn't finished as skipped", () => {
     "skipped",
     "skipped",
   ]);
+});
+
+test("checkingLabel speaks only while an apply waits on reads with nothing running", () => {
+  const plug = plugStepId({ itemInstanceId: "helm", socketIndex: 1, plugItemHash: 9 });
+  const label = (item: ApplyStep["status"], state: Partial<Parameters<typeof checkingLabel>[0]> = {}) =>
+    checkingLabel({ action: "apply", planned: false, steps: [step(itemStepId("helm"), item), step(plug)], ...state });
+  expect(label("pending")).toBe("Checking your gear");
+  expect(label("active")).toBeUndefined();
+  expect(label("ok")).toBe("Checking your mods");
+  expect(label("ok", { planned: true })).toBeUndefined();
+  expect(label("pending", { action: "move" })).toBeUndefined();
+  expect(label("pending", { finished: "cancelled" })).toBeUndefined();
 });
 
 describe("finishKind", () => {
@@ -141,11 +162,25 @@ describe("snapshot-start phase and live ETA", () => {
       expect(estimateRemainingMs({ ...getApplyProgress()!, action: "move", planned: true })).toBe(0);
 
       replaceApplyPlugSteps(id, steps);
-      expect(estimateRemainingMs(getApplyProgress()!)).toBe(3 * 1200 + 1500);
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(3 * 4000 + 1500);
       patchApplyProgress(id, { type: "plug-start", plug: p1 }, 1000);
+      // Counts down during the insert, but never below what's left after it.
+      expect(estimateRemainingMs(getApplyProgress()!, 2000)).toBe(3 * 4000 - 1000 + 1500);
+      expect(estimateRemainingMs(getApplyProgress()!, 60_000)).toBe(2 * 4000 + 1500);
+      expect(estimateRemainingMs(getApplyProgress()!, 500)).toBe(3 * 4000 + 1500);
+      // One answer moves the 4 s average without replacing it.
       patchApplyProgress(id, { type: "plug", result: { ...p1, ok: true } }, 3000);
-      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 1, avgMs: 2000 });
-      expect(estimateRemainingMs(getApplyProgress()!)).toBe(2 * 2000 + 1500);
+      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 4, avgMs: 3500 });
+      expect(estimateRemainingMs(getApplyProgress()!)).toBe(2 * 3500 + 1500);
+      // A mod skipped after its piece failed to equip is answered at once, and says nothing about speed.
+      patchApplyProgress(id, { type: "plug-start", plug: p2 }, 4000);
+      patchApplyProgress(id, { type: "plug", result: { ...p2, ok: false } }, 4002);
+      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 4, avgMs: 3500 });
+      // A repair insert has no step: the save is still to come, so the time left doesn't run out.
+      patchApplyProgress(id, { type: "plug-start", plug: p3 }, 4100);
+      patchApplyProgress(id, { type: "plug", result: { ...p3, ok: true } }, 7600);
+      patchApplyProgress(id, { type: "plug-start", plug: { ...p3, socketIndex: 9 } }, 7700);
+      expect(estimateRemainingMs(getApplyProgress()!, 10_700)).toBe(1500);
       patchApplyProgress(id, { type: "snapshot-start", loadoutIndex: 2 }, 5000);
       expect(getApplyProgress()?.phase).toBe("Saving to slot 3…");
       expect(estimateRemainingMs(getApplyProgress()!)).toBe(0);
@@ -161,7 +196,8 @@ describe("snapshot-start phase and live ETA", () => {
     expect(formatEta(0)).toBeNull();
     expect(formatEta(1400)).toBeNull();
     expect(formatEta(12_400)).toBe("~12s left");
-    expect(formatEta(62_000)).toBe("~1m left");
+    expect(formatEta(60_000)).toBe("~1m left");
+    expect(formatEta(62_000)).toBe("~1m 2s left");
     expect(formatEta(75_000)).toBe("~1m 15s left");
   });
 });
