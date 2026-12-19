@@ -93,7 +93,7 @@ describe("snapshotAfterApply", () => {
 
   test.each([
     [1663, { error: "raw", code: 1663 }],
-    [1634, { error: expect.stringMatching(/during an activity/), code: 1634 }],
+    [1634, { error: expect.stringMatching(/during an activity/), code: 1634, blocked: true }],
     [1643, { error: "raw", code: 1643, unknown: true }],
     [undefined, { error: "raw", unknown: true }],
   ])("a 500 with code %s", async (code, expected) => {

@@ -137,8 +137,6 @@ export type CheckedBy = "response" | "reread" | "already" | "unchecked";
 /** One planned insert, settled. */
 export interface PlugOutcome {
   result: PlugResult;
-  /** Bungie's PlatformErrorCode, when an attempt failed with one. */
-  code?: number;
   retried: boolean;
   /** Absent when the insert failed before anything could be checked, or was skipped. */
   checkedBy?: CheckedBy;
@@ -146,6 +144,8 @@ export interface PlugOutcome {
   skipped?: true;
   /** Refused for energy (1676) at first and tried again after the piece's later inserts. */
   deferred?: true;
+  /** Freeing this mod's old socket, or putting it back, failed: don't try the piece's energy again. */
+  recoveryFailed?: true;
 }
 
 /** Counts for the one log line an apply writes. Hashes and counts only. */
@@ -196,7 +196,8 @@ export function summarize(items: number, plan: LivePlan, outcomes: readonly Plug
     if (o.retried) summary.retried++;
     if (o.deferred) summary.deferred++;
     if (o.checkedBy) summary.checked[o.checkedBy]++;
-    if (o.code !== undefined) summary.codes[o.code] = (summary.codes[o.code] ?? 0) + 1;
+    const { code } = o.result;
+    if (code !== undefined) summary.codes[code] = (summary.codes[code] ?? 0) + 1;
     if (o.result.ok) summary.inserted++;
     else if (o.skipped) summary.skipped++;
     else {
@@ -498,8 +499,6 @@ export async function applyPlugTargets({
     return { inPlace: holds(item, plug), by: "reread", item };
   };
   const failed = (plug: PlugRequest, message: string): PlugResult => ({ ...plug, ok: false, message });
-  const answer = ({ code, unknown }: Extract<PlugAttempt, { ok: false }>) =>
-    ({ ...(code !== undefined ? { code } : {}), ...(unknown ? { unknown } : {}) });
   /** Bungie accepted an insert on `id` that can't be shown in: its state is no longer sure. */
   const doubt = (id: string) => {
     const entry = finalLive.get(id);
@@ -533,7 +532,7 @@ export async function applyPlugTargets({
     }
     const first = await insert(plug, start);
     if (!first.ok && first.unknown) doubt(itemInstanceId);
-    if (!first.ok) return { result: { ...failed(plug, first.message), ...answer(first) }, code: first.code, retried: false };
+    if (!first.ok) return { result: { ...plug, ...first }, retried: false };
     const before = await check(planned, first);
     if (before.inPlace) {
       await recordLive(planned, before);
@@ -550,7 +549,7 @@ export async function applyPlugTargets({
       doubt(itemInstanceId);
       // A retry that couldn't go out (out of time, throttled) says nothing about the first try.
       const message = before.inPlace === undefined ? UNCHECKED_MESSAGE : second.message;
-      return { result: { ...failed(plug, message), ...answer(second) }, code: second.code, retried: true, checkedBy: before.by };
+      return { result: { ...plug, ...second, message }, retried: true, checkedBy: before.by };
     }
     const after = await check(planned, second);
     if (after.inPlace) {
@@ -566,8 +565,9 @@ export async function applyPlugTargets({
   // refusal at its new socket, and never take a requested or inactive copy.
   async function attemptPlug(step: PlannedPlug): Promise<PlugOutcome> {
     const refusal = await attemptWrite(step);
-    const { itemInstanceId: id, plugItemHash: hash } = step;
-    if (refusal.code !== PLUG_RULES_FAILED || refusal.retried || step.kind !== "armor" || step.clear || targets.costs[hash]) return refusal;
+    const { itemInstanceId: id, socketIndex, plugItemHash: hash } = step;
+    const plug: PlugRequest = { itemInstanceId: id, socketIndex, plugItemHash: hash };
+    if (refusal.result.code !== PLUG_RULES_FAILED || refusal.retried || step.kind !== "armor" || step.clear || targets.costs[hash]) return refusal;
     const live = liveItem(id)?.sockets;
     const source = armor.get(id)?.find(s => s.plug === undefined && s.empty && s.empty !== hash &&
       live?.[s.index]?.plugHash === hash && !socketInactive(live[s.index]));
@@ -579,17 +579,16 @@ export async function applyPlugTargets({
     };
     const cleared = await writeSource(source.empty);
     if (!cleared.ok) {
-      return { retried: false, result: { ...refusal.result, message: cleared.message, code: cleared.code, unknown: cleared.unknown } };
+      return { retried: false, recoveryFailed: true, result: { ...cleared, ...plug } };
     }
     const moved = await attemptWrite(step);
     moved.retried = true;
     if (!moved.result.ok && !moved.result.unknown && liveItem(id)?.sockets[source.index]?.plugHash === source.empty) {
       const restored = await writeSource(hash);
       if (!restored.ok) {
-        moved.code = undefined; // Do not defer a failed recovery.
-        moved.result.message += " Couldn't restore the original mod. Check the piece.";
-        moved.result.unknown = restored.unknown;
-        moved.result.code = restored.code ?? moved.result.code;
+        moved.recoveryFailed = true;
+        moved.result = { ...moved.result, ...restored, ...plug,
+          message: `${moved.result.message} Couldn't restore the original mod. Check the piece.` };
       }
     }
     return moved;
@@ -618,13 +617,13 @@ export async function applyPlugTargets({
       continue;
     }
     const outcome = await attemptPlug(planned);
-    if (policy.abortOnAmbiguous && outcome.result.unknown) {
+    if (policy.abortOnAmbiguous && (outcome.result.unknown || outcome.result.blocked)) {
       settle(index, outcome);
       break;
     }
     if (
       !outcome.result.ok &&
-      outcome.code === PLUG_RULES_FAILED &&
+      outcome.result.code === PLUG_RULES_FAILED && !outcome.recoveryFailed &&
       planned.kind === "armor" &&
       planned.refill === undefined && // Retrying a clear after its refill would undo the final placement.
       (lastArmor.get(itemInstanceId) ?? -1) > index
@@ -636,7 +635,7 @@ export async function applyPlugTargets({
   }
   for (const d of deferred) {
     // No other armor insert went in on the piece, so its energy is as it was: the answer would be too.
-    if (outcomes.some(o => o.result.unknown) || (landed.get(d.planned.itemInstanceId) ?? 0) === d.landed) {
+    if (outcomes.some(o => o.result.unknown || (policy.abortOnAmbiguous && o.result.blocked)) || (landed.get(d.planned.itemInstanceId) ?? 0) === d.landed) {
       settle(d.index, d.outcome);
       continue;
     }
@@ -648,7 +647,7 @@ export async function applyPlugTargets({
     // or displace a plug that was in place at the first read. One bounded repair
     // pass, with the same pacer, also handles newly visible fragments.
     const residual = diff();
-    const canRepair = outcomes.every(o => o.result.ok || o.code === PLUG_RULES_FAILED);
+    const canRepair = outcomes.every(o => o.result.ok || (o.result.code === PLUG_RULES_FAILED && !o.recoveryFailed));
     if (canRepair && !residual.fromSnapshot.length && !residual.overEnergy.length) {
       const changed = new Set<string>();
       for (const p of residual.plugs) {

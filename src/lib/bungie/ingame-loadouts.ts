@@ -70,6 +70,8 @@ export type SlotActionResult =
       code?: number;
       /** The write may have landed. */
       unknown?: boolean;
+      /** Refused, and the next write would be too (see `WriteFailure`). */
+      blocked?: boolean;
     };
 
 export const LOADOUT_REAUTH_MESSAGE = "Bungie needs you to sign in again";

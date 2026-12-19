@@ -10,7 +10,6 @@ vi.mock("@/lib/bungie/session", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
-// The browser reads a 5xx from this route as "the write may have landed".
 test.each([
   [1663, 409],
   [1634, 409],
@@ -23,5 +22,5 @@ test.each([
     body: JSON.stringify({ characterId: "123456789", loadoutIndex: 0, nameHash: 1, iconHash: 2, colorHash: 3 }),
   }));
   expect(response.status).toBe(status);
-  expect((await response.json()).code).toBe(code);
+  expect(await response.json()).toMatchObject({ ok: false, ...(code ? { code } : {}), ...(status === 502 ? { unknown: true } : {}) });
 });

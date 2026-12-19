@@ -153,8 +153,7 @@ async function slotAction<T extends SlotRequest>(
   } catch (err) {
     const failure = slotFailure(err);
     if (failure.reauth) return bungieErrorResponse(err, REAUTH_MESSAGE);
-    // A 5xx tells the browser the write may have landed. A refusal must not say that.
-    return NextResponse.json({ error: failure.error, code: failure.code }, { status: failure.unknown ? 502 : 409 });
+    return NextResponse.json(failure, { status: failure.unknown ? 502 : 409 });
   }
 }
 

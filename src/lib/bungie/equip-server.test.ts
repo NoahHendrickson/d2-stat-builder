@@ -496,7 +496,7 @@ describe("plugInserter refusals", () => {
   test.each([1634, 1671])("being in an activity (%i) sends one insert and fails the rest", async (code) => {
     const message = expect.stringMatching(/during an activity/);
     expect(await attempt(new BungieHttpError(500, "raw", code), 3)).toEqual([
-      { ok: false, code, message }, { ok: false, message }, { ok: false, message },
+      { ok: false, blocked: true, code, message }, { ok: false, blocked: true, message }, { ok: false, blocked: true, message },
     ]);
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
   });
@@ -505,6 +505,7 @@ describe("plugInserter refusals", () => {
     expect(await attempt(new BungieHttpError(500, "raw", 1676))).toEqual([{ ok: false, code: 1676, message: expect.stringMatching(/can't go in that socket/) }]);
     expect(await attempt(new BungieHttpError(500, "raw", 1618))).toMatchObject([{ ok: false, code: 1618, unknown: true }]);
     expect(await attempt(new BungieHttpError(503, "raw"))).toEqual([{ ok: false, unknown: true, message: "raw" }]);
+    expect(await attempt(new BungieHttpError(200, "raw", 1643))).toMatchObject([{ ok: false, code: 1643, unknown: true }]);
     expect(await attempt(new Error("timeout"))).toMatchObject([{ ok: false, unknown: true }]);
   });
 });
@@ -712,7 +713,7 @@ describe("stageAndEquip equip errors", () => {
     expect(results).toEqual([
       {
         itemInstanceId: "helm",
-        ok: false, code: 1672,
+        ok: false, code: 1672, blocked: true,
         message: "Moved, but Bungie is limiting equips — apply again in a moment",
         vaulted: ["spare-1"],
         staged: true,
@@ -735,6 +736,12 @@ describe("stageAndEquip equip errors", () => {
     await vi.runAllTimersAsync();
     await assertion;
   });
+});
+
+test("a lost answer after a refusal doesn't keep the refusal's code", async () => {
+  transferItem.mockRejectedValueOnce(noRoom()).mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("socket hang up"));
+  const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm], spares });
+  expect(results).toEqual([{ itemInstanceId: "helm", ok: false, message: "socket hang up", vaulted: ["spare-1"] }]);
 });
 
 describe("required set gear", () => {

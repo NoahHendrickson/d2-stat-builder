@@ -8,7 +8,7 @@ import {
   type BungieMembershipType,
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
-import { ACTION_SPACING_MS, EQUIP_MESSAGES, transferMessage } from "./equip-server";
+import { ACTION_SPACING_MS, equipFailure, transferFailure } from "./equip-server";
 import { THROTTLED_MESSAGE, createPacer, isThrottled } from "./throttle";
 import { landingAfter, planMove, type Landing, type MoveRequest, type MoveStep } from "./move-plan";
 
@@ -23,14 +23,7 @@ export type MoveResult =
 
 function stepMessage(step: MoveStep, err: unknown): string {
   if (isThrottled(err)) return THROTTLED_MESSAGE;
-  if (step.kind === "equip") {
-    const code = err instanceof BungieHttpError ? err.code : undefined;
-    return (
-      (code !== undefined ? EQUIP_MESSAGES[code] : undefined) ??
-      (err instanceof Error ? err.message : "Equip failed")
-    );
-  }
-  return transferMessage(err, step.kind === "toVault");
+  return (step.kind === "equip" ? equipFailure(err) : transferFailure(err, step.kind === "toVault")).message;
 }
 
 /**

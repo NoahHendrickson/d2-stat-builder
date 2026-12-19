@@ -7,7 +7,6 @@ import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { freshArmory, readProfileOnce } from "@/lib/armory/fresh-armory";
-import { isInActivity } from "@/lib/bungie/refusals";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import { disabledModWarnings } from "./compile-loadout";
@@ -326,14 +325,8 @@ async function run(
         settle(index, { status: "relabeled", warnings: disabledModWarnings(compiled, manifest) });
       } else {
         settle(index, { status: "failed", reason: relabel.error });
-        if (relabel.unknown || isInActivity(relabel.code)) {
-          state.ended = "interrupted";
-          break;
-        }
-        if (relabel.reauth) {
-          state.ended = "signed-out";
-          break;
-        }
+        state.ended ??= endsRun(relabel);
+        if (state.ended) break;
       }
     }
 
@@ -408,11 +401,13 @@ async function run(
       let cleanSlot = false;
       const missingEquip = rotationSlot?.gearIds.some(id => !outcome.equip.some(r => r.itemInstanceId === id && r.ok));
       if (!fullyApplied(outcome) || missingEquip) {
-        // Bungie's own reason first: a refused mod also fails the final check.
-        const error = outcome.equip.find(r => !r.ok)?.message ?? outcome.plugs.find(r => !r.ok)?.message ?? outcome.verificationError;
+        // What ends the run is the reason to show. Otherwise Bungie's own comes before the
+        // final check's, which a refused mod also fails.
+        const failures = [...outcome.equip, ...outcome.plugs].filter(r => !r.ok);
+        const ending = failures.find(endsRun);
+        const error = (ending ?? failures[0])?.message ?? outcome.verificationError;
         settle(index, { status: "failed", reason: error ?? `${saved.loadout.name} didn't fully apply` });
-        // Every later slot would be refused too.
-        if ([...outcome.equip, ...outcome.plugs].some(r => isInActivity(r.code))) {
+        if (ending) {
           state.ended ??= "interrupted";
           break;
         }
@@ -437,12 +432,9 @@ async function run(
           cleanSlot = true;
         } else {
           settle(index, { status: "failed", reason: snapshot.error });
-          if (snapshot.unknown || isInActivity(snapshot.code)) {
-            state.ended = "interrupted";
-            break;
-          }
-          if (snapshot.reauth) {
-            state.ended = "signed-out";
+          const ended = endsRun(snapshot);
+          if (ended) {
+            state.ended = ended;
             break;
           }
         }
@@ -514,6 +506,12 @@ interface RunState {
   ended?: "stopped" | "cancelled" | "signed-out" | "interrupted";
   /** Browser time at the last gear action's receipt, independent of later reads. */
   equippedAt?: number;
+}
+
+/** How a failed write ends the run, or undefined to go on to the next slot. */
+function endsRun(r: { reauth?: boolean; unknown?: boolean; blocked?: boolean }): RunState["ended"] {
+  if (r.unknown || r.blocked) return "interrupted";
+  if (r.reauth) return "signed-out";
 }
 
 interface FinishRequest extends Pick<SetRunRequest, "queryClient" | "manifest" | "refreshArmory"> {
