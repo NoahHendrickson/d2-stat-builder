@@ -236,16 +236,16 @@ test("wantedGear keeps each weapon and armor piece once, and items known only by
   ]);
 });
 
-test("notes group items by reason and count past the first few", () => {
+test("notes name every item grouped by reason", () => {
   expect(
     leftNotes([
       ...["a", "b", "c", "d", "e"].map((name) => ({ name, reason: "No room" })),
       { name: "f", reason: "Equipped on your Titan" },
       { reason: "No longer in your inventory" },
-    ]),
-  ).toEqual(["No room: a, b, c and 2 more", "Equipped on your Titan: f", "No longer in your inventory: 1 item"]);
+    ], inv([])),
+  ).toEqual(["No room: a, b, c, d and e", "Equipped on your Titan: f", "No longer in your inventory: 1 item"]);
   const vault = { kind: "vault" } as const;
-  expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }])).toEqual([
+  expect(roomNotes([{ item: gun("old"), place: { kind: "character", characterId: "H", equipped: false }, to: vault }], inv([]))).toEqual([
     "Sent to the vault to make room: old",
   ]);
 });

@@ -1,6 +1,9 @@
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { QueryClient } from "@tanstack/react-query";
 import type { ArmoryCharacter } from "../armory/fetch";
+import { planMove, type MoveRequest } from "../bungie/move-plan";
+import { applyMoves } from "../inventory/moves";
+import type { GearMoveTarget } from "./gear-job";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerInventory } from "../inventory/build";
 import type { MoveOutcome } from "../inventory/move-queue";
@@ -14,22 +17,24 @@ vi.mock("@/lib/inventory/move-queue", () => ({
   requestMoves: (...args: unknown[]) => requestMoves(...args),
 }));
 
+const queue = await vi.importActual<typeof import("../inventory/move-queue")>("../inventory/move-queue");
+const { lockOps } = await import("../inventory/lock-queue");
 let inventory: ManagerInventory;
 vi.mock("@/lib/inventory/use-inventory", () => ({
   settleMoves: () => {},
-  peekInventory: () => ({ inventory, membershipId: "m" }),
+  peekInventory: () => ({ inventory: applyMoves(inventory, queue.moveOps.get()), membershipId: "m" }),
 }));
 
 const { moveGear } = await import("./gear-move");
 const { cancelApplyProgress, dismissApplyProgress, getApplyProgress } = await import("./apply-progress");
 
 const gun = (key: string) =>
-  ({ key, instanceId: key, name: key, classType: 3, bucketHash: BUCKETS.kinetic, transferStatus: 0 }) as InventoryItem;
+  ({ key, instanceId: key, name: key, classType: 3, tierType: 5, locked: false, bucketHash: BUCKETS.kinetic, transferStatus: 0 }) as InventoryItem;
 const refreshArmory = vi.fn();
 
-const move = (ids: string[]) =>
+const move = (ids: string[], target: GearMoveTarget = { kind: "set", setId: "s" }) =>
   moveGear({
-    target: { kind: "set", setId: "s" },
+    target,
     name: "Raid",
     gear: ids.map((instanceId) => ({ instanceId, name: instanceId })),
     character: { id: "H", classType: 1 } as ArmoryCharacter,
@@ -77,7 +82,7 @@ test("an item Bungie refuses is reported, and the rest still move", async () => 
   requestMoves.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(refuse("No space"));
   await move(["a", "b", "c"]);
   expect(sent()).toEqual(["a", "b", "c"]);
-  expect(getApplyProgress()).toMatchObject({ finished: "partial", notes: ["No space: b"] });
+  expect(getApplyProgress()).toMatchObject({ finished: "partial", notes: ["In the vault — No space: b"] });
 });
 
 test("a sign-in that ends mid-move stops it, without re-reading the profile", async () => {
@@ -103,4 +108,147 @@ test("a second move is refused while one runs", async () => {
   await Promise.all([move(["a"]), move(["b"])]);
   expect(sent()).toEqual(["a"]);
   expect(toast.info).toHaveBeenCalledWith("Wait for your gear to finish moving");
+});
+
+afterEach(() => {
+  queue.moveOps.set([]);
+  lockOps.set([]);
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+function titan() {
+  const owner = {
+    ...inventory.characters[0], id: "T", classType: 0,
+    equipped: { [BUCKETS.kinetic]: { ...gun("worn"), transferStatus: 1, tierType: 6 } },
+    inventory: { [BUCKETS.kinetic]: [gun("loose"), gun("spare")] },
+  };
+  inventory.characters.push(owner);
+  return owner;
+}
+
+/** Run the real serial queue against simulated move receipts, including partial hops. */
+function simulate(reply: (request: MoveRequest) => unknown = () => ({ ok: true })) {
+  vi.useFakeTimers();
+  requestMoves.mockImplementation(queue.requestMoves);
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    expect(url).toBe("/api/bungie/move");
+    const body: MoveRequest = JSON.parse(String(init.body));
+    for (const step of planMove(body)) calls.push(`${step.kind}/${body.itemId}/${step.characterId}`);
+    return Response.json(await reply(body));
+  });
+  return calls;
+}
+
+test.each<GearMoveTarget>([{ kind: "set", setId: "s" }, { kind: "slot", characterId: "H", index: 0 }])(
+  "uses refreshed gear, swaps only on the source, and pulls loose and vaulted gear ($kind)", async target => {
+    refreshArmory.mockImplementationOnce(async () => {
+      titan();
+      return { data: {}, mintedAt: Date.now(), isSuccess: true };
+    });
+    const calls = simulate();
+    await move(["worn", "loose", "a"], target);
+    expect(calls).toEqual(["equip/spare/T", "toVault/worn/T", "fromVault/worn/H",
+      "toVault/loose/T", "fromVault/loose/H", "fromVault/a/H"]);
+    expect(getApplyProgress()).toMatchObject({ finished: "ok", notes: ["Your Titan equipped spare in place of worn"] });
+  },
+);
+
+test("an incomplete refresh never authorizes a swap using cached gear", async () => {
+  titan();
+  refreshArmory.mockResolvedValueOnce({ data: { incomplete: true }, mintedAt: Date.now(), isSuccess: true });
+  await move(["worn"]);
+  expect(sent()).toEqual([]);
+  expect(toast.error).toHaveBeenCalled();
+});
+
+test("leaves worn armor and weapons without a safe local spare, but moves the rest", async () => {
+  const owner = titan();
+  owner.inventory[BUCKETS.kinetic] = [gun("loose"), { ...gun("locked"), locked: true },
+    { ...gun("exotic"), tierType: 6 }, { ...gun("bound"), transferStatus: 2 }];
+  const helm = { ...gun("helm"), bucketHash: BUCKETS.helmet, classType: 1 };
+  inventory.characters.push({ ...inventory.characters[0], id: "H2", equipped: { [BUCKETS.helmet]: helm },
+    inventory: { [BUCKETS.helmet]: [{ ...helm, key: "other", instanceId: "other" }] } });
+  await move(["worn", "loose", "helm", "a"]);
+  expect(sent()).toEqual(["loose", "a"]);
+  expect(getApplyProgress()).toMatchObject({ finished: "partial", notes: [
+    "Equipped on your Hunter: helm", expect.stringMatching(/Equipped on your Titan.*non-exotic spare.*worn/),
+  ] });
+});
+
+test("doesn't swap a weapon that won't fit on the destination", async () => {
+  const full = Array.from({ length: 9 }, (_, i) => gun(String(i)));
+  inventory.characters[0].inventory[BUCKETS.kinetic] = full;
+  titan();
+  await move(["worn", ...full.map(i => i.key)]);
+  expect(sent()).toEqual([]);
+  expect(toast.warning).toHaveBeenCalledWith("Nothing to move", expect.stringMatching(/Equipped on your Titan.*No room.*worn/));
+});
+
+test("checks pending locks again before equipping and continues after a blocked swap", async () => {
+  titan().inventory[BUCKETS.kinetic] = [gun("spare")];
+  requestMoves.mockImplementationOnce(async () => {
+    lockOps.set([{ id: 1, instanceId: "spare", locked: true, status: "pending", at: Date.now() }]);
+    return { ok: true };
+  });
+  await move(["a", "worn", "b"]);
+  expect(sent()).toEqual(["a", "b"]);
+  expect(statuses()).toEqual(["a ok", "worn fail", "b ok"]);
+  expect(getApplyProgress()?.notes[0]).toMatch(/Equipped on your Titan.*spare.*worn/);
+});
+
+test.each(["spare", "worn", "vault"])("reports the actual location after a refusal at %s and keeps moving", async failure => {
+  titan();
+  const calls = simulate(({ itemId }) => {
+    if (itemId === (failure === "spare" ? "spare" : "worn")) {
+      return { ok: false, error: "Refused", landed: failure === "vault" ? { kind: "vault" } : null };
+    }
+    return { ok: true };
+  });
+  await move(["worn", "loose", "a"]);
+  expect(calls.includes("toVault/worn/T")).toBe(failure !== "spare");
+  expect(statuses()).toEqual(["worn fail", "loose ok", "a ok"]);
+  const where = { spare: "Equipped on your Titan", worn: "On your Titan", vault: "In the vault" }[failure];
+  expect(getApplyProgress()?.notes[0]).toMatch(new RegExp(`^${where}.*Refused.*worn`));
+  expect(getApplyProgress()?.notes.length).toBe(failure === "spare" ? 1 : 2);
+});
+
+test("after a refused withdrawal the last open pocket can take a worn weapon", async () => {
+  const carried = Array.from({ length: 8 }, (_, i) => gun(String(i)));
+  inventory.characters[0].inventory[BUCKETS.kinetic] = carried;
+  titan();
+  const calls = simulate(({ itemId }) => itemId === "a" ? { ok: false, error: "Refused" } : { ok: true });
+  await move(["a", "worn", ...carried.map(i => i.key)]);
+  expect(calls).toEqual(["fromVault/a/H", "equip/loose/T", "toVault/worn/T", "fromVault/worn/H"]);
+  expect(statuses()).toEqual(["a fail", "worn ok"]);
+});
+
+test("stopping during the swap finishes that weapon and skips the next", async () => {
+  titan();
+  const calls = simulate(async ({ itemId }) => {
+    if (itemId === "spare") await cancelApplyProgress();
+    return { ok: true };
+  });
+  await move(["worn", "loose"]);
+  expect(calls).toEqual(["equip/spare/T", "toVault/worn/T", "fromVault/worn/H"]);
+  expect(statuses()).toEqual(["worn ok", "loose skipped"]);
+  expect(getApplyProgress()?.finished).toBe("cancelled");
+});
+
+test("a failed second hop can fill the vault and prevent the next swap", async () => {
+  const owner = titan();
+  inventory.vault = {};
+  inventory.vaultCount = 0;
+  inventory.vaultCapacity = 1;
+  inventory.characters.push({ ...owner, id: "W", classType: 2,
+    equipped: { [BUCKETS.kinetic]: gun("second") }, inventory: { [BUCKETS.kinetic]: [gun("backup")] } });
+  const calls = simulate(({ itemId }) => itemId === "worn"
+    ? { ok: false, error: "Refused", landed: { kind: "vault" } } : { ok: true });
+  await move(["worn", "second"]);
+  expect(calls).toEqual(["equip/loose/T", "toVault/worn/T", "fromVault/worn/H"]);
+  expect(getApplyProgress()?.notes).toEqual([
+    expect.stringMatching(/Equipped on your Warlock.*Vault is full.*second/),
+    "In the vault — Refused: worn", "Your Titan equipped loose in place of worn",
+  ]);
 });

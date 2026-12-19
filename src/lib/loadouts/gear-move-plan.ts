@@ -1,6 +1,6 @@
 // "Move gear": bring a loadout's or an activity set's weapons and armor onto a character,
-// equipping nothing. Works out which moves to make and what has to stay behind, with the
-// Items page's smart moves. Pure — the run is in gear-move.ts.
+// leaving the destination outfit alone. Plans what fits with the Items page's smart moves.
+// Pure — the run is in gear-move.ts.
 import { TIER_EXOTIC, WEAPON_BUCKETS } from "../armory/stats";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { listAnd } from "../format-list";
@@ -40,8 +40,7 @@ export function wantedGear(
 }
 
 /** An item that isn't moved, and why. */
-export interface GearLeft {
-  name?: string;
+export interface GearLeft extends WantedGear {
   reason: string;
 }
 
@@ -94,14 +93,14 @@ export function planGearMoves(
     if (!GEAR_BUCKETS.has(item.bucketHash)) continue;
     if (place.kind === "character" && place.characterId === characterId) continue;
     if (!usableBy(item, target)) {
-      left.push({ name: item.name, reason: `Your ${characterName(target)} can't wear` });
+      left.push({ instanceId, name: item.name, reason: `Your ${characterName(target)} can't wear` });
     } else if (place.kind === "character" && place.equipped &&
         !(ctx.replacements && WEAPON_BUCKETS[item.bucketHash])) {
       const wearer = inventory.characters.find((c) => c.id === place.characterId)!;
       left.push({ name: item.name, reason: `Equipped on your ${characterName(wearer)}` });
     } else {
       if (place.kind !== "postmaster" && item.transferStatus & NOT_TRANSFERRABLE) {
-        left.push({ name: item.name, reason: "Cannot transfer" });
+        left.push({ instanceId, name: item.name, reason: "Cannot transfer" });
       } else queue.push(item);
     }
   }
@@ -129,11 +128,11 @@ export function planGearMoves(
     if (crowdedOut && ctx.finished) {
       reason = "No room. No unlocked spare or finished piece can move to the vault.";
     } else if (crowdedOut) {
-      reason = slot.some(i => !setIds.has(i.key))
+      reason = applying && slot.some(i => !setIds.has(i.key))
         ? "No room. Locked gear is taking up space in this slot."
         : `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`;
     }
-    left.push({ name: item.name, reason });
+    left.push({ instanceId: item.key, name: item.name, reason });
   }
   return { moves: plan.moves, left };
 }
@@ -156,9 +155,9 @@ function freePocket(
 /** Names past this many are counted, so a big set's notes stay readable. */
 const MAX_NAMES = 4;
 
-function nameList(names: readonly (string | undefined)[]): string {
+function nameList(names: readonly (string | undefined)[], limit = MAX_NAMES): string {
   const known = names.flatMap((n) => n ?? []);
-  const shown = known.length > MAX_NAMES ? known.slice(0, MAX_NAMES - 1) : known;
+  const shown = known.length > limit ? known.slice(0, limit - 1) : known;
   const rest = names.length - shown.length;
   if (rest === 0) return listAnd(shown);
   return listAnd([...shown, shown.length > 0 ? `${rest} more` : `${rest} ${rest === 1 ? "item" : "items"}`]);
@@ -169,19 +168,35 @@ export function describeLeft({ name, reason }: GearLeft): string {
 }
 
 /** One line per reason, naming what it kept back: "Equipped on your Titan: Helm A and Helm B". */
-export function leftNotes(left: readonly GearLeft[]): string[] {
+export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory): string[] {
   const byReason = new Map<string, (string | undefined)[]>();
-  for (const { name, reason } of left) byReason.set(reason, [...(byReason.get(reason) ?? []), name]);
-  return [...byReason].map(([reason, names]) => `${reason}: ${nameList(names)}`);
+  for (const { instanceId, name, reason } of left) {
+    const place = instanceId ? locate(inventory, instanceId)?.place : undefined;
+    let where = "";
+    if (place?.kind === "vault") where = "In the vault";
+    if (place?.kind === "character" || place?.kind === "postmaster") {
+      const owner = characterName(inventory.characters.find(c => c.id === place.characterId)!);
+      where = place.kind === "postmaster" ? `At your ${owner}’s Postmaster`
+        : `${place.equipped ? "Equipped on" : "On"} your ${owner}`;
+    }
+    const why = where ? `${where} — ${reason}` : reason;
+    byReason.set(why, [...(byReason.get(why) ?? []), name]);
+  }
+  return [...byReason].map(([reason, names]) => `${reason}: ${nameList(names, Infinity)}`);
 }
 
 /** What else had to move: spares sent to the vault, and items taken out of a full one. */
-export function roomNotes(steps: readonly MoveStep[]): string[] {
+export function roomNotes(steps: readonly MoveStep[], inventory: ManagerInventory): string[] {
   const line = (kind: MoveStep["to"]["kind"], text: string) => {
-    const names = steps.filter((s) => s.to.kind === kind).map((s) => s.item.name);
+    const names = steps.filter((s) => !s.replaces && s.to.kind === kind).map((s) => s.item.name);
     return names.length > 0 ? [`${text}: ${nameList(names)}`] : [];
   };
   return [
+    ...steps.flatMap(({ item, replaces, to }) => {
+      if (!replaces || to.kind !== "character") return [];
+      const owner = characterName(inventory.characters.find(c => c.id === to.characterId)!);
+      return [`Your ${owner} equipped ${item.name} in place of ${replaces.name}`];
+    }),
     ...line("vault", "Sent to the vault to make room"),
     ...line("character", "Taken out of your full vault to make room"),
   ];

@@ -37,7 +37,7 @@ export function MoveGearButton({
     );
   }
   return (
-    <TooltipLabel label="Moves every weapon and armor piece without equipping them">
+    <TooltipLabel label="Keeps your current outfit. If another character has a weapon equipped, they’ll equip a non-exotic spare to send it over.">
       <Button size={size} className={className} onClick={onClick} disabled={disabled}>
         <HugeiconsIcon
           icon={move ? Loading03Icon : ArrowDataTransferHorizontalIcon}

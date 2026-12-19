@@ -7,7 +7,9 @@ import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { vaultedNote } from "@/lib/bungie/equip-client";
 import { annotationsStore } from "@/lib/inventory/annotations";
-import { recentlyMoved, requestMoves } from "@/lib/inventory/move-queue";
+import type { ManagerInventory } from "@/lib/inventory/build";
+import { applyLocks, lockOps } from "@/lib/inventory/lock-queue";
+import { recentlyMoved, requestMoves, type MoveOutcome } from "@/lib/inventory/move-queue";
 import type { MoveStep } from "@/lib/inventory/smart-moves";
 import { peekInventory, settleMoves } from "@/lib/inventory/use-inventory";
 import { toast } from "@/lib/toast";
@@ -18,9 +20,11 @@ import {
   getApplyProgress,
   itemStepId,
   patchApplyProgress,
+  replacePendingMoves,
 } from "./apply-progress";
 import { runGearJob, type GearMoveJob, type GearMoveTarget } from "./gear-job";
-import { leftNotes, planGearMoves, roomNotes, type GearLeft, type WantedGear } from "./gear-move-plan";
+import { leftNotes, planGearMoves, roomNotes, weaponReplacements, type GearLeft, type GearMovePlan, type WantedGear } from "./gear-move-plan";
+import { checkDisplacements } from "./set-staging";
 
 // Moving a loadout's or an activity set's gear onto its character, through the Items page's
 // move queue. Like an activity set run, it lives in this module so it carries on if the
@@ -41,7 +45,7 @@ export interface GearMoveRequest {
 }
 
 /**
- * Move `gear` into `character`'s inventory, equipping nothing (see planGearMoves). The
+ * Move `gear` into `character`'s inventory, leaving their outfit alone. The
  * card lists what stayed behind and why; with nothing to move, a toast says so.
  */
 export async function moveGear(request: GearMoveRequest): Promise<void> {
@@ -54,20 +58,24 @@ async function run(
   update: (patch: Partial<GearMoveJob>) => void,
 ): Promise<void> {
   // The page's copy can be minutes old, and what fits depends on what's there now.
-  await rereadProfile(refreshArmory, 0);
+  const profile = await rereadProfile(refreshArmory, 0);
   settleMoves(queryClient);
   const account = peekInventory(queryClient);
-  if (!account) {
-    toast.error(`Couldn't move ${name} gear`, "Your inventory hasn't loaded, refresh and try again");
+  if (!profile || profile.incomplete || !account) {
+    toast.error(`Couldn't move ${name} gear`, "Couldn't refresh your inventory. Try again.");
     return;
   }
-  const { inventory, membershipId } = account;
-  const { moves, left } = planGearMoves(inventory, gear, character.id, {
+  const { membershipId } = account;
+  const withLocks = (inventory: ManagerInventory) => applyLocks(inventory, lockOps.get().filter(op => op.locked));
+  let inventory = withLocks(account.inventory);
+  const context = {
     annotations: annotationsStore.get(),
     recent: recentlyMoved(),
-  });
+    replacements: weaponReplacements(inventory),
+  };
+  let { moves, left } = planGearMoves(inventory, gear, character.id, context);
   if (moves.length === 0) {
-    const why = [...leftNotes(left), ...notes];
+    const why = [...leftNotes(left, inventory), ...notes];
     if (why.length > 0) toast.warning("Nothing to move", why.join(". "));
     else toast.info(`All of it is already on your ${CLASS_NAMES[character.classType] ?? "character"}`);
     return;
@@ -78,19 +86,20 @@ async function run(
     stopped = true;
     update({ stopping: true });
   };
+  const pendingSteps = (moves: GearMovePlan["moves"]) => moves.map(({ item }) => ({
+    id: itemStepId(item.key),
+    name: item.name,
+    icon: item.icon,
+    watermark: item.watermark,
+    gearTier: item.gearTier,
+    masterworked: item.masterworked,
+    status: "pending" as const,
+  }));
   const session = beginApplyProgress(
     {
       name: `${name} gear`,
       action: "move",
-      steps: moves.map(({ item }) => ({
-        id: itemStepId(item.key),
-        name: item.name,
-        icon: item.icon,
-        watermark: item.watermark,
-        gearTier: item.gearTier,
-        masterworked: item.masterworked,
-        status: "pending",
-      })),
+      steps: pendingSteps(moves),
       notes: [],
     },
     halt,
@@ -102,16 +111,18 @@ async function run(
   const failed: GearLeft[] = [];
   /** Everything that was moved out of the way, for gear that then failed too. */
   const madeRoom: MoveStep[] = [];
-  let ran = 0;
+  const attempted = new Set<string>();
   let signedOut = false;
-  for (const { item, steps } of moves) {
-    if (stopped) break;
-    ran++;
+  while (moves.length && !stopped) {
+    const { item, steps } = moves.shift()!;
+    attempted.add(item.key);
     patchApplyProgress(session, { type: "item-start", itemInstanceId: item.key });
-    const outcome = await requestMoves(steps, { queryClient, membershipId }, { notify: false });
+    const error = checkDisplacements(steps.filter(s => s.replaces), queryClient, membershipId);
+    const outcome: MoveOutcome = error ? { ok: false, title: "", message: error, done: 0 }
+      : await requestMoves(steps, { queryClient, membershipId }, { notify: false });
     const room = steps.slice(0, outcome.ok ? -1 : outcome.done);
     madeRoom.push(...room);
-    if (!outcome.ok) failed.push({ name: item.name, reason: outcome.message });
+    if (!outcome.ok) failed.push({ instanceId: item.key, name: item.name, reason: outcome.message });
     const vaulted = room.flatMap((s) => (s.to.kind === "vault" ? s.item.name : []));
     patchApplyProgress(session, {
       type: "item",
@@ -121,23 +132,34 @@ async function run(
         message: outcome.ok ? (vaulted.length > 0 ? vaultedNote(vaulted, (n) => n) : undefined) : outcome.message,
       },
     });
-    // Every move after this one would be refused too.
-    signedOut = !outcome.ok && outcome.reauth === true;
-    if (signedOut) break;
+    if (outcome.ok) continue;
+    // Use the queue's receipts, including a failed transfer that reached the vault.
+    // A refused move can leave a pocket free or use up the last transit space.
+    const current = peekInventory(queryClient);
+    if (!current || current.membershipId !== membershipId) {
+      signedOut = true;
+      break;
+    }
+    inventory = withLocks(current.inventory);
+    signedOut = outcome.reauth === true;
+    if (stopped || signedOut) break;
+    const remaining = gear.filter(g => !g.instanceId || !attempted.has(g.instanceId));
+    ({ moves, left } = planGearMoves(inventory, remaining, character.id, { ...context, pinned: attempted }));
+    replacePendingMoves(session, pendingSteps(moves));
   }
 
   update({ stop: undefined });
-  const cancelled = stopped && ran < moves.length;
-  if (ran < moves.length) patchApplyProgress(session, { type: "cancelled" });
-  const moved = ran - failed.length;
+  const cancelled = stopped && moves.length > 0;
+  if (moves.length) patchApplyProgress(session, { type: "cancelled" });
+  const moved = attempted.size - failed.length;
   const complete = failed.length + left.length + notes.length === 0;
   const finished = cancelled ? "cancelled" : complete ? "ok" : moved > 0 ? "partial" : "fail";
-  const summary = [...leftNotes([...left, ...failed]), ...notes, ...roomNotes(madeRoom)];
+  const summary = [...leftNotes([...left, ...failed], inventory), ...notes, ...roomNotes(madeRoom, account.inventory)];
   if (onCard()) {
     finishApplyProgress(session, finished, summary);
   } else {
     // The card was dismissed, or another apply took it over.
-    const title = `Moved ${moved} of ${moves.length + left.length} ${name} items`;
+    const title = `Moved ${moved} of ${attempted.size + moves.length + left.length} ${name} items`;
     if (finished === "ok") toast.success(`${name} gear moved`, summary.join(". ") || undefined);
     else toast.warning(title, summary.join(". ") || undefined);
   }

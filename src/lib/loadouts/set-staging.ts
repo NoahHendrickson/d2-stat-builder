@@ -145,22 +145,8 @@ export async function stageSet(
   const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
   for (const steps of batches) {
     if (stop()) return { spots, error: "Stopped while moving gear" };
-    for (const step of steps.filter(s => s.replaces || room.includes(s))) {
-      const account = peekInventory(queryClient);
-      const { key, name } = step.item;
-      const { to, replaces: requested } = step;
-      if (requested && to.kind === "character") {
-        const owner = account?.inventory.characters.find(c => c.id === to.characterId);
-        if (owner?.equipped[requested.bucketHash]?.key !== requested.key ||
-            !owner.inventory[requested.bucketHash]?.some(i => i.key === key && !(i.transferStatus & NOT_TRANSFERRABLE))) {
-          return { spots, error: `Refresh your gear before replacing ${requested.name}` };
-        }
-      }
-      if (!account || account.membershipId !== plan.membershipId || locate(account.inventory, key)?.item.locked !== false
-        || lockOps.get().some(op => op.instanceId === key && op.locked)) {
-        return { spots, error: `Check the set again before moving ${name}` };
-      }
-    }
+    const error = checkDisplacements(steps.filter(s => s.replaces || room.includes(s)), queryClient, plan.membershipId);
+    if (error) return { spots, error };
     const result = await requestMoves(steps, { queryClient, membershipId: plan.membershipId }, { notify: false });
     for (const { item, to } of steps.slice(0, result.ok ? steps.length : result.done)) {
       if (item.instanceId) spots.set(item.instanceId, spotFor(to));
@@ -170,4 +156,25 @@ export async function stageSet(
     if (!result.ok) return { spots, reauth: result.reauth, error: `${result.title} — ${result.message}` };
   }
   return { spots };
+}
+
+/** Recheck the source and outstanding locks just before a planned swap or displacement. */
+export function checkDisplacements(steps: readonly MoveStep[], queryClient: QueryClient, membershipId?: string) {
+  for (const step of steps) {
+    const account = peekInventory(queryClient);
+    const { key, name } = step.item;
+    const { to, replaces: requested } = step;
+    if (requested && to.kind === "character") {
+      const owner = account?.inventory.characters.find(c => c.id === to.characterId);
+      const worn = owner?.equipped[requested.bucketHash];
+      if (!owner || worn?.key !== requested.key || worn.transferStatus & NOT_TRANSFERRABLE ||
+          !owner.inventory[requested.bucketHash]?.some(i => i.key === key && !(i.transferStatus & NOT_TRANSFERRABLE))) {
+        return `Refresh your gear before replacing ${requested.name}`;
+      }
+    }
+    if (!account || account.membershipId !== membershipId || locate(account.inventory, key)?.item.locked !== false
+      || lockOps.get().some(op => op.instanceId === key && op.locked)) {
+      return `Check the set again before moving ${name}`;
+    }
+  }
 }

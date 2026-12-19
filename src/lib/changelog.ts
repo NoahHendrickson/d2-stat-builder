@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-18",
+    changes: [
+      "Move gear on activity sets and in-game loadouts can now swap in a spare to bring over a weapon another character has equipped.",
+    ],
+  },
+  {
     date: "2026-12-17",
     changes: [
       "Equipping a loadout or applying an activity set can now pull a worn weapon by equipping a spare on its owner.",

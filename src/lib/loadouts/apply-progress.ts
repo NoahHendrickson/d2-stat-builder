@@ -267,6 +267,13 @@ export function patchApplyProgress(id: number, event: ApplyStreamEvent, now: num
   emit();
 }
 
+/** A failed move can change which of the remaining items fit. */
+export function replacePendingMoves(id: number, pending: ApplyStep[]) {
+  if (snapshot?.session !== id || snapshot.action !== "move") return;
+  snapshot = { ...snapshot, steps: [...snapshot.steps.filter(s => s.status !== "pending"), ...pending] };
+  emit();
+}
+
 export function replaceApplyPlugSteps(id: number, plugSteps: ApplyStep[]) {
   if (snapshot?.session !== id) return;
   snapshot = { ...snapshot, planned: true, steps: withPlugSteps(snapshot.steps, plugSteps) };
