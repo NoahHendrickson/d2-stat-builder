@@ -6,7 +6,7 @@ import {
   SUPER_FONT, POWERFUL_ATTRACTION, HELMET, CHARACTER, itemResponse, fakeBungie,
   http,
 } from "./apply-plugs-fixtures";
-const { applyPlugTargets } = await import("./apply-plugs-server");
+const { applyPlugTargets, summarize } = await import("./apply-plugs-server");
 
 describe("activity set snapshot verification", () => {
   const request = {
@@ -135,6 +135,64 @@ describe("activity set snapshot verification", () => {
     const pending = applyPlugTargets({ ...request, targets });
     await vi.runAllTimersAsync();
     expect((await pending).verificationError).toBeTruthy();
+  });
+
+  test.each([1634, 1672, 5])("a refusal every insert would get (%i) ends the slot's mods", async code => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, E_HEAD] } });
+    insertSocketPlugFree.mockRejectedValue(new BungieHttpError(500, "raw", code));
+    const pending = applyPlugTargets({ ...request, targets });
+    await vi.runAllTimersAsync();
+    expect((await pending).outcomes).toMatchObject([{ result: { ok: false, code, blocked: true } }]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(code === 1672 ? 3 : 1);
+  });
+
+  test("logs the refusal that stopped a free mod's move", async () => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } });
+    insertSocketPlugFree.mockRejectedValueOnce(new BungieHttpError(500, "raw", 1676))
+      .mockRejectedValue(new BungieHttpError(500, "raw", 1634));
+    const pending = applyPlugTargets({ ...request, policy: SINGLE_APPLY, targets: { costs: {}, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [{ index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD }],
+    }] } });
+    await vi.runAllTimersAsync();
+    const { plan, outcomes } = await pending;
+    expect(outcomes).toMatchObject([{ recoveryFailed: true, result: { socketIndex: 1, plugItemHash: 80, code: 1634 } }]);
+    expect(summarize(1, plan, outcomes).codes).toEqual({ 1634: 1 });
+  });
+
+  test("a mod that can't go back reports that refusal, not the move's", async () => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } });
+    const answer = insertSocketPlugFree.getMockImplementation()!;
+    const codes = [1676, undefined, 1676, 1634];
+    insertSocketPlugFree.mockImplementation(async (...args: unknown[]) => {
+      const code = codes.shift();
+      if (code) throw new BungieHttpError(500, "raw", code);
+      return answer(...args);
+    });
+    const pending = applyPlugTargets({ ...request, policy: SINGLE_APPLY, targets: { costs: {}, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [{ index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD }],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).outcomes).toMatchObject([{ recoveryFailed: true, result: { socketIndex: 1, plugItemHash: 80, code: 1634,
+      message: expect.stringMatching(/during an activity.*Couldn't restore the original mod/) } }]);
+  });
+
+  test("a throttled move still ends the slot's mods when the mod can't go back", async () => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } });
+    const answer = insertSocketPlugFree.getMockImplementation()!;
+    const codes = [1676, undefined, 1672, 1672, 1672, 1676];
+    insertSocketPlugFree.mockImplementation(async (...args: unknown[]) => {
+      const code = codes.shift();
+      if (code) throw new BungieHttpError(500, "raw", code);
+      return answer(...args);
+    });
+    const pending = applyPlugTargets({ ...request, targets: { costs: { [MINOR_SUPER]: 1 }, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [
+        { index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD }, { index: 0, plug: MINOR_SUPER, empty: E_GEN },
+      ],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).outcomes).toMatchObject([{ recoveryFailed: true, result: { plugItemHash: 80, code: 1672, blocked: true } }]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(6);
   });
 
   test("an ambiguous first insert invalidates earlier confirmation", async () => {

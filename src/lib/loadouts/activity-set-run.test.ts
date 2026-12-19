@@ -737,4 +737,50 @@ describe("runActivitySet", () => {
     expect(recordSlotWrite).toHaveBeenCalled();
     expect(refreshArmory).toHaveBeenCalledTimes(2);
   });
+
+  const refusedPlug = (message: string, blocked?: true) => ({
+    plan: {}, equip: [], plugs: [
+      ...(blocked ? [{ itemInstanceId: "boots", socketIndex: 1, plugItemHash: 6, ok: false, message: "Hidden socket" }] : []),
+      { itemInstanceId: "boots", socketIndex: 0, plugItemHash: 5, ok: false, message, blocked },
+    ],
+    inPlace: [], verificationError: "Bungie still shows a different plug",
+  });
+
+  test("skips a slot whose mod Bungie refused, and says why", async () => {
+    applySavedLoadout.mockResolvedValueOnce(refusedPlug("You don't own that mod"));
+    await runActivitySet(runArgs());
+    expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+    expect(toastMock.warning).toHaveBeenCalledWith(
+      "Raid: 1 of 2 slots ready", expect.stringContaining("Slot 1: You don't own that mod"),
+    );
+  });
+
+  test("gives Bungie's words for trouble that ends the set", async () => {
+    const plug = { itemInstanceId: "boots", socketIndex: 0, plugItemHash: 5, ok: false, message: "Try again later", code: 1618, unknown: true };
+    applySavedLoadout.mockResolvedValueOnce({ plan: {}, equip: [], plugs: [plug], inPlace: [], unknown: true });
+    await runActivitySet(runArgs());
+    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+    expect(toastMock.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Slot 1: Try again later"));
+  });
+
+  test("skips a slot Bungie refused to relabel, but stops when the answer was lost", async () => {
+    const refused = { ok: false, error: "No", reauth: false };
+    for (const [result, calls] of [[refused, 2], [{ ...refused, blocked: true }, 1], [{ ...refused, unknown: true }, 1]] as const) {
+      relabelInGameSlot.mockClear();
+      planSetSlots.mockReturnValue(planFor(["relabel-only", "relabel-only"]));
+      relabelInGameSlot.mockResolvedValueOnce(result);
+      await runActivitySet(runArgs());
+      expect(relabelInGameSlot).toHaveBeenCalledTimes(calls);
+    }
+  });
+
+  test.each([
+    ["a mod", refusedPlug("You're in an activity", true)],
+    ["the slot save", { plan: {}, equip: [], plugs: [], inPlace: [], snapshot: { ok: false, error: "You're in an activity", reauth: false, blocked: true } }],
+  ])("stops the set when %s is refused and the next would be too", async (_, outcome) => {
+    applySavedLoadout.mockResolvedValueOnce(outcome);
+    await runActivitySet(runArgs());
+    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+    expect(toastMock.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Slot 1: You're in an activity; Stopped before 1 more"));
+  });
 });

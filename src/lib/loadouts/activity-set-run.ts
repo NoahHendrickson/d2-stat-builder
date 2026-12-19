@@ -325,14 +325,8 @@ async function run(
         settle(index, { status: "relabeled", warnings: disabledModWarnings(compiled, manifest) });
       } else {
         settle(index, { status: "failed", reason: relabel.error });
-        if (relabel.unknown) {
-          state.ended = "interrupted";
-          break;
-        }
-        if (relabel.reauth) {
-          state.ended = "signed-out";
-          break;
-        }
+        state.ended ??= endsRun(relabel);
+        if (state.ended) break;
       }
     }
 
@@ -395,7 +389,9 @@ async function run(
       }
       if (outcome?.unknown || !outcome) {
         state.ended = "interrupted";
-        settle(index, { status: "failed", reason: `${saved.loadout.name} lost connection while applying` });
+        // Bungie's own words when it answered, if only with trouble.
+        const trouble = [...(outcome?.equip ?? []), ...(outcome?.plugs ?? [])].find(r => r.unknown && r.code !== undefined);
+        settle(index, { status: "failed", reason: trouble?.message ?? `${saved.loadout.name} lost connection while applying` });
         break;
       }
       if (outcome?.cancelRequested) {
@@ -407,8 +403,16 @@ async function run(
       let cleanSlot = false;
       const missingEquip = rotationSlot?.gearIds.some(id => !outcome.equip.some(r => r.itemInstanceId === id && r.ok));
       if (!fullyApplied(outcome) || missingEquip) {
-        const error = outcome.verificationError ?? outcome.equip.find(r => !r.ok)?.message ?? outcome.plugs.find(r => !r.ok)?.message;
+        // What ends the run is the reason to show. Otherwise Bungie's own comes before the
+        // final check's, which a refused mod also fails.
+        const failures = [...outcome.equip, ...outcome.plugs].filter(r => !r.ok);
+        const ending = failures.find(endsRun);
+        const error = (ending ?? failures[0])?.message ?? outcome.verificationError;
         settle(index, { status: "failed", reason: error ?? `${saved.loadout.name} didn't fully apply` });
+        if (ending) {
+          state.ended ??= "interrupted";
+          break;
+        }
       } else {
         // A set never starts a separate snapshot after the stream. A missing
         // receipt may mean cancellation, failed verification or a spent budget.
@@ -430,12 +434,9 @@ async function run(
           cleanSlot = true;
         } else {
           settle(index, { status: "failed", reason: snapshot.error });
-          if (snapshot.unknown) {
-            state.ended = "interrupted";
-            break;
-          }
-          if (snapshot.reauth) {
-            state.ended = "signed-out";
+          const ended = endsRun(snapshot);
+          if (ended) {
+            state.ended = ended;
             break;
           }
         }
@@ -507,6 +508,12 @@ interface RunState {
   ended?: "stopped" | "cancelled" | "signed-out" | "interrupted";
   /** Browser time at the last gear action's receipt, independent of later reads. */
   equippedAt?: number;
+}
+
+/** How a failed write ends the run, or undefined to go on to the next slot. */
+function endsRun(r: { reauth?: boolean; unknown?: boolean; blocked?: boolean }): RunState["ended"] {
+  if (r.unknown || r.blocked) return "interrupted";
+  if (r.reauth) return "signed-out";
 }
 
 interface FinishRequest extends Pick<SetRunRequest, "queryClient" | "manifest" | "refreshArmory"> {

@@ -132,7 +132,9 @@ function logApply(line: {
   ms: number;
   kind: "set" | "save" | "equip" | "outfit";
   timing: ReturnType<typeof applyTiming>["totals"];
-  equip: { ok: number; failed: number };
+  equip: { ok: number; failed: number; codes?: Record<number, number> };
+  /** PlatformErrorCode that refused the slot save, or ended the apply. */
+  code?: number;
   plugs?: PlugSummary;
 }) {
   console.info(`[apply-loadout] ${JSON.stringify(line)}`);
@@ -236,7 +238,8 @@ export async function POST(request: Request) {
 
   // For the one summary line each apply logs (see logApply).
   let outcome: ApplyOutcomeKind = "error";
-  let equipCounts = { ok: 0, failed: 0 };
+  let equipCounts: Parameters<typeof logApply>[0]["equip"] = { ok: 0, failed: 0 };
+  let errorCode: number | undefined;
   let plan: LivePlan | undefined;
   /** Filled as each insert settles, so a cancelled or failed apply still logs what ran. */
   const outcomes: PlugOutcome[] = [];
@@ -304,7 +307,9 @@ export async function POST(request: Request) {
             : [];
 
         const equipOk = equip.filter((r) => r.ok).length;
-        equipCounts = { ok: equipOk, failed: equip.length - equipOk };
+        const codes: Record<number, number> = {};
+        for (const { code } of equip) if (code !== undefined) codes[code] = (codes[code] ?? 0) + 1;
+        equipCounts = { ok: equipOk, failed: equip.length - equipOk, codes };
         if (policy.allOrNothing && equipCounts.failed) {
           send({ type: "plugs-planned", plugs: [], inPlace: [] });
           send({ type: "done", equip, plugs: [], items: {} });
@@ -362,6 +367,7 @@ export async function POST(request: Request) {
             : undefined,
         });
 
+        if (snapshotOutcome && !snapshotOutcome.ok) errorCode = snapshotOutcome.code;
         send({
           type: "done",
           equip,
@@ -377,6 +383,7 @@ export async function POST(request: Request) {
           send({ type: "cancelled" });
           return;
         }
+        if (err instanceof BungieHttpError) errorCode = err.code;
         // Cookies can't change once the stream has started, so unlike the equip route
         // the dead session isn't cleared here: the client signs out on `reauth`.
         send(streamError(err));
@@ -388,6 +395,7 @@ export async function POST(request: Request) {
           timing: totals,
           ms: Date.now() - startedAt,
           equip: equipCounts,
+          code: errorCode,
           plugs: plan && summarize(targets.items.length, plan, outcomes),
         });
         if (!closed) {

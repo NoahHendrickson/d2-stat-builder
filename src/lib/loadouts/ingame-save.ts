@@ -337,12 +337,14 @@ async function slotRequest(method: "POST" | "PATCH" | "PUT" | "DELETE", body: Sl
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => null)) as
-      | { ok?: boolean; error?: string; reauth?: boolean }
+      | SlotActionResult
+      | { ok?: undefined; error?: string; reauth?: boolean }
       | null;
-    if (res.ok && data?.ok === true) {
-      return { ok: true };
-    }
-    return { ok: false, error: data?.error ?? "Bungie request failed", reauth: data?.reauth === true,
+    if (data?.ok === true && res.ok) return { ok: true };
+    // The route's own answer says whether the write may have landed. Others only have a status.
+    if (data?.ok === false) return data;
+    const refused = data?.ok ? null : data;
+    return { ok: false, error: refused?.error ?? "Bungie request failed", reauth: refused?.reauth === true,
       ...(res.status >= 500 || res.ok ? { unknown: true } : {}) };
   } catch {
     return { ok: false, error: "Check your connection and try again", reauth: false, unknown: true };

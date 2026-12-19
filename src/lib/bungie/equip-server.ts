@@ -17,8 +17,8 @@ import {
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
 import type { SlotActionResult } from "./ingame-loadouts";
+import { isRefusal, writeFailure, type WriteFailure } from "./refusals";
 import {
-  THROTTLED_MESSAGE,
   createPacer,
   isThrottled,
   withThrottleRetry,
@@ -51,23 +51,18 @@ export const PLUG_THROTTLED_REST_MS = 200;
 const SUCCESS = 1;
 
 /** Friendly text for the PlatformErrorCodes an equip realistically returns. */
-export const EQUIP_MESSAGES: Record<number, string> = {
+const EQUIP_MESSAGES: Record<number, string> = {
   1623: "Item not found — your inventory may be stale, refresh your gear",
   1640: "That item can't be equipped right now",
   1641: "Only one exotic can be equipped at a time",
   1642: "No room on that character — free up inventory space",
-  1671: "Can't equip during an activity — go to orbit or a social space",
+  // Every throttle, not just DestinyThrottledByGameServer.
   1672: "Moved, but Bungie is limiting equips — apply again in a moment",
 };
 
-function equipMessage(err: unknown): string {
-  if (isThrottled(err)) return EQUIP_MESSAGES[1672];
-  const code = err instanceof BungieHttpError ? err.code : undefined;
-  return (
-    (code !== undefined ? EQUIP_MESSAGES[code] : undefined) ??
-    (err instanceof Error ? err.message : "Equip failed")
-  );
-}
+export const equipFailure = (err: unknown): WriteFailure => writeFailure(err, "equip", EQUIP_MESSAGES);
+/** A piece's own refusal inside an EquipItems answer. */
+const receiptError = (status: number) => new BungieHttpError(200, `Equip failed (code ${status})`, status);
 
 /** DestinyNoRoomInDestination — the target bucket (character slot or vault) is full. */
 const NO_ROOM = 1642;
@@ -79,20 +74,15 @@ const TRANSFER_MESSAGES: Record<number, string> = {
   1623: "Item not found — your inventory may be stale, refresh your gear", // DestinyItemNotFound
   1656: "Equipped on another character — equip something else on them first", // DestinyCannotPerformActionOnEquippedItem
   1660: "That item can't be transferred", // DestinyItemNotTransferrable
-  1671: "Can't move items during an activity — go to orbit or a social space", // DestinyCannotPerformActionAtThisLocation
 };
 const VAULT_FULL_MESSAGE = "Vault is full — free up vault space";
 const CHARACTER_FULL_MESSAGE = "No room on that character — free up inventory space";
 
-export function transferMessage(err: unknown, toVault: boolean): string {
-  const code = err instanceof BungieHttpError ? err.code : undefined;
-  if (code === NO_ROOM) return toVault ? VAULT_FULL_MESSAGE : CHARACTER_FULL_MESSAGE;
-  if (isThrottled(err)) return THROTTLED_MESSAGE;
-  return (
-    (code !== undefined ? TRANSFER_MESSAGES[code] : undefined) ??
-    (err instanceof Error ? err.message : "Transfer failed")
-  );
-}
+export const transferFailure = (err: unknown, toVault: boolean): WriteFailure =>
+  writeFailure(err, "move items", {
+    ...TRANSFER_MESSAGES,
+    [NO_ROOM]: toVault ? VAULT_FULL_MESSAGE : CHARACTER_FULL_MESSAGE,
+  });
 
 /** A failed pull leaves the piece in the postmaster; say so, since that's where to look. */
 function pullMessage(message: string): string {
@@ -108,7 +98,6 @@ function pullMessage(message: string): string {
 const PLUG_MESSAGES: Record<number, string> = {
   1623: "Item not found — refresh your gear", // DestinyItemNotFound
   1663: "Bungie won't allow that change on this item right now — try it in-game", // DestinyItemActionForbidden
-  1671: "Can't change mods or cosmetics during an activity — go to orbit or a social space", // DestinyCannotPerformActionAtThisLocation
   1676: "That mod or cosmetic can't go in that socket (or there isn't enough armor energy)", // DestinyFailedPlugInsertionRules
   1677: "Socket not found — refresh your gear", // DestinySocketNotFound
   1678: "Socket is locked — unlock it in-game first (e.g. a fragment slot)", // DestinySocketActionNotAllowed
@@ -119,16 +108,14 @@ const OUT_OF_TIME_MESSAGE = "Not attempted — the apply ran out of time. Apply 
 /** DestinySocketAlreadyHasPlug — the plug is already there, which is what we wanted. */
 const SOCKET_ALREADY_HAS_PLUG = 1679;
 
-export interface ItemResult {
+export interface ItemResult extends Partial<WriteFailure> {
   itemInstanceId: string;
   ok: boolean;
-  message?: string;
   /** Instance ids of pieces vaulted off the target character to make room for this one. */
   vaulted?: string[];
   /** Not equipped, but it did reach the target character's inventory. */
   staged?: true;
   landed?: { location: "vault" | "inventory"; characterId?: string };
-  unknown?: true;
 }
 
 export interface PlugRequest {
@@ -137,10 +124,8 @@ export interface PlugRequest {
   plugItemHash: number;
 }
 
-export interface PlugResult extends PlugRequest {
+export interface PlugResult extends PlugRequest, Partial<WriteFailure> {
   ok: boolean;
-  message?: string;
-  unknown?: true;
 }
 
 /** POST /api/bungie/apply-loadout response. */
@@ -290,8 +275,11 @@ export async function stageAndEquip({
   /** Awaited cancel check right before `EquipItems` (defaults to `shouldStop`). */
   confirmStop?: StopCheck;
 }): Promise<ItemResult[]> {
-  const failed = new Map<string, string>();
-  const ambiguous = (err: unknown) => policy.abortOnAmbiguous && (!(err instanceof BungieHttpError) || err.status >= 500 || !err.code);
+  const failed = new Map<string, WriteFailure>();
+  const ambiguous = (err: unknown) => policy.abortOnAmbiguous && !isRefusal(err);
+  /** A piece whose answer was lost ends a set. A single apply just reports it as failed. */
+  const itemFailure = ({ unknown, ...why }: WriteFailure): WriteFailure =>
+    policy.abortOnAmbiguous && unknown ? { ...why, unknown } : why;
   /** Staged item → spares vaulted to make room for it. */
   const vaulted = new Map<string, string[]>();
   const started = new Set<string>();
@@ -310,7 +298,7 @@ export async function stageAndEquip({
   for (const item of items) {
     const reason = transferBlockReason(item, characterId);
     if (reason) {
-      failed.set(item.itemInstanceId, reason);
+      failed.set(item.itemInstanceId, { message: reason });
       start(item.itemInstanceId);
       emitResult({ itemInstanceId: item.itemInstanceId, ok: false, message: reason });
     }
@@ -402,18 +390,18 @@ export async function stageAndEquip({
           (limit) => liveSpares(action.itemId, action.characterId, limit),
           tried,
         );
-    let message: string | undefined;
+    let failure: WriteFailure | undefined;
     for (;;) {
       try {
         await transfer(action);
         landings.set(action.itemId, spotFor(action.transferToVault
           ? { kind: "vault" } : { kind: "character", characterId: action.characterId }));
-        message = undefined;
+        failure = undefined;
         break;
       } catch (err) {
         if (err instanceof BungieHttpError && err.status === 401) throw err;
         if (ambiguous(err)) throw err;
-        message = transferMessage(err, action.transferToVault);
+        failure = itemFailure(transferFailure(err, action.transferToVault));
         if (!source || !isNoRoom(err)) break;
       }
       let madeRoom = false;
@@ -432,11 +420,11 @@ export async function stageAndEquip({
         } catch (err) {
           if (err instanceof BungieHttpError && err.status === 401) throw err;
           if (ambiguous(err)) throw err;
+          failure = itemFailure(transferFailure(err, true));
           if (isNoRoom(err)) {
-            message = VAULT_FULL_MESSAGE;
             source.close();
           } else {
-            message = `Couldn't make room: ${transferMessage(err, true)}`;
+            failure.message = `Couldn't make room: ${failure.message}`;
             // A stale entry in the client's list; it mustn't use up the live ones.
             if (err instanceof BungieHttpError && err.code === ITEM_NOT_FOUND) source.refund();
           }
@@ -444,10 +432,10 @@ export async function stageAndEquip({
       }
       if (!madeRoom) break;
     }
-    if (message !== undefined) {
-      if (action.pull) message = pullMessage(message);
-      failed.set(action.itemId, message);
-      emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, message }));
+    if (failure) {
+      if (action.pull) failure.message = pullMessage(failure.message);
+      failed.set(action.itemId, failure);
+      emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, ...failure }));
     } else if (mode === "equip" && lastHop.get(action.itemId) === action) {
       started.delete(action.itemId); // It starts again when it's equipped.
       onProgress?.({ type: "item-staged", itemInstanceId: action.itemId });
@@ -457,7 +445,7 @@ export async function stageAndEquip({
   const stagedIds = items.map((i) => i.itemInstanceId).filter((id) => !failed.has(id));
   const results: ItemResult[] = [];
   if (policy.allOrNothing && failed.size) {
-    for (const id of stagedIds) failed.set(id, "Skipped after a required transfer failed");
+    for (const id of stagedIds) failed.set(id, { message: "Skipped after a required transfer failed" });
   } else if (mode === "move") {
     for (const id of stagedIds) {
       start(id);
@@ -481,9 +469,9 @@ export async function stageAndEquip({
         // lock) fails each piece in it, keeping the spares already vaulted for them.
         if (err instanceof BungieHttpError && err.status === 401) throw err;
         if (ambiguous(err)) throw err;
-        const message = equipMessage(err);
+        const failure = itemFailure(equipFailure(err));
         for (const id of ids) {
-          const result = withVaulted({ itemInstanceId: id, ok: false, message, staged: true });
+          const result = withVaulted({ itemInstanceId: id, ok: false, ...failure, staged: true });
           results.push(result);
           emitResult(result);
         }
@@ -502,10 +490,7 @@ export async function stageAndEquip({
         const result = withVaulted({
           itemInstanceId: r.itemInstanceId,
           ok,
-          message: ok
-            ? undefined
-            : (EQUIP_MESSAGES[r.equipStatus] ?? `Equip failed (code ${r.equipStatus})`),
-          ...(ok ? {} : { staged: true as const }),
+          ...(ok ? {} : { ...itemFailure(equipFailure(receiptError(r.equipStatus))), staged: true as const }),
         });
         results.push(result);
         emitResult(result);
@@ -536,13 +521,13 @@ export async function stageAndEquip({
     }
     await collect(left(first));
     if (policy.allOrNothing && results.some(r => !r.ok)) {
-      for (const id of left(second)) failed.set(id, "Skipped exotic after a required equip failed");
+      for (const id of left(second)) failed.set(id, { message: "Skipped exotic after a required equip failed" });
     } else {
       await collect(left(second));
     }
   }
-  for (const [itemInstanceId, message] of failed) {
-    const result = withVaulted({ itemInstanceId, ok: false, message });
+  for (const [itemInstanceId, failure] of failed) {
+    const result = withVaulted({ itemInstanceId, ok: false, ...failure });
     results.push(result);
     emitResult(result);
   }
@@ -571,35 +556,30 @@ export type PlugAttempt =
       /** The item after the insert, when Bungie says. */
       response?: DestinyItemChangeResponse;
     }
-  | {
-      ok: false;
-      message: string;
-      unknown?: true;
-      /** Bungie's PlatformErrorCode; absent when the insert never went out. */
-      code?: number;
-    };
+  /** No `code` when the insert never went out. */
+  | ({ ok: false } & WriteFailure);
 
 /**
  * One insert at a time, spaced per PLUG_SPACING_MS / PLUG_REST_MS across every call (the
  * character must be in orbit, a social space, or offline). "Free" inserts cover armor
  * mods, tuning, artifice, and subclass fragments without Advanced Write Actions. A 401
- * is re-thrown; other errors become a failed attempt. After an in-activity error (1671),
- * or once `deadline` passes, later calls fail without going out. `onStart` runs just
- * before the insert is sent (or reported not sent).
+ * is re-thrown; other errors become a failed attempt. After a refusal every insert
+ * would get (in an activity, Bungie down), or once `deadline` passes, later calls fail
+ * without going out. `onStart` runs just before the insert is sent (or reported not sent).
  */
 export function plugInserter({ http, membershipType, characterId, shouldStop, deadline }: PlugInserterOptions) {
-  /** Set once the rest can't run (in an activity, out of time): their failure message. */
-  let skipMessage: string | undefined;
+  /** Set once the rest can't run (in an activity, out of time): why. */
+  let skip: WriteFailure | undefined;
   const pacer = createPacer(PLUG_SPACING_MS);
   let restMs = PLUG_REST_MS;
   return async (plug: PlugRequest, onStart?: () => void): Promise<PlugAttempt> => {
-    if (!skipMessage) {
+    if (!skip) {
       await pacer.wait(restMs);
-      if (deadline !== undefined && Date.now() >= deadline) skipMessage = OUT_OF_TIME_MESSAGE;
+      if (deadline !== undefined && Date.now() >= deadline) skip = { message: OUT_OF_TIME_MESSAGE };
     }
-    if (skipMessage) {
+    if (skip) {
       onStart?.();
-      return { ok: false, message: skipMessage };
+      return { ok: false, ...skip };
     }
     await checkpoint(shouldStop);
     onStart?.();
@@ -628,17 +608,11 @@ export function plugInserter({ http, membershipType, characterId, shouldStop, de
     } catch (err) {
       if (err instanceof BungieHttpError && err.status === 401) throw err;
       if (err instanceof ApplyCancelledError) throw err;
-      const code = err instanceof BungieHttpError && err.status < 500 ? err.code : undefined;
-      if (code === SOCKET_ALREADY_HAS_PLUG) return { ok: true, alreadyThere: true };
-      if (code === 1671) skipMessage = PLUG_MESSAGES[1671];
-      return {
-        ok: false,
-        ...(code !== undefined ? { code } : { unknown: true as const }),
-        message: isThrottled(err)
-          ? THROTTLED_MESSAGE
-          : ((code !== undefined ? PLUG_MESSAGES[code] : undefined) ??
-            (err instanceof Error ? err.message : "Mod insert failed")),
-      };
+      if (err instanceof BungieHttpError && err.code === SOCKET_ALREADY_HAS_PLUG) return { ok: true, alreadyThere: true };
+      const failure = writeFailure(err, "change mods or cosmetics", PLUG_MESSAGES);
+      // A throttle passes, so a single apply still tries the next one.
+      if (failure.blocked && !isThrottled(err)) skip = { message: failure.message, blocked: true };
+      return { ok: false, ...failure };
     } finally {
       pacer.markEnd();
     }
@@ -660,7 +634,7 @@ export async function insertPlugs({
     const attempt = await insert(plug, () => onProgress?.({ phase: "start", plug }));
     const result: PlugResult = attempt.ok
       ? { ...plug, ok: true }
-      : { ...plug, ok: false, message: attempt.message };
+      : { ...plug, ...attempt };
     results.push(result);
     onProgress?.({ phase: "result", result });
   }

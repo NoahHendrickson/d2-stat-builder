@@ -948,7 +948,7 @@ describe("a slot planned right after another slot changed the same piece", () =>
     await vi.runAllTimersAsync();
     const { outcomes } = await run;
     expect(insertSocketPlugFree.mock.calls.map((c) => c[1].plug.socketIndex)).toEqual([1, 3]);
-    expect(outcomes.map((o) => [o.result.socketIndex, o.code, o.retried])).toEqual([
+    expect(outcomes.map((o) => [o.result.socketIndex, o.result.code, o.retried])).toEqual([
       [1, 1676, false],
       [3, 1678, false],
     ]);
