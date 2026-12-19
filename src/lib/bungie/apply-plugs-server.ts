@@ -589,6 +589,7 @@ export async function applyPlugTargets({
         moved.code = undefined; // Do not defer a failed recovery.
         moved.result.message += " Couldn't restore the original mod. Check the piece.";
         moved.result.unknown = restored.unknown;
+        moved.result.code = restored.code ?? moved.result.code;
       }
     }
     return moved;

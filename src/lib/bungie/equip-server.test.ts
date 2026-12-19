@@ -293,7 +293,7 @@ describe("stageAndEquip make-room from the live inventory", () => {
       .mockRejectedValueOnce(cantMove()); // live-1 — the third try; live-2 is never attempted
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [slottedHelm], spares });
     expect(moved()).toEqual([["helm", false], ["spare-1", true], ["spare-2", true], ["live-1", true]]);
-    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: false, code: 1642, message: "Couldn't make room: That item can't be transferred" });
+    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: false, code: 1660, message: "Couldn't make room: That item can't be transferred" });
   });
 });
 
