@@ -695,6 +695,12 @@ describe("required set gear", () => {
     expect(results).toEqual([{ itemInstanceId: "helm", ok: true, vaulted: ["spare-1"] }]);
   });
 
+  test("the code matches the last spare's refusal", async () => {
+    transferItem.mockRejectedValueOnce(refusal(1642)).mockRejectedValueOnce(refusal(1660)).mockRejectedValueOnce(refusal(1642));
+    const results = await run({ ...base, items: [helm], spares });
+    expect(results).toMatchObject([{ ok: false, code: 1642, message: "Vault is full — free up vault space" }]);
+  });
+
   test.each([undefined, 1643, 1645, 9999])("a 5xx with code %s may have landed, so the set's apply ends", async (code) => {
     const error = new BungieHttpError(500, "raw", code);
     equipItems.mockRejectedValue(error);

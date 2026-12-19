@@ -447,12 +447,12 @@ export async function stageAndEquip({
         } catch (err) {
           if (err instanceof BungieHttpError && err.status === 401) throw err;
           if (ambiguous(err)) throw err;
+          noteCode(action.itemId, errorCode(err));
           if (isNoRoom(err)) {
             message = VAULT_FULL_MESSAGE;
             source.close();
           } else {
             message = `Couldn't make room: ${transferMessage(err, true)}`;
-            noteCode(action.itemId, errorCode(err));
             // A stale entry in the client's list; it mustn't use up the live ones.
             if (err instanceof BungieHttpError && err.code === ITEM_NOT_FOUND) source.refund();
           }
