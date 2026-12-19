@@ -272,6 +272,8 @@ export async function POST(request: Request) {
           targets: reads,
         });
 
+        // A set equips its worn subclass and artifact again, whatever the reads say.
+        const canSkip = (id: string) => !policy.reequipWorn || items.some(i => i.itemInstanceId === id && i.slot);
         const equip =
           items.length > 0
             ? await stageAndEquip({
@@ -282,27 +284,22 @@ export async function POST(request: Request) {
                 items,
                 spares,
                 policy,
-                alreadyWorn: async () => {
-                  const worn = new Set(confirmedWorn);
-                  // After a transition the run's equip receipts supersede lagging reads.
-                  if (policy.preferReceipts && worn.size) return worn;
-                  const live = await livePromise;
-                  for (const [id, item] of live) {
-                    if (item.worn && (!policy.reequipWorn || items.some(i => i.itemInstanceId === id && i.slot))) worn.add(id);
-                  }
-                  return worn;
+                alreadyWorn: {
+                  ids: new Set([...confirmedWorn, ...reads.items.map(t => t.itemInstanceId).filter(canSkip)]),
+                  read: async () => {
+                    const worn = new Set(confirmedWorn);
+                    // After a transition the run's equip receipts supersede lagging reads.
+                    if (policy.preferReceipts && worn.size) return worn;
+                    const live = await livePromise;
+                    for (const [id, item] of live) {
+                      if (item.worn && canSkip(id)) worn.add(id);
+                    }
+                    return worn;
+                  },
                 },
                 shouldStop,
                 confirmStop,
-                onProgress: (event) => {
-                  if (event.phase === "start") {
-                    send({ type: "item-start", itemInstanceId: event.itemInstanceId });
-                  } else if (event.phase === "staged") {
-                    send({ type: "item-staged", itemInstanceId: event.itemInstanceId });
-                  } else {
-                    send({ type: "item", result: event.result });
-                  }
-                },
+                onProgress: send,
               })
             : [];
 

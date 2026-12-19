@@ -137,10 +137,10 @@ export function parseApplyStreamEvent(line: string): ApplyStreamEvent | null {
   }
 }
 
-/** Bungie's average answer time for one insert, measured on production in December 2026. */
-const DEFAULT_PLUG_MS = 4000;
-/** How many inserts the default counts as, so one fast or slow answer doesn't swing the estimate. */
-const DEFAULT_PLUG_WEIGHT = 3;
+/** Production average for one insert (December 2026), counted as 3 samples so one answer doesn't swing it. */
+const PLUG_TIMING_PRIOR = { samples: 3, avgMs: 4000 };
+/** Faster than Bungie ever answers: the server skipped the insert, so it says nothing about the rest. */
+const SKIPPED_PLUG_MS = 100;
 const MIN_PLUG_SAMPLE_MS = 520;
 const MAX_PLUG_SAMPLE_MS = 12_000;
 const DEFAULT_ITEM_MS = 400;
@@ -161,7 +161,7 @@ export function estimateRemainingMs(
   now?: number,
 ): number {
   if (state.action === "move" || state.finished || state.phase || !state.planned) return 0;
-  const avgPlugMs = state.plugTiming?.avgMs ?? DEFAULT_PLUG_MS;
+  const avgPlugMs = (state.plugTiming ?? PLUG_TIMING_PRIOR).avgMs;
   let pendingItems = 0;
   let pendingPlugs = 0;
   for (const step of state.steps) {
@@ -171,7 +171,8 @@ export function estimateRemainingMs(
   }
   const snapshotMs = state.hasSnapshot ? SNAPSHOT_ESTIMATE_MS : 0;
   const startedAt = state.plugTiming?.activeStartedAt;
-  const elapsedMs = now === undefined || startedAt === undefined
+  // A repair insert has no step of its own, so there's nothing to take its time off.
+  const elapsedMs = now === undefined || startedAt === undefined || pendingPlugs === 0
     ? 0
     : Math.min(avgPlugMs, Math.max(0, now - startedAt));
   return Math.round(pendingItems * DEFAULT_ITEM_MS + pendingPlugs * avgPlugMs - elapsedMs + snapshotMs);
@@ -278,20 +279,14 @@ export function patchApplyProgress(id: number, event: ApplyStreamEvent, now: num
   }
   let plugTiming = snapshot.plugTiming;
   if (event.type === "plug-start") {
-    plugTiming = {
-      samples: plugTiming?.samples ?? 0,
-      avgMs: plugTiming?.avgMs ?? DEFAULT_PLUG_MS,
-      activeStartedAt: now,
-    };
+    plugTiming = { ...(plugTiming ?? PLUG_TIMING_PRIOR), activeStartedAt: now };
   } else if (event.type === "plug" && plugTiming?.activeStartedAt !== undefined) {
-    const sample = Math.min(
-      MAX_PLUG_SAMPLE_MS,
-      Math.max(MIN_PLUG_SAMPLE_MS, now - plugTiming.activeStartedAt),
-    );
-    const samples = plugTiming.samples + 1;
-    const weight = plugTiming.samples + DEFAULT_PLUG_WEIGHT;
-    const avgMs = (plugTiming.avgMs * weight + sample) / (weight + 1);
-    plugTiming = { samples, avgMs };
+    const { samples, avgMs, activeStartedAt } = plugTiming;
+    const elapsed = now - activeStartedAt;
+    const sample = Math.min(MAX_PLUG_SAMPLE_MS, Math.max(MIN_PLUG_SAMPLE_MS, elapsed));
+    plugTiming = elapsed < SKIPPED_PLUG_MS
+      ? { samples, avgMs }
+      : { samples: samples + 1, avgMs: (avgMs * samples + sample) / (samples + 1) };
   }
   snapshot = { ...snapshot, steps: applyStreamEvent(snapshot.steps, event), phase, plugTiming };
   emit();

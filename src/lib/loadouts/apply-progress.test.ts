@@ -170,8 +170,17 @@ describe("snapshot-start phase and live ETA", () => {
       expect(estimateRemainingMs(getApplyProgress()!, 500)).toBe(3 * 4000 + 1500);
       // One answer moves the 4 s average without replacing it.
       patchApplyProgress(id, { type: "plug", result: { ...p1, ok: true } }, 3000);
-      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 1, avgMs: 3500 });
+      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 4, avgMs: 3500 });
       expect(estimateRemainingMs(getApplyProgress()!)).toBe(2 * 3500 + 1500);
+      // A mod skipped after its piece failed to equip is answered at once, and says nothing about speed.
+      patchApplyProgress(id, { type: "plug-start", plug: p2 }, 4000);
+      patchApplyProgress(id, { type: "plug", result: { ...p2, ok: false } }, 4002);
+      expect(getApplyProgress()?.plugTiming).toEqual({ samples: 4, avgMs: 3500 });
+      // A repair insert has no step: the save is still to come, so the time left doesn't run out.
+      patchApplyProgress(id, { type: "plug-start", plug: p3 }, 4100);
+      patchApplyProgress(id, { type: "plug", result: { ...p3, ok: true } }, 7600);
+      patchApplyProgress(id, { type: "plug-start", plug: { ...p3, socketIndex: 9 } }, 7700);
+      expect(estimateRemainingMs(getApplyProgress()!, 10_700)).toBe(1500);
       patchApplyProgress(id, { type: "snapshot-start", loadoutIndex: 2 }, 5000);
       expect(getApplyProgress()?.phase).toBe("Saving to slot 3…");
       expect(estimateRemainingMs(getApplyProgress()!)).toBe(0);

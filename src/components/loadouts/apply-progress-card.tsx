@@ -191,26 +191,30 @@ function SetRunHeader({ setRun }: { setRun: SetRunJob }) {
   );
 }
 
-function ApplySteps({ state }: { state: ApplyProgressState }) {
-  const words = WORDS[state.action];
-  const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
-  const status = state.phase ?? checkingLabel(state);
+/** Counts down during an insert, which takes Bungie seconds to answer. */
+function TimeLeft({ state }: { state: ApplyProgressState }) {
   const insertStartedAt = state.finished ? undefined : state.plugTiming?.activeStartedAt;
-  // Counts the time left down during an insert, which takes Bungie seconds to answer.
   const [now, setNow] = useState<number>();
   useEffect(() => {
     if (insertStartedAt === undefined) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [insertStartedAt]);
-  const eta = status ? null : formatEta(estimateRemainingMs(state, now));
+  const eta = formatEta(estimateRemainingMs(state, now));
+  // Not read out on every tick: the card is a live region.
+  return eta && <span aria-live="off">{` · ${eta}`}</span>;
+}
+
+function ApplySteps({ state }: { state: ApplyProgressState }) {
+  const words = WORDS[state.action];
+  const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
+  const status = state.phase ?? checkingLabel(state);
 
   return (
     <>
       <p className="text-muted-foreground shrink-0 truncate text-xs tabular-nums">
         {status ?? `${done}/${state.steps.length}`}
-        {/* Not read out on every tick: the card is a live region. */}
-        {eta && <span aria-live="off">{` · ${eta}`}</span>}
+        {!status && <TimeLeft state={state} />}
       </p>
       {/* -m-1 p-1 leaves room for the status badges, which scrolling would clip. */}
       <div className="d2-scroll -m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">

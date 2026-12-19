@@ -178,10 +178,7 @@ export type ApplyStreamEvent =
   | { type: "cancelled" }
   | { type: "error"; error: string; reauth?: boolean };
 
-export type EquipProgressEvent =
-  | { phase: "start"; itemInstanceId: string }
-  | { phase: "staged"; itemInstanceId: string }
-  | { phase: "result"; result: ItemResult };
+export type EquipProgressEvent = Extract<ApplyStreamEvent, { type: "item-start" | "item-staged" | "item" }>;
 
 export type PlugProgressEvent =
   | { phase: "start"; plug: PlugRequest }
@@ -281,12 +278,12 @@ export async function stageAndEquip({
   mode?: "move" | "equip";
   policy?: ApplyPolicy;
   /**
-   * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads).
-   * Items that both the client and Bungie show as already equipped on this character skip
-   * re-equipping. Only asked when the client shows one, and nothing else waits for it
-   * except a batch that has to follow that item.
+   * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads),
+   * and which ids those reads can answer for. An item that both the client and Bungie show
+   * as already equipped on this character skips re-equipping. Only read when there may be
+   * one, and only the equips that have to follow it wait.
    */
-  alreadyWorn?: () => Promise<ReadonlySet<string>>;
+  alreadyWorn?: { ids: ReadonlySet<string>; read: () => Promise<ReadonlySet<string>> };
   onProgress?: (event: EquipProgressEvent) => void;
   /** Checked before each item, and between hops when the policy requires it. */
   shouldStop?: StopCheck;
@@ -302,12 +299,12 @@ export async function stageAndEquip({
   const start = (id: string) => {
     if (started.has(id)) return;
     started.add(id);
-    onProgress?.({ phase: "start", itemInstanceId: id });
+    onProgress?.({ type: "item-start", itemInstanceId: id });
   };
   const emitResult = (result: ItemResult) => {
     if (emitted.has(result.itemInstanceId)) return;
     emitted.add(result.itemInstanceId);
-    onProgress?.({ phase: "result", result });
+    onProgress?.({ type: "item", result });
   };
 
   for (const item of items) {
@@ -452,7 +449,8 @@ export async function stageAndEquip({
       failed.set(action.itemId, message);
       emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, message }));
     } else if (mode === "equip" && lastHop.get(action.itemId) === action) {
-      onProgress?.({ phase: "staged", itemInstanceId: action.itemId });
+      started.delete(action.itemId); // It starts again when it's equipped.
+      onProgress?.({ type: "item-staged", itemInstanceId: action.itemId });
     }
   }
 
@@ -468,11 +466,10 @@ export async function stageAndEquip({
       emitResult(result);
     }
   } else if (stagedIds.length > 0) {
-    await checkpoint(confirmStop ?? shouldStop);
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
-      // Not `start`: a transferred item already started once, then waited here.
-      for (const id of ids) onProgress?.({ phase: "start", itemInstanceId: id });
+      await checkpoint(confirmStop ?? shouldStop);
+      for (const id of ids) start(id);
       let res;
       try {
         res = await pacer.run(async () => {
@@ -514,39 +511,34 @@ export async function stageAndEquip({
         emitResult(result);
       }
     };
+    // Legendaries first so a currently equipped exotic in another slot comes off
+    // before the loadout's exotic is equipped (Bungie 1641 otherwise).
+    const { first, second } = planEquipBatches(stagedIds, items);
+    const left = (ids: string[]) => ids.filter((id) => !emitted.has(id));
     const maybeWorn = new Set(items
-      .filter((i) => i.location === "equipped" && i.characterId === characterId && !lastHop.has(i.itemInstanceId))
+      .filter((i) => i.location === "equipped" && i.characterId === characterId &&
+        alreadyWorn?.ids.has(i.itemInstanceId) && !lastHop.has(i.itemInstanceId))
       .map((i) => i.itemInstanceId));
-    const waits = !!alreadyWorn && stagedIds.some((id) => maybeWorn.has(id));
-    // The reads behind `alreadyWorn` take seconds, so legendaries that can't be worn yet go
-    // on while they run. An all-or-nothing set keeps its one legendary batch.
-    const ahead = waits && !policy.allOrNothing
-      ? planEquipBatches(stagedIds, items).first.filter((id) => !maybeWorn.has(id))
-      : [];
-    await collect(ahead);
-    const worn = waits ? await alreadyWorn() : undefined;
-    const toEquip: string[] = [];
-    for (const id of stagedIds) {
-      if (ahead.includes(id)) continue;
-      if (maybeWorn.has(id) && worn?.has(id)) {
+    if (alreadyWorn && stagedIds.some((id) => maybeWorn.has(id))) {
+      // The reads take seconds, so legendaries that can't be worn yet go on meanwhile.
+      // An all-or-nothing set keeps its one legendary batch.
+      const ahead = policy.allOrNothing ? [] : first.filter((id) => !maybeWorn.has(id));
+      if (!ahead.length) await checkpoint(confirmStop ?? shouldStop);
+      await collect(ahead);
+      const worn = await alreadyWorn.read();
+      for (const id of left(stagedIds)) {
+        if (!maybeWorn.has(id) || !worn.has(id)) continue;
         start(id);
         const result = withVaulted({ itemInstanceId: id, ok: true });
         results.push(result);
         emitResult(result);
-      } else {
-        toEquip.push(id);
       }
     }
-    // Legendaries first so a currently equipped exotic in another slot comes off
-    // before the loadout's exotic is equipped (Bungie 1641 otherwise).
-    const { first, second } = planEquipBatches(toEquip, items);
-    if (waits && toEquip.length) await checkpoint(confirmStop ?? shouldStop);
-    await collect(first);
+    await collect(left(first));
     if (policy.allOrNothing && results.some(r => !r.ok)) {
-      for (const id of second) failed.set(id, "Skipped exotic after a required equip failed");
+      for (const id of left(second)) failed.set(id, "Skipped exotic after a required equip failed");
     } else {
-      if (second.length && first.length) await checkpoint(confirmStop ?? shouldStop);
-      await collect(second);
+      await collect(left(second));
     }
   }
   for (const [itemInstanceId, message] of failed) {
