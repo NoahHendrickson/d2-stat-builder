@@ -389,7 +389,9 @@ async function run(
       }
       if (outcome?.unknown || !outcome) {
         state.ended = "interrupted";
-        settle(index, { status: "failed", reason: `${saved.loadout.name} lost connection while applying` });
+        // Bungie's own words when it answered, if only with trouble.
+        const trouble = [...(outcome?.equip ?? []), ...(outcome?.plugs ?? [])].find(r => r.unknown && r.code !== undefined);
+        settle(index, { status: "failed", reason: trouble?.message ?? `${saved.loadout.name} lost connection while applying` });
         break;
       }
       if (outcome?.cancelRequested) {

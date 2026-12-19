@@ -146,7 +146,7 @@ describe("activity set snapshot verification", () => {
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(code === 1672 ? 3 : 1);
   });
 
-  test("logs the refusal that stopped a free mod's move, and doesn't defer the mod", async () => {
+  test("logs the refusal that stopped a free mod's move", async () => {
     fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } });
     insertSocketPlugFree.mockRejectedValueOnce(new BungieHttpError(500, "raw", 1676))
       .mockRejectedValue(new BungieHttpError(500, "raw", 1634));
@@ -157,6 +157,23 @@ describe("activity set snapshot verification", () => {
     const { plan, outcomes } = await pending;
     expect(outcomes).toMatchObject([{ recoveryFailed: true, result: { socketIndex: 1, plugItemHash: 80, code: 1634 } }]);
     expect(summarize(1, plan, outcomes).codes).toEqual({ 1634: 1 });
+  });
+
+  test("a mod that can't go back reports that refusal, not the move's", async () => {
+    fakeBungie({ [HELMET]: { capacity: 10, sockets: [E_GEN, E_HEAD, 80] } });
+    const answer = insertSocketPlugFree.getMockImplementation()!;
+    const codes = [1676, undefined, 1676, 1634];
+    insertSocketPlugFree.mockImplementation(async (...args: unknown[]) => {
+      const code = codes.shift();
+      if (code) throw new BungieHttpError(500, "raw", code);
+      return answer(...args);
+    });
+    const pending = applyPlugTargets({ ...request, policy: SINGLE_APPLY, targets: { costs: {}, items: [{
+      kind: "armor", itemInstanceId: HELMET, sockets: [{ index: 1, plug: 80, empty: E_HEAD }, { index: 2, empty: E_HEAD }],
+    }] } });
+    await vi.runAllTimersAsync();
+    expect((await pending).outcomes).toMatchObject([{ recoveryFailed: true, result: { socketIndex: 1, plugItemHash: 80, code: 1634,
+      message: expect.stringMatching(/during an activity.*Couldn't restore the original mod/) } }]);
   });
 
   test("an ambiguous first insert invalidates earlier confirmation", async () => {

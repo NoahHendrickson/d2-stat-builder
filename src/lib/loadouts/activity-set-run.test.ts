@@ -755,6 +755,14 @@ describe("runActivitySet", () => {
     );
   });
 
+  test("gives Bungie's words for trouble that ends the set", async () => {
+    const plug = { itemInstanceId: "boots", socketIndex: 0, plugItemHash: 5, ok: false, message: "Try again later", code: 1618, unknown: true };
+    applySavedLoadout.mockResolvedValueOnce({ plan: {}, equip: [], plugs: [plug], inPlace: [], unknown: true });
+    await runActivitySet(runArgs());
+    expect(applySavedLoadout).toHaveBeenCalledTimes(1);
+    expect(toastMock.error).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Slot 1: Try again later"));
+  });
+
   test("skips a slot Bungie refused to relabel, but stops when the answer was lost", async () => {
     const refused = { ok: false, error: "No", reauth: false };
     for (const [result, calls] of [[refused, 2], [{ ...refused, blocked: true }, 1], [{ ...refused, unknown: true }, 1]] as const) {

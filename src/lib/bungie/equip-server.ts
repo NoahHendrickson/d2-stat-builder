@@ -63,10 +63,6 @@ const EQUIP_MESSAGES: Record<number, string> = {
 export const equipFailure = (err: unknown): WriteFailure => writeFailure(err, "equip", EQUIP_MESSAGES);
 /** A piece's own refusal inside an EquipItems answer. */
 const receiptError = (status: number) => new BungieHttpError(200, `Equip failed (code ${status})`, status);
-/** A lost answer on a piece: a set ends (see `ambiguous`), a single apply reports it as failed. */
-const itemFailure = ({ message, code, blocked }: WriteFailure): WriteFailure => ({
-  message, ...(code !== undefined ? { code } : {}), ...(blocked ? { blocked } : {}),
-});
 
 /** DestinyNoRoomInDestination — the target bucket (character slot or vault) is full. */
 const NO_ROOM = 1642;
@@ -281,6 +277,9 @@ export async function stageAndEquip({
 }): Promise<ItemResult[]> {
   const failed = new Map<string, WriteFailure>();
   const ambiguous = (err: unknown) => policy.abortOnAmbiguous && !isRefusal(err);
+  /** A piece whose answer was lost ends a set. A single apply just reports it as failed. */
+  const itemFailure = ({ unknown, ...why }: WriteFailure): WriteFailure =>
+    policy.abortOnAmbiguous && unknown ? { ...why, unknown } : why;
   /** Staged item → spares vaulted to make room for it. */
   const vaulted = new Map<string, string[]>();
   const started = new Set<string>();

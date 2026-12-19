@@ -587,8 +587,8 @@ export async function applyPlugTargets({
       const restored = await writeSource(hash);
       if (!restored.ok) {
         moved.recoveryFailed = true;
-        moved.result = { ...moved.result, ...restored, ...plug,
-          message: `${moved.result.message} Couldn't restore the original mod. Check the piece.` };
+        moved.result = { ...restored, ...plug,
+          message: `${restored.message} Couldn't restore the original mod. Check the piece.` };
       }
     }
     return moved;

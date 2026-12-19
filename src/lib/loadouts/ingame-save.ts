@@ -340,7 +340,7 @@ async function slotRequest(method: "POST" | "PATCH" | "PUT" | "DELETE", body: Sl
       | SlotActionResult
       | { ok?: undefined; error?: string; reauth?: boolean }
       | null;
-    if (data?.ok && res.ok) return { ok: true };
+    if (data?.ok === true && res.ok) return { ok: true };
     // The route's own answer says whether the write may have landed. Others only have a status.
     if (data?.ok === false) return data;
     const refused = data?.ok ? null : data;

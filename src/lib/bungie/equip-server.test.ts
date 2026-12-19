@@ -784,6 +784,13 @@ describe("required set gear", () => {
     expect(results).toEqual([{ itemInstanceId: "helm", ok: true, vaulted: ["spare-1"] }]);
   });
 
+  test.each([[base, { unknown: true }], [{ ...base, policy: undefined }, {}]])("a trouble code on one piece's receipt ends only a set", async (options, expected) => {
+    equipItems.mockResolvedValue({ Response: { equipResults: [{ itemInstanceId: "helm", equipStatus: 1643 }] } });
+    expect(await run({ ...options, items: [helm] })).toEqual([
+      { itemInstanceId: "helm", ok: false, code: 1643, message: "Equip failed (code 1643)", staged: true, ...expected },
+    ]);
+  });
+
   test("the code matches the last spare's refusal", async () => {
     transferItem.mockRejectedValueOnce(refusal(1642)).mockRejectedValueOnce(refusal(1660)).mockRejectedValueOnce(refusal(1642));
     const results = await run({ ...base, items: [helm], spares });
