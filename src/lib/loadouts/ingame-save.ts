@@ -337,12 +337,13 @@ async function slotRequest(method: "POST" | "PATCH" | "PUT" | "DELETE", body: Sl
       body: JSON.stringify(body),
     });
     const data = (await res.json().catch(() => null)) as
-      | { ok?: boolean; error?: string; reauth?: boolean }
+      | { ok?: boolean; error?: string; reauth?: boolean; code?: number }
       | null;
     if (res.ok && data?.ok === true) {
       return { ok: true };
     }
     return { ok: false, error: data?.error ?? "Bungie request failed", reauth: data?.reauth === true,
+      ...(data?.code !== undefined ? { code: data.code } : {}),
       ...(res.status >= 500 || res.ok ? { unknown: true } : {}) };
   } catch {
     return { ok: false, error: "Check your connection and try again", reauth: false, unknown: true };

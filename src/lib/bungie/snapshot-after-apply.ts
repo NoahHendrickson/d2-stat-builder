@@ -2,14 +2,13 @@ import type { HttpClient } from "bungie-api-ts/http";
 import { snapshotLoadout, type BungieMembershipType } from "bungie-api-ts/destiny2";
 import { sleep } from "../sleep";
 import { ApplyCancelledError, type ItemResult, type PlugResult } from "./equip-server";
-import { BungieHttpError } from "./http";
 import {
   isFullyApplied,
   LOADOUT_ACTION_GAP_MS,
-  LOADOUT_REAUTH_MESSAGE,
   type SlotActionResult,
   type SnapshotRequest,
 } from "./ingame-loadouts";
+import { slotFailure } from "./refusals";
 import { withThrottleRetry } from "./throttle";
 
 /**
@@ -66,14 +65,6 @@ export async function snapshotAfterApply({
     return saved ? { ok: true } : { ok: false, error: "Out of time to save this slot", reauth: false };
   } catch (err) {
     if (err instanceof ApplyCancelledError) throw err;
-    if (err instanceof BungieHttpError && err.status === 401) {
-      return { ok: false, error: LOADOUT_REAUTH_MESSAGE, reauth: true };
-    }
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Bungie request failed",
-      reauth: false,
-      ...(!(err instanceof BungieHttpError) || err.status >= 500 ? { unknown: true } : {}),
-    };
+    return slotFailure(err);
   }
 }

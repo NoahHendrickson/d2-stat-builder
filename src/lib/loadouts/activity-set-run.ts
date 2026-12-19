@@ -7,6 +7,7 @@ import { handleSessionExpired } from "@/lib/auth/sign-out";
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import { freshArmory, readProfileOnce } from "@/lib/armory/fresh-armory";
+import { isInActivity } from "@/lib/bungie/refusals";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import { disabledModWarnings } from "./compile-loadout";
@@ -325,7 +326,7 @@ async function run(
         settle(index, { status: "relabeled", warnings: disabledModWarnings(compiled, manifest) });
       } else {
         settle(index, { status: "failed", reason: relabel.error });
-        if (relabel.unknown) {
+        if (relabel.unknown || isInActivity(relabel.code)) {
           state.ended = "interrupted";
           break;
         }
@@ -407,8 +408,14 @@ async function run(
       let cleanSlot = false;
       const missingEquip = rotationSlot?.gearIds.some(id => !outcome.equip.some(r => r.itemInstanceId === id && r.ok));
       if (!fullyApplied(outcome) || missingEquip) {
-        const error = outcome.verificationError ?? outcome.equip.find(r => !r.ok)?.message ?? outcome.plugs.find(r => !r.ok)?.message;
+        // Bungie's own reason first: a refused mod also fails the final check.
+        const error = outcome.equip.find(r => !r.ok)?.message ?? outcome.plugs.find(r => !r.ok)?.message ?? outcome.verificationError;
         settle(index, { status: "failed", reason: error ?? `${saved.loadout.name} didn't fully apply` });
+        // Every later slot would be refused too.
+        if ([...outcome.equip, ...outcome.plugs].some(r => isInActivity(r.code))) {
+          state.ended ??= "interrupted";
+          break;
+        }
       } else {
         // A set never starts a separate snapshot after the stream. A missing
         // receipt may mean cancellation, failed verification or a spent budget.
@@ -430,7 +437,7 @@ async function run(
           cleanSlot = true;
         } else {
           settle(index, { status: "failed", reason: snapshot.error });
-          if (snapshot.unknown) {
+          if (snapshot.unknown || isInActivity(snapshot.code)) {
             state.ended = "interrupted";
             break;
           }

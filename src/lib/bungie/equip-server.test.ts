@@ -1,5 +1,5 @@
 import { setSlotPolicy } from "../loadouts/apply-policy";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { HttpClient } from "bungie-api-ts/http";
 import { BungieHttpError } from "./http";
 
@@ -94,7 +94,7 @@ describe("stageAndEquip make-room", () => {
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm] });
     expect(transferItem).toHaveBeenCalledTimes(1);
     expect(results).toEqual([
-      { itemInstanceId: "helm", ok: false, message: "No room on that character — free up inventory space" },
+      { itemInstanceId: "helm", ok: false, code: 1642, message: "No room on that character — free up inventory space" },
     ]);
   });
 
@@ -102,7 +102,7 @@ describe("stageAndEquip make-room", () => {
     transferItem.mockRejectedValueOnce(noRoom()).mockRejectedValueOnce(noRoom());
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm], spares });
     expect(moved()).toEqual([["helm", false], ["spare-1", true]]);
-    expect(results).toEqual([{ itemInstanceId: "helm", ok: false, message: "Vault is full — free up vault space" }]);
+    expect(results).toEqual([{ itemInstanceId: "helm", ok: false, code: 1642, message: "Vault is full — free up vault space" }]);
   });
 
   test("a spare Bungie won't move is skipped for the next one", async () => {
@@ -127,7 +127,7 @@ describe("stageAndEquip make-room", () => {
     expect(results).toEqual([
       {
         itemInstanceId: "helm",
-        ok: false,
+        ok: false, code: 1642,
         message: "No room on that character — free up inventory space",
         vaulted: ["spare-1", "spare-2"],
       },
@@ -209,7 +209,7 @@ describe("stageAndEquip make-room from the live inventory", () => {
     transferItem.mockRejectedValueOnce(noRoom());
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [slottedHelm] });
     expect(results).toEqual([
-      { itemInstanceId: "helm", ok: false, message: "No room on that character — free up inventory space" },
+      { itemInstanceId: "helm", ok: false, code: 1642, message: "No room on that character — free up inventory space" },
     ]);
   });
 
@@ -228,7 +228,7 @@ describe("stageAndEquip make-room from the live inventory", () => {
     expect(moved()).toEqual([["helm", false], ["legs", false], ["new-legs", true], ["legs", false]]);
     expect(results).toEqual([
       { itemInstanceId: "legs", ok: true, vaulted: ["new-legs"] },
-      { itemInstanceId: "helm", ok: false, message: "No room on that character — free up inventory space" },
+      { itemInstanceId: "helm", ok: false, code: 1642, message: "No room on that character — free up inventory space" },
     ]);
   });
 
@@ -293,7 +293,7 @@ describe("stageAndEquip make-room from the live inventory", () => {
       .mockRejectedValueOnce(cantMove()); // live-1 — the third try; live-2 is never attempted
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [slottedHelm], spares });
     expect(moved()).toEqual([["helm", false], ["spare-1", true], ["spare-2", true], ["live-1", true]]);
-    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: false, message: "Couldn't make room: That item can't be transferred" });
+    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: false, code: 1642, message: "Couldn't make room: That item can't be transferred" });
   });
 });
 
@@ -369,7 +369,7 @@ describe("stageAndEquip postmaster", () => {
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [mail(TARGET)] });
     expect(equipItems).not.toHaveBeenCalled();
     expect(results).toEqual([
-      { itemInstanceId: "mail", ok: false, message: "Stuck in the postmaster — no room on that character to pull it" },
+      { itemInstanceId: "mail", ok: false, code: 1642, message: "Stuck in the postmaster — no room on that character to pull it" },
     ]);
   });
 });
@@ -469,6 +469,43 @@ describe("insertPlugs spacing", () => {
     expect(starts).toEqual([0, PLUG_SPACING_MS]);
     expect(results.map((r) => r.ok)).toEqual([true, true, false, false]);
     expect(results[2].message).toMatch(/ran out of time/);
+  });
+});
+
+describe("plugInserter refusals", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const plug = (socketIndex: number) => ({ itemInstanceId: "helm", socketIndex, plugItemHash: 5 });
+  const attempt = async (error: unknown, n = 1) => {
+    insertSocketPlugFree.mockReset();
+    insertSocketPlugFree.mockRejectedValue(error);
+    const insert = plugInserter({ http, membershipType: 3, characterId: TARGET });
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const pending = insert(plug(i));
+      await vi.runAllTimersAsync();
+      out.push(await pending);
+    }
+    return out;
+  };
+
+  test("already in place counts as done under HTTP 500", async () => {
+    expect(await attempt(new BungieHttpError(500, "raw", 1679))).toEqual([{ ok: true, alreadyThere: true }]);
+  });
+
+  test.each([1634, 1671])("being in an activity (%i) sends one insert and fails the rest", async (code) => {
+    const message = expect.stringMatching(/during an activity/);
+    expect(await attempt(new BungieHttpError(500, "raw", code), 3)).toEqual([
+      { ok: false, code, message }, { ok: false, message }, { ok: false, message },
+    ]);
+    expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
+  });
+
+  test("a refusal has its code, and a lost answer stays unknown", async () => {
+    expect(await attempt(new BungieHttpError(500, "raw", 1676))).toEqual([{ ok: false, code: 1676, message: expect.stringMatching(/can't go in that socket/) }]);
+    expect(await attempt(new BungieHttpError(500, "raw", 1618))).toMatchObject([{ ok: false, code: 1618, unknown: true }]);
+    expect(await attempt(new BungieHttpError(503, "raw"))).toEqual([{ ok: false, unknown: true, message: "raw" }]);
+    expect(await attempt(new Error("timeout"))).toMatchObject([{ ok: false, unknown: true }]);
   });
 });
 
@@ -593,7 +630,7 @@ describe("stageAndEquip equip errors", () => {
     expect(results).toEqual([
       {
         itemInstanceId: "helm",
-        ok: false,
+        ok: false, code: 1672,
         message: "Moved, but Bungie is limiting equips — apply again in a moment",
         vaulted: ["spare-1"],
         staged: true,
@@ -643,5 +680,26 @@ describe("required set gear", () => {
   test("withdraws from the vault first, then crosses characters", async () => {
     await run({ ...base, items: [{ ...helm, location: "inventory", characterId: "other" }, { ...helm, itemInstanceId: "legs" }] });
     expect(transferItem.mock.calls.map(([, body]) => body.itemId)).toEqual(["legs", "helm", "helm"]);
+  });
+
+  const refusal = (code: number) => new BungieHttpError(500, "raw", code);
+
+  test("a clear refusal under HTTP 500 fails the piece and keeps its code", async () => {
+    equipItems.mockRejectedValue(refusal(1640));
+    expect(await run({ ...base, items: [helm] })).toMatchObject([{ ok: false, code: 1640, message: "That item can't be equipped right now" }]);
+  });
+
+  test("a no-room refusal under HTTP 500 still makes room", async () => {
+    transferItem.mockRejectedValueOnce(refusal(1642));
+    const results = await run({ ...base, items: [helm], spares });
+    expect(results).toEqual([{ itemInstanceId: "helm", ok: true, vaulted: ["spare-1"] }]);
+  });
+
+  test.each([undefined, 1643, 1645, 9999])("a 5xx with code %s may have landed, so the set's apply ends", async (code) => {
+    const error = new BungieHttpError(500, "raw", code);
+    equipItems.mockRejectedValue(error);
+    const ended = expect(stageAndEquip({ ...base, items: [helm] })).rejects.toBe(error);
+    await vi.runAllTimersAsync();
+    await ended;
   });
 });

@@ -21,6 +21,7 @@ import {
   type SlotRequest,
 } from "@/lib/bungie/ingame-loadouts";
 import { fetchManifestTable, perManifestVersion } from "@/lib/bungie/manifest-tables";
+import { slotFailure } from "@/lib/bungie/refusals";
 import { getValidAccessToken, readUser } from "@/lib/bungie/session";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 
@@ -150,7 +151,10 @@ async function slotAction<T extends SlotRequest>(
     await withThrottleRetry(() => act(http, { ...body, membershipType }));
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return bungieErrorResponse(err, REAUTH_MESSAGE);
+    const failure = slotFailure(err);
+    if (failure.reauth) return bungieErrorResponse(err, REAUTH_MESSAGE);
+    // A 5xx tells the browser the write may have landed. A refusal must not say that.
+    return NextResponse.json({ error: failure.error, code: failure.code }, { status: failure.unknown ? 502 : 409 });
   }
 }
 

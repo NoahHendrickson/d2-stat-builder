@@ -498,6 +498,8 @@ export async function applyPlugTargets({
     return { inPlace: holds(item, plug), by: "reread", item };
   };
   const failed = (plug: PlugRequest, message: string): PlugResult => ({ ...plug, ok: false, message });
+  const answer = ({ code, unknown }: Extract<PlugAttempt, { ok: false }>) =>
+    ({ ...(code !== undefined ? { code } : {}), ...(unknown ? { unknown } : {}) });
   /** Bungie accepted an insert on `id` that can't be shown in: its state is no longer sure. */
   const doubt = (id: string) => {
     const entry = finalLive.get(id);
@@ -531,7 +533,7 @@ export async function applyPlugTargets({
     }
     const first = await insert(plug, start);
     if (!first.ok && first.unknown) doubt(itemInstanceId);
-    if (!first.ok) return { result: { ...failed(plug, first.message), ...(first.unknown ? { unknown: true } : {}) }, code: first.code, retried: false };
+    if (!first.ok) return { result: { ...failed(plug, first.message), ...answer(first) }, code: first.code, retried: false };
     const before = await check(planned, first);
     if (before.inPlace) {
       await recordLive(planned, before);
@@ -548,7 +550,7 @@ export async function applyPlugTargets({
       doubt(itemInstanceId);
       // A retry that couldn't go out (out of time, throttled) says nothing about the first try.
       const message = before.inPlace === undefined ? UNCHECKED_MESSAGE : second.message;
-      return { result: { ...failed(plug, message), ...(second.unknown ? { unknown: true } : {}) }, code: second.code, retried: true, checkedBy: before.by };
+      return { result: { ...failed(plug, message), ...answer(second) }, code: second.code, retried: true, checkedBy: before.by };
     }
     const after = await check(planned, second);
     if (after.inPlace) {
@@ -577,7 +579,7 @@ export async function applyPlugTargets({
     };
     const cleared = await writeSource(source.empty);
     if (!cleared.ok) {
-      return { retried: false, result: { ...refusal.result, message: cleared.message, unknown: cleared.unknown } };
+      return { retried: false, result: { ...refusal.result, message: cleared.message, code: cleared.code, unknown: cleared.unknown } };
     }
     const moved = await attemptWrite(step);
     moved.retried = true;

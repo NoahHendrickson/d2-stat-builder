@@ -62,7 +62,15 @@ export interface InGameSlotChoice extends SlotIdentifiers {
 /** Result of one in-game loadout slot mutation (snapshot, relabel, clear, equip). */
 export type SlotActionResult =
   | { ok: true }
-  | { ok: false; error: string; reauth: boolean; unknown?: boolean };
+  | {
+      ok: false;
+      error: string;
+      reauth: boolean;
+      /** Bungie's PlatformErrorCode, when it answered with one. */
+      code?: number;
+      /** The write may have landed. */
+      unknown?: boolean;
+    };
 
 export const LOADOUT_REAUTH_MESSAGE = "Bungie needs you to sign in again";
 

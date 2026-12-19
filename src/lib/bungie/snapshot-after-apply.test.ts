@@ -90,4 +90,16 @@ describe("snapshotAfterApply", () => {
     await vi.advanceTimersByTimeAsync(LOADOUT_ACTION_GAP_MS);
     expect(await p2).toEqual({ ok: false, error: "In an activity", reauth: false, unknown: true });
   });
+
+  test.each([
+    [1663, { error: "raw", code: 1663 }],
+    [1634, { error: expect.stringMatching(/during an activity/), code: 1634 }],
+    [1643, { error: "raw", code: 1643, unknown: true }],
+    [undefined, { error: "raw", unknown: true }],
+  ])("a 500 with code %s", async (code, expected) => {
+    snapshotLoadout.mockRejectedValueOnce(new BungieHttpError(500, "raw", code));
+    const pending = run();
+    await vi.advanceTimersByTimeAsync(LOADOUT_ACTION_GAP_MS);
+    expect(await pending).toEqual({ ok: false, reauth: false, ...expected });
+  });
 });

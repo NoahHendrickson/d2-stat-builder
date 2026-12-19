@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-19",
+    changes: [
+      "Applying a loadout counts mods already in place as done and stops at once during an activity, and an activity set skips a slot Bungie refuses.",
+    ],
+  },
+  {
     date: "2026-12-18",
     changes: [
       "Move gear on activity sets and in-game loadouts can now swap in a spare to bring over a weapon another character has equipped.",
