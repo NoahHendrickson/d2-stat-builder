@@ -73,7 +73,7 @@ export function planGearMoves(
   { applying = false }: { applying?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
-  if (!target) return { moves: [], left: gear.map((g) => ({ name: g.name, reason: "Their character is gone" })) };
+  if (!target) return { moves: [], left: gear.map(({ instanceId, name }) => ({ instanceId, name, reason: "Their character is gone" })) };
   const setIds = new Set(gear.flatMap((g) => g.instanceId ?? []));
   const protectedIds = new Set([...setIds, ...(ctx.pinned ?? [])]);
   if (applying) {
@@ -86,7 +86,7 @@ export function planGearMoves(
   for (const { instanceId, name } of gear) {
     const found = instanceId ? locate(inventory, instanceId) : undefined;
     if (!found) {
-      left.push({ name, reason: "No longer in your inventory" });
+      left.push({ instanceId, name, reason: "No longer in your inventory" });
       continue;
     }
     const { item, place } = found;
@@ -94,10 +94,8 @@ export function planGearMoves(
     if (place.kind === "character" && place.characterId === characterId) continue;
     if (!usableBy(item, target)) {
       left.push({ instanceId, name: item.name, reason: `Your ${characterName(target)} can't wear` });
-    } else if (place.kind === "character" && place.equipped &&
-        !(ctx.replacements && WEAPON_BUCKETS[item.bucketHash])) {
-      const wearer = inventory.characters.find((c) => c.id === place.characterId)!;
-      left.push({ name: item.name, reason: `Equipped on your ${characterName(wearer)}` });
+    } else if (place.kind === "character" && place.equipped && !WEAPON_BUCKETS[item.bucketHash]) {
+      left.push({ instanceId, name: item.name, reason: "Only weapons can be swapped out" });
     } else {
       if (place.kind !== "postmaster" && item.transferStatus & NOT_TRANSFERRABLE) {
         left.push({ instanceId, name: item.name, reason: "Cannot transfer" });
@@ -106,10 +104,12 @@ export function planGearMoves(
   }
 
   // A full vault is eased onto the other characters, so the room here goes to the gear.
-  const context = { ...ctx, pinned: protectedIds, spare: characterId };
+  // Rotation passes the original owners so vault relief never supplies a spare.
+  const replacements = ctx.replacements ?? weaponReplacements(inventory);
+  const context = { ...ctx, replacements, pinned: protectedIds, spare: characterId };
   // Apply lists required gear first. Prioritize withdrawals only if we need the space.
-  const ordered = ctx.replacements && planMoves(inventory, queue, { kind: "character", characterId }, context);
-  const plan = ordered && !ordered.left.length && !roomMoves(ordered.moves).some(s => s.place.kind === "vault")
+  const ordered = planMoves(inventory, queue, { kind: "character", characterId }, context);
+  const plan = !ordered.left.length && !roomMoves(ordered.moves).some(s => s.place.kind === "vault")
     ? ordered : planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
   let owner = plan.after.characters.find(c => c.id === characterId)!;
   for (const { item, problem } of plan.left) {
@@ -155,9 +155,9 @@ function freePocket(
 /** Names past this many are counted, so a big set's notes stay readable. */
 const MAX_NAMES = 4;
 
-function nameList(names: readonly (string | undefined)[], limit = MAX_NAMES): string {
+function nameList(names: readonly (string | undefined)[]): string {
   const known = names.flatMap((n) => n ?? []);
-  const shown = known.length > limit ? known.slice(0, limit - 1) : known;
+  const shown = known.length > MAX_NAMES ? known.slice(0, MAX_NAMES - 1) : known;
   const rest = names.length - shown.length;
   if (rest === 0) return listAnd(shown);
   return listAnd([...shown, shown.length > 0 ? `${rest} more` : `${rest} ${rest === 1 ? "item" : "items"}`]);
@@ -167,10 +167,9 @@ export function describeLeft({ name, reason }: GearLeft): string {
   return name ? `${name} — ${reason}` : reason;
 }
 
-/** One line per reason, naming what it kept back: "Equipped on your Titan: Helm A and Helm B". */
+/** Name the requested items first, even if Bungie refused a different item. */
 export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory): string[] {
-  const byReason = new Map<string, (string | undefined)[]>();
-  for (const { instanceId, name, reason } of left) {
+  return left.map(({ instanceId, name, reason }) => {
     const place = instanceId ? locate(inventory, instanceId)?.place : undefined;
     let where = "";
     if (place?.kind === "vault") where = "In the vault";
@@ -179,10 +178,8 @@ export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory
       where = place.kind === "postmaster" ? `At your ${owner}’s Postmaster`
         : `${place.equipped ? "Equipped on" : "On"} your ${owner}`;
     }
-    const why = where ? `${where} — ${reason}` : reason;
-    byReason.set(why, [...(byReason.get(why) ?? []), name]);
-  }
-  return [...byReason].map(([reason, names]) => `${reason}: ${nameList(names, Infinity)}`);
+    return describeLeft({ name: name ?? "1 item", reason: where ? `${where} — ${reason}` : reason });
+  });
 }
 
 /** What else had to move: spares sent to the vault, and items taken out of a full one. */

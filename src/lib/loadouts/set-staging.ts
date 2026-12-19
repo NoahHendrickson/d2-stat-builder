@@ -62,12 +62,11 @@ export function planSetStaging(
   const reserved = [...gear.keys()];
   const queued = moveOps.get().some(op => gear.has(op.itemKey));
   if (!away && !queued) return { reserved, restoreWeapons, room: [], moves: [], left: [] };
-  const account = peekInventory(queryClient);
+  const account = gearInventory(queryClient);
   if (!account && restoreWeapons.length) return withoutOptional("Inventory unavailable.");
   if (!account) return { reserved, room: [], moves: [],
     left: [{ reason: "Refresh your inventory before moving gear" }] };
-  const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
-  const context = { annotations: annotationsStore.get(), recent: recentlyMoved(), replacements: weaponReplacements(inventory) };
+  const { inventory, context } = account;
   const plan = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true });
   if (plan.left.length) {
     const rotation = planRotation(plans, inventory, characterId, weapons, context);
@@ -90,9 +89,9 @@ export async function stageWeapons(
   try { await queryClient.refetchQueries({ queryKey: profileKey(membershipId) }, { throwOnError: true }); }
   catch { return { error: refresh }; }
   settleMoves(queryClient);
-  const account = peekInventory(queryClient);
+  const account = gearInventory(queryClient);
   if (!account || account.membershipId !== membershipId) return { error: refresh };
-  const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
+  const { inventory, context } = account;
   const spots = new Map<string, GearSpot>();
   for (const w of weapons) {
     const place = locate(inventory, w.instanceId)?.place;
@@ -107,7 +106,7 @@ export async function stageWeapons(
   const gear = [...withdrawals, ...weapons];
   const pinned = new Set(Object.values(inventory.vault).flat().map(item => item.key));
   const plan = planGearMoves(inventory, gear, characterId,
-    { pinned, annotations: annotationsStore.get(), recent: recentlyMoved(), replacements: weaponReplacements(inventory) }, { applying: true });
+    { ...context, pinned }, { applying: true });
   const result = await stageSet({ ...plan, membershipId, reserved: gear.map(w => w.instanceId) }, queryClient, stop);
   return { error: result.error, spots: new Map([...spots, ...result.spots]) };
 }
@@ -169,12 +168,23 @@ export function checkDisplacements(steps: readonly MoveStep[], queryClient: Quer
       const worn = owner?.equipped[requested.bucketHash];
       if (!owner || worn?.key !== requested.key || worn.transferStatus & NOT_TRANSFERRABLE ||
           !owner.inventory[requested.bucketHash]?.some(i => i.key === key && !(i.transferStatus & NOT_TRANSFERRABLE))) {
-        return `Refresh your gear before replacing ${requested.name}`;
+        return `The gear needed to replace ${requested.name} has changed`;
       }
     }
     if (!account || account.membershipId !== membershipId || locate(account.inventory, key)?.item.locked !== false
       || lockOps.get().some(op => op.instanceId === key && op.locked)) {
-      return `Check the set again before moving ${name}`;
+      return `${name} is locked or has moved`;
     }
   }
+}
+
+/** Take current locks into account without borrowing spares brought over during the job. */
+export function gearInventory(queryClient: QueryClient, original?: ReadonlyMap<string, string>) {
+  const account = peekInventory(queryClient);
+  if (!account) return;
+  const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
+  const replacements = weaponReplacements(inventory);
+  if (original) for (const [id, owner] of replacements) if (original.get(id) !== owner) replacements.delete(id);
+  return { inventory, membershipId: account.membershipId,
+    context: { annotations: annotationsStore.get(), recent: recentlyMoved(), replacements } };
 }
