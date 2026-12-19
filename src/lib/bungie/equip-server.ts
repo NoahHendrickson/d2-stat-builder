@@ -152,6 +152,8 @@ export interface ApplyResponse {
 /** One line of the apply-loadout NDJSON stream. */
 export type ApplyStreamEvent =
   | { type: "item-start"; itemInstanceId: string }
+  /** The item reached the character and waits for the others. `item-start` comes again when it's equipped. */
+  | { type: "item-staged"; itemInstanceId: string }
   | { type: "item"; result: ItemResult }
   /**
    * Sent once, before any insert: what the server will insert, planned from the items'
@@ -178,6 +180,7 @@ export type ApplyStreamEvent =
 
 export type EquipProgressEvent =
   | { phase: "start"; itemInstanceId: string }
+  | { phase: "staged"; itemInstanceId: string }
   | { phase: "result"; result: ItemResult };
 
 export type PlugProgressEvent =
@@ -279,8 +282,9 @@ export async function stageAndEquip({
   policy?: ApplyPolicy;
   /**
    * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads).
-   * Resolved right before `EquipItems`; items that both the client and Bungie show as
-   * already equipped on this character skip re-equipping.
+   * Items that both the client and Bungie show as already equipped on this character skip
+   * re-equipping. Only asked when the client shows one, and nothing else waits for it
+   * except a batch that has to follow that item.
    */
   alreadyWorn?: () => Promise<ReadonlySet<string>>;
   onProgress?: (event: EquipProgressEvent) => void;
@@ -320,7 +324,8 @@ export async function stageAndEquip({
     items.filter((i) => !failed.has(i.itemInstanceId)),
     characterId,
   );
-  const transferredIds = new Set(actions.map((a) => a.itemId));
+  /** Each transferred item's last hop. */
+  const lastHop = new Map(actions.map((a) => [a.itemId, a]));
   const pacer = createPacer(ACTION_SPACING_MS);
   const transfer = (action: TransferAction) =>
     pacer.run(async () => {
@@ -446,6 +451,8 @@ export async function stageAndEquip({
       if (action.pull) message = pullMessage(message);
       failed.set(action.itemId, message);
       emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, message }));
+    } else if (mode === "equip" && lastHop.get(action.itemId) === action) {
+      onProgress?.({ phase: "staged", itemInstanceId: action.itemId });
     }
   }
 
@@ -462,24 +469,10 @@ export async function stageAndEquip({
     }
   } else if (stagedIds.length > 0) {
     await checkpoint(confirmStop ?? shouldStop);
-    const worn = alreadyWorn ? await alreadyWorn() : undefined;
-    const itemById = new Map(items.map((i) => [i.itemInstanceId, i]));
-    const toEquip: string[] = [];
-    for (const id of stagedIds) {
-      const item = itemById.get(id);
-      const clientSaysWorn = item?.location === "equipped" && item.characterId === characterId;
-      if (clientSaysWorn && worn?.has(id) && !transferredIds.has(id)) {
-        start(id);
-        const result = withVaulted({ itemInstanceId: id, ok: true });
-        results.push(result);
-        emitResult(result);
-      } else {
-        toEquip.push(id);
-      }
-    }
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
-      for (const id of ids) start(id);
+      // Not `start`: a transferred item already started once, then waited here.
+      for (const id of ids) onProgress?.({ phase: "start", itemInstanceId: id });
       let res;
       try {
         res = await pacer.run(async () => {
@@ -521,9 +514,33 @@ export async function stageAndEquip({
         emitResult(result);
       }
     };
+    const maybeWorn = new Set(items
+      .filter((i) => i.location === "equipped" && i.characterId === characterId && !lastHop.has(i.itemInstanceId))
+      .map((i) => i.itemInstanceId));
+    const waits = !!alreadyWorn && stagedIds.some((id) => maybeWorn.has(id));
+    // The reads behind `alreadyWorn` take seconds, so legendaries that can't be worn yet go
+    // on while they run. An all-or-nothing set keeps its one legendary batch.
+    const ahead = waits && !policy.allOrNothing
+      ? planEquipBatches(stagedIds, items).first.filter((id) => !maybeWorn.has(id))
+      : [];
+    await collect(ahead);
+    const worn = waits ? await alreadyWorn() : undefined;
+    const toEquip: string[] = [];
+    for (const id of stagedIds) {
+      if (ahead.includes(id)) continue;
+      if (maybeWorn.has(id) && worn?.has(id)) {
+        start(id);
+        const result = withVaulted({ itemInstanceId: id, ok: true });
+        results.push(result);
+        emitResult(result);
+      } else {
+        toEquip.push(id);
+      }
+    }
     // Legendaries first so a currently equipped exotic in another slot comes off
     // before the loadout's exotic is equipped (Bungie 1641 otherwise).
     const { first, second } = planEquipBatches(toEquip, items);
+    if (waits && toEquip.length) await checkpoint(confirmStop ?? shouldStop);
     await collect(first);
     if (policy.allOrNothing && results.some(r => !r.ok)) {
       for (const id of second) failed.set(id, "Skipped exotic after a required equip failed");

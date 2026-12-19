@@ -11,6 +11,7 @@ import { getToastViewportRect } from "@/components/ui/toast";
 import { toastLiftPx } from "@/lib/toast-clearance";
 import {
   cancelApplyProgress,
+  checkingLabel,
   dismissApplyProgress,
   estimateRemainingMs,
   formatEta,
@@ -30,7 +31,7 @@ const WORDS = {
     base: "apply",
     doing: "applying",
     done: "applied",
-    cancelled: "Steps that already ran stay applied. Dimmed ones never ran.",
+    cancelled: "Steps that already ran stay applied. Dimmed ones didn't finish.",
     noteSeparator: " · ",
   },
   move: {
@@ -54,9 +55,11 @@ function Cell({ step, words }: { step: ApplyStep; words: Words }) {
         ? step.message ?? "failed"
         : step.status === "active"
           ? words.doing
-          : step.status === "skipped"
-            ? "cancelled"
-            : "waiting";
+          : step.status === "staged"
+            ? "on your character, waiting to equip"
+            : step.status === "skipped"
+              ? "cancelled"
+              : "waiting";
   const label = [step.name, state].join(" · ");
   return (
     <TooltipLabel label={label}>
@@ -191,12 +194,24 @@ function SetRunHeader({ setRun }: { setRun: SetRunJob }) {
 function ApplySteps({ state }: { state: ApplyProgressState }) {
   const words = WORDS[state.action];
   const done = state.steps.filter((s) => s.status === "ok" || s.status === "fail").length;
-  const eta = formatEta(estimateRemainingMs(state));
-  const subtitle = state.phase ?? `${done}/${state.steps.length}${eta ? ` · ${eta}` : ""}`;
+  const status = state.phase ?? checkingLabel(state);
+  const insertStartedAt = state.finished ? undefined : state.plugTiming?.activeStartedAt;
+  // Counts the time left down during an insert, which takes Bungie seconds to answer.
+  const [now, setNow] = useState<number>();
+  useEffect(() => {
+    if (insertStartedAt === undefined) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [insertStartedAt]);
+  const eta = status ? null : formatEta(estimateRemainingMs(state, now));
 
   return (
     <>
-      <p className="text-muted-foreground shrink-0 truncate text-xs tabular-nums">{subtitle}</p>
+      <p className="text-muted-foreground shrink-0 truncate text-xs tabular-nums">
+        {status ?? `${done}/${state.steps.length}`}
+        {/* Not read out on every tick: the card is a live region. */}
+        {eta && <span aria-live="off">{` · ${eta}`}</span>}
+      </p>
       {/* -m-1 p-1 leaves room for the status badges, which scrolling would clip. */}
       <div className="d2-scroll -m-1 flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-1">
         <div role="list" className="grid grid-cols-6 gap-1.5">

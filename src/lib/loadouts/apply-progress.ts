@@ -1,7 +1,10 @@
 import type { ApplyStreamEvent, PlugRequest } from "@/lib/bungie/equip-server";
 
-/** "skipped": never ran, because the apply was cancelled or (fashion) the socket was kept. */
-export type ApplyStepStatus = "pending" | "active" | "ok" | "fail" | "skipped";
+/**
+ * "staged": on the character, waiting for the other gear before it's equipped.
+ * "skipped": never ran, because the apply was cancelled or (fashion) the socket was kept.
+ */
+export type ApplyStepStatus = "pending" | "active" | "staged" | "ok" | "fail" | "skipped";
 
 export interface ApplyStep {
   id: string;
@@ -58,11 +61,17 @@ function patchStep(steps: ApplyStep[], id: string, patch: Partial<ApplyStep>): A
   return steps.map((s) => (s.id === id ? { ...s, ...patch } : s));
 }
 
+function unsettled(step: ApplyStep) {
+  return step.status === "pending" || step.status === "active" || step.status === "staged";
+}
+
 /** Apply one stream event to the step list. Unknown events leave the list unchanged. */
 export function applyStreamEvent(steps: ApplyStep[], event: ApplyStreamEvent): ApplyStep[] {
   switch (event.type) {
     case "item-start":
       return patchStep(steps, itemStepId(event.itemInstanceId), { status: "active" });
+    case "item-staged":
+      return patchStep(steps, itemStepId(event.itemInstanceId), { status: "staged" });
     case "item":
       return patchStep(steps, itemStepId(event.result.itemInstanceId), {
         status: event.result.ok ? "ok" : "fail",
@@ -77,7 +86,7 @@ export function applyStreamEvent(steps: ApplyStep[], event: ApplyStreamEvent): A
       });
     case "cancelled":
       return steps.map((s) =>
-        s.status === "pending" || s.status === "active" ? { ...s, status: "skipped" as const } : s,
+        unsettled(s) ? { ...s, status: "skipped" as const } : s,
       );
     case "error":
       return steps.map((s) =>
@@ -128,15 +137,19 @@ export function parseApplyStreamEvent(line: string): ApplyStreamEvent | null {
   }
 }
 
-const DEFAULT_PLUG_MS = 1200;
+/** Bungie's average answer time for one insert, measured on production in December 2026. */
+const DEFAULT_PLUG_MS = 4000;
+/** How many inserts the default counts as, so one fast or slow answer doesn't swing the estimate. */
+const DEFAULT_PLUG_WEIGHT = 3;
 const MIN_PLUG_SAMPLE_MS = 520;
-const MAX_PLUG_SAMPLE_MS = 6000;
+const MAX_PLUG_SAMPLE_MS = 12_000;
 const DEFAULT_ITEM_MS = 400;
 const SNAPSHOT_ESTIMATE_MS = 1500;
 
 /**
  * Estimate remaining milliseconds for an in-progress apply from its pending steps and
- * observed plug insert durations. Returns 0 for moves (sequential per-item server requests
+ * observed plug insert durations, less the time the running insert has taken by `now`.
+ * Returns 0 for moves (sequential per-item server requests
  * aren't plug-timed), before `plugs-planned` replaces guessed plugs, during a post-plug
  * phase, or once finished.
  */
@@ -145,18 +158,34 @@ export function estimateRemainingMs(
     ApplyProgressState,
     "action" | "steps" | "finished" | "phase" | "planned" | "hasSnapshot" | "plugTiming"
   >,
+  now?: number,
 ): number {
   if (state.action === "move" || state.finished || state.phase || !state.planned) return 0;
   const avgPlugMs = state.plugTiming?.avgMs ?? DEFAULT_PLUG_MS;
   let pendingItems = 0;
   let pendingPlugs = 0;
   for (const step of state.steps) {
-    if (step.status !== "pending" && step.status !== "active") continue;
+    if (!unsettled(step)) continue;
     if (step.id.startsWith("plug:")) pendingPlugs++;
     else pendingItems++;
   }
   const snapshotMs = state.hasSnapshot ? SNAPSHOT_ESTIMATE_MS : 0;
-  return Math.round(pendingItems * DEFAULT_ITEM_MS + pendingPlugs * avgPlugMs + snapshotMs);
+  const startedAt = state.plugTiming?.activeStartedAt;
+  const elapsedMs = now === undefined || startedAt === undefined
+    ? 0
+    : Math.min(avgPlugMs, Math.max(0, now - startedAt));
+  return Math.round(pendingItems * DEFAULT_ITEM_MS + pendingPlugs * avgPlugMs - elapsedMs + snapshotMs);
+}
+
+/** What an apply is doing while it waits on Bungie's reads and no step is running, if it is. */
+export function checkingLabel(
+  state: Pick<ApplyProgressState, "action" | "steps" | "finished" | "planned">,
+): string | undefined {
+  if (state.action === "move" || state.finished || state.planned) return undefined;
+  if (state.steps.some((s) => s.status === "active")) return undefined;
+  return state.steps.some((s) => s.id.startsWith("item:") && unsettled(s))
+    ? "Checking your gear"
+    : "Checking your mods";
 }
 
 /** Format a remaining-time estimate for the card header, omitting sub-2s noise. */
@@ -166,7 +195,7 @@ export function formatEta(ms: number): string | null {
   if (totalSeconds < 60) return `~${totalSeconds}s left`;
   const mins = Math.floor(totalSeconds / 60);
   const secs = totalSeconds % 60;
-  return secs < 5 ? `~${mins}m left` : `~${mins}m ${secs}s left`;
+  return secs === 0 ? `~${mins}m left` : `~${mins}m ${secs}s left`;
 }
 
 export function finishKind(steps: ApplyStep[]): "ok" | "partial" | "fail" {
@@ -260,7 +289,8 @@ export function patchApplyProgress(id: number, event: ApplyStreamEvent, now: num
       Math.max(MIN_PLUG_SAMPLE_MS, now - plugTiming.activeStartedAt),
     );
     const samples = plugTiming.samples + 1;
-    const avgMs = (plugTiming.avgMs * plugTiming.samples + sample) / samples;
+    const weight = plugTiming.samples + DEFAULT_PLUG_WEIGHT;
+    const avgMs = (plugTiming.avgMs * weight + sample) / (weight + 1);
     plugTiming = { samples, avgMs };
   }
   snapshot = { ...snapshot, steps: applyStreamEvent(snapshot.steps, event), phase, plugTiming };

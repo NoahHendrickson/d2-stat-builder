@@ -297,6 +297,8 @@ export async function POST(request: Request) {
                 onProgress: (event) => {
                   if (event.phase === "start") {
                     send({ type: "item-start", itemInstanceId: event.itemInstanceId });
+                  } else if (event.phase === "staged") {
+                    send({ type: "item-staged", itemInstanceId: event.itemInstanceId });
                   } else {
                     send({ type: "item", result: event.result });
                   }
