@@ -152,6 +152,8 @@ export interface ApplyResponse {
 /** One line of the apply-loadout NDJSON stream. */
 export type ApplyStreamEvent =
   | { type: "item-start"; itemInstanceId: string }
+  /** The item reached the character and waits for the others. `item-start` comes again when it's equipped. */
+  | { type: "item-staged"; itemInstanceId: string }
   | { type: "item"; result: ItemResult }
   /**
    * Sent once, before any insert: what the server will insert, planned from the items'
@@ -176,9 +178,7 @@ export type ApplyStreamEvent =
   | { type: "cancelled" }
   | { type: "error"; error: string; reauth?: boolean };
 
-export type EquipProgressEvent =
-  | { phase: "start"; itemInstanceId: string }
-  | { phase: "result"; result: ItemResult };
+export type EquipProgressEvent = Extract<ApplyStreamEvent, { type: "item-start" | "item-staged" | "item" }>;
 
 export type PlugProgressEvent =
   | { phase: "start"; plug: PlugRequest }
@@ -278,11 +278,12 @@ export async function stageAndEquip({
   mode?: "move" | "equip";
   policy?: ApplyPolicy;
   /**
-   * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads).
-   * Resolved right before `EquipItems`; items that both the client and Bungie show as
-   * already equipped on this character skip re-equipping.
+   * Live-verified ids already equipped on `characterId` (from concurrent GetItem reads),
+   * and which ids those reads can answer for. An item that both the client and Bungie show
+   * as already equipped on this character skips re-equipping. Only read when there may be
+   * one, and only the equips that have to follow it wait.
    */
-  alreadyWorn?: () => Promise<ReadonlySet<string>>;
+  alreadyWorn?: { ids: ReadonlySet<string>; read: () => Promise<ReadonlySet<string>> };
   onProgress?: (event: EquipProgressEvent) => void;
   /** Checked before each item, and between hops when the policy requires it. */
   shouldStop?: StopCheck;
@@ -298,12 +299,12 @@ export async function stageAndEquip({
   const start = (id: string) => {
     if (started.has(id)) return;
     started.add(id);
-    onProgress?.({ phase: "start", itemInstanceId: id });
+    onProgress?.({ type: "item-start", itemInstanceId: id });
   };
   const emitResult = (result: ItemResult) => {
     if (emitted.has(result.itemInstanceId)) return;
     emitted.add(result.itemInstanceId);
-    onProgress?.({ phase: "result", result });
+    onProgress?.({ type: "item", result });
   };
 
   for (const item of items) {
@@ -320,7 +321,8 @@ export async function stageAndEquip({
     items.filter((i) => !failed.has(i.itemInstanceId)),
     characterId,
   );
-  const transferredIds = new Set(actions.map((a) => a.itemId));
+  /** Each transferred item's last hop. */
+  const lastHop = new Map(actions.map((a) => [a.itemId, a]));
   const pacer = createPacer(ACTION_SPACING_MS);
   const transfer = (action: TransferAction) =>
     pacer.run(async () => {
@@ -446,6 +448,9 @@ export async function stageAndEquip({
       if (action.pull) message = pullMessage(message);
       failed.set(action.itemId, message);
       emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, message }));
+    } else if (mode === "equip" && lastHop.get(action.itemId) === action) {
+      started.delete(action.itemId); // It starts again when it's equipped.
+      onProgress?.({ type: "item-staged", itemInstanceId: action.itemId });
     }
   }
 
@@ -461,24 +466,9 @@ export async function stageAndEquip({
       emitResult(result);
     }
   } else if (stagedIds.length > 0) {
-    await checkpoint(confirmStop ?? shouldStop);
-    const worn = alreadyWorn ? await alreadyWorn() : undefined;
-    const itemById = new Map(items.map((i) => [i.itemInstanceId, i]));
-    const toEquip: string[] = [];
-    for (const id of stagedIds) {
-      const item = itemById.get(id);
-      const clientSaysWorn = item?.location === "equipped" && item.characterId === characterId;
-      if (clientSaysWorn && worn?.has(id) && !transferredIds.has(id)) {
-        start(id);
-        const result = withVaulted({ itemInstanceId: id, ok: true });
-        results.push(result);
-        emitResult(result);
-      } else {
-        toEquip.push(id);
-      }
-    }
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
+      await checkpoint(confirmStop ?? shouldStop);
       for (const id of ids) start(id);
       let res;
       try {
@@ -523,13 +513,32 @@ export async function stageAndEquip({
     };
     // Legendaries first so a currently equipped exotic in another slot comes off
     // before the loadout's exotic is equipped (Bungie 1641 otherwise).
-    const { first, second } = planEquipBatches(toEquip, items);
-    await collect(first);
+    const { first, second } = planEquipBatches(stagedIds, items);
+    const left = (ids: string[]) => ids.filter((id) => !emitted.has(id));
+    const maybeWorn = new Set(items
+      .filter((i) => i.location === "equipped" && i.characterId === characterId &&
+        alreadyWorn?.ids.has(i.itemInstanceId) && !lastHop.has(i.itemInstanceId))
+      .map((i) => i.itemInstanceId));
+    if (alreadyWorn && stagedIds.some((id) => maybeWorn.has(id))) {
+      // The reads take seconds, so legendaries that can't be worn yet go on meanwhile.
+      // An all-or-nothing set keeps its one legendary batch.
+      const ahead = policy.allOrNothing ? [] : first.filter((id) => !maybeWorn.has(id));
+      if (!ahead.length) await checkpoint(confirmStop ?? shouldStop);
+      await collect(ahead);
+      const worn = await alreadyWorn.read();
+      for (const id of left(stagedIds)) {
+        if (!maybeWorn.has(id) || !worn.has(id)) continue;
+        start(id);
+        const result = withVaulted({ itemInstanceId: id, ok: true });
+        results.push(result);
+        emitResult(result);
+      }
+    }
+    await collect(left(first));
     if (policy.allOrNothing && results.some(r => !r.ok)) {
-      for (const id of second) failed.set(id, "Skipped exotic after a required equip failed");
+      for (const id of left(second)) failed.set(id, "Skipped exotic after a required equip failed");
     } else {
-      if (second.length && first.length) await checkpoint(confirmStop ?? shouldStop);
-      await collect(second);
+      await collect(left(second));
     }
   }
   for (const [itemInstanceId, message] of failed) {
