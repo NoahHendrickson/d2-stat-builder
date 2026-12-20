@@ -303,12 +303,12 @@ export function planSetSlots({
       };
     }
     const resolved = resolveLoadout(saved.loadout, pieceMap, manifest, weaponMap);
-    if (!resolved.actionable) {
+    if (!resolved.saveable) {
       return {
         kind: "blocked",
         index: assignment.index,
         name: saved.loadout.name,
-        reason: `${saved.loadout.name} has armor that isn't in your inventory`,
+        reason: `${saved.loadout.name} has gear that isn't in your inventory`,
       };
     }
     const compiled = compileLoadout({ saved, resolved, character, owned: armory.pieces,

@@ -141,8 +141,9 @@ export type ApplyStreamEvent =
   | { type: "item-staged"; itemInstanceId: string }
   | { type: "item"; result: ItemResult }
   /**
-   * Sent once, before any insert: what the server will insert, planned from the items'
-   * live sockets, and which target plugs are already in place. Replaces the client's guess.
+   * Sent before any insert: what the server will insert, planned from the items' live
+   * sockets, and which target plugs are already in place. Replaces the client's guess. Sent
+   * again, whole, if the plan changes while it runs (a repair, or fragments after aspects).
    */
   | { type: "plugs-planned"; plugs: PlannedPlug[]; inPlace: PlugRequest[]; kept?: PlannedPlug[] }
   | { type: "plug-start"; plug: PlugRequest }

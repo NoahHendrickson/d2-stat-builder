@@ -11,14 +11,18 @@ import type { ManagerInventory } from "../inventory/build";
 import { planMove } from "../bungie/move-plan";
 import { SLOT_BUCKETS } from "../armory/stats";
 import type { SavedLoadoutData } from "./types";
+import { setSlotPolicy } from "./apply-policy";
 import { resolveLoadout } from "./resolve";
 
 vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/auth/sign-out", () => ({ signOutForReauth: vi.fn(), handleSessionExpired: vi.fn() }));
 
 const { applyOutfit, applySavedLoadout } = await import("./apply-client");
+const { toast } = await import("@/lib/toast");
+const { getApplyProgress } = await import("./apply-progress");
 
 const SHADER = 21;
+const GUN = 700;
 const SHADER_SET = 2;
 const ORNAMENT_SET = 1;
 const manifest = {
@@ -104,7 +108,7 @@ describe("applyOutfit", () => {
 test("a loadout with armor missing is never saved to an in-game slot", async () => {
   const outcome = await applySavedLoadout({
     saved: outfit as never,
-    resolved: { actionable: false, equippable: true, armor: [], weapons: [], missing: true },
+    resolved: { actionable: false, saveable: false, equippable: true, armor: [], weapons: [], missing: true },
     character: page.characters[0],
     armory: page.pieces,
     manifest,
@@ -113,6 +117,50 @@ test("a loadout with armor missing is never saved to an in-game slot", async () 
   });
   expect(outcome).toBeNull();
   expect(sentBodies).toEqual([]);
+});
+
+test("a loadout whose gun was dismantled isn't saved over a slot with whatever is worn", async () => {
+  const piece = page.pieces[1];
+  const loadout = { ...outfit.loadout, equipped: [{ hash: piece.itemHash, id: piece.instanceId }, { hash: GUN, id: "gone" }], parameters: { mods: [], assumeArmorMasterwork: 4 } };
+  const defs = { ...manifest, def: (table: string, hash: number) => hash === GUN
+    ? { displayProperties: { name: "Ace" }, inventory: { bucketTypeHash: BUCKETS.kinetic } } : manifest.def(table as never, hash) } as unknown as Manifest;
+  const resolved = resolveLoadout(loadout, new Map([[piece.instanceId, piece]]), defs);
+  expect(resolved).toMatchObject({ actionable: true, saveable: false });
+  expect(await applySavedLoadout({
+    saved: { ...outfit, loadout } as never, resolved, character: page.characters[0], armory: page.pieces, manifest: defs,
+    queryClient: {} as QueryClient, snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
+  })).toBeNull();
+  expect(sentBodies).toEqual([]);
+  expect(toast.warning).toHaveBeenCalledWith("Not saved in-game", "Ace isn't in your inventory");
+
+  // In an activity set it fails its own slot; null would read as a lost connection and end the run.
+  const slot = await applySavedLoadout({
+    saved: { ...outfit, loadout } as never, resolved, character: page.characters[0], armory: page.pieces, manifest: defs,
+    queryClient: {} as QueryClient, quiet: true, policy: setSlotPolicy(),
+    snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
+  });
+  expect(slot?.verificationError).toBeTruthy();
+  expect(sentBodies).toEqual([]);
+});
+
+test("the card follows a plan that changes while it runs", async () => {
+  const worn = page.pieces[1].instanceId;
+  const plug = (plugItemHash: number) => ({ itemInstanceId: worn, socketIndex: plugItemHash, plugItemHash });
+  const planned = (hash: number) => ({ ...plug(hash), kind: "subclass" });
+  const events = [
+    { type: "plugs-planned", plugs: [planned(1), planned(2), planned(5)], inPlace: [plug(3)] },
+    { type: "plug", result: { ...plug(1), ok: true } },
+    { type: "plugs-planned", plugs: [planned(1), planned(4), planned(5)], inPlace: [plug(6)] },
+    ...[4, 5].map((hash) => ({ type: "plug", result: { ...plug(hash), ok: true } })),
+    { type: "done", equip: [], plugs: [1, 4, 5].map((hash) => ({ ...plug(hash), ok: true })) },
+  ];
+  vi.mocked(fetch).mockResolvedValue(new Response(events.map((e) => JSON.stringify(e)).join("\n"), {
+    headers: { "content-type": "application/x-ndjson" } }));
+  await applyOutfit({ outfit, characterId: CHAR, armory: page, manifest, queryClient: {} as QueryClient,
+    refreshArmory: async () => ({ data: page, mintedAt: Date.now(), isSuccess: true, error: null }) });
+  const card = getApplyProgress();
+  expect(card?.finished).toBe("ok");
+  expect(card?.steps.map((s) => [Number(s.id.split(":").at(-1)), s.status])).toEqual([[6, "ok"], [1, "ok"], [4, "ok"], [5, "ok"]]);
 });
 
 test("a direct slot save sends the requested look and stops before equipping if it is locked", async () => {

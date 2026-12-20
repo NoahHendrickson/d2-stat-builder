@@ -144,8 +144,7 @@ export const LoadoutRow = memo(function LoadoutRow({
   const blockedLabel = provisional ? "Refreshing your gear from Bungie…" : busyLabel;
   const equippable = incomplete ? resolved.actionable : resolved.equippable;
   const canApply = equippable && !!targetCharacter && !blockedLabel;
-  // An in-game slot would keep whatever is worn in a missing piece's place, so it needs them all.
-  const canSaveInGame = canApply && resolved.actionable;
+  const canSaveInGame = canApply && resolved.saveable;
 
   /** Equip the loadout; with a slot `choice`, also save it into that in-game slot. */
   const applyLoadout = async (choice?: InGameSlotChoice) => {
@@ -218,7 +217,7 @@ export const LoadoutRow = memo(function LoadoutRow({
               <TooltipLabel
                 label={
                   equippable
-                    ? "Some items aren't in your inventory. Equip leaves them out."
+                    ? "Some items aren't in your inventory. Equip leaves them out, but Save in-game needs them all."
                     : "Some items aren't in your inventory"
                 }
               >

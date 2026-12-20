@@ -139,6 +139,16 @@ export interface LiveItem {
   confirmed?: true;
 }
 
+/** One insert's identity within an apply. */
+export const plugKey = (p: PlugRequest) => `${p.itemInstanceId}:${p.socketIndex}:${p.plugItemHash}`;
+
+/**
+ * A subclass plug (a fragment, in practice) its closed sockets hold up, so it's never sent:
+ * a pick with nowhere to go, or (`clear`) the removal of one the loadout doesn't want.
+ * `socketIndex` is a closed socket it waits on, not one it was planned for.
+ */
+export type ClosedPlug = PlugRequest & Pick<PlannedPlug, "current" | "clear">;
+
 /** An insert the server will make, with what the socket holds before it. */
 export interface PlannedPlug extends PlugRequest {
   /** The kind of target it comes from (a piece can have an armor and a cosmetic target). */
@@ -169,6 +179,11 @@ export interface LivePlan {
    * once replaced (`current`). Not a failure: the rest of the outfit still goes on.
    */
   kept: PlannedPlug[];
+  /**
+   * Held up by a closed socket. An aspect that opens it moves the plug to `plugs`. With
+   * `plugs`, this is everything the live state lacks of the targets.
+   */
+  closed: ClosedPlug[];
 }
 
 /** One item's part of the plan. The `freeing` phase never exceeds starting energy, even when a move spends released energy. */
@@ -178,6 +193,7 @@ interface ItemPlan {
   inPlace: PlugRequest[];
   overEnergy?: boolean;
   kept?: PlannedPlug[];
+  closed?: ClosedPlug[];
 }
 
 type Cost = (hash: number | undefined) => number;
@@ -249,7 +265,7 @@ function planCosmetic(
   isProtected: (hash: number) => boolean,
 ): ItemPlan {
   const id = target.itemInstanceId;
-  const out: Required<Omit<ItemPlan, "overEnergy">> = { freeing: [], using: [], inPlace: [], kept: [] };
+  const out: Required<Omit<ItemPlan, "overEnergy" | "closed">> = { freeing: [], using: [], inPlace: [], kept: [] };
   for (const s of target.sockets) {
     const current = item.sockets[s.index]?.plugHash || undefined;
     if (item.worn === false) {
@@ -283,6 +299,24 @@ function planSubclass(target: SubclassTarget, item: LiveItem): ItemPlan {
   const currentAt = (i: number) => visiblePlug(item.sockets[i]);
   // Labels are the client's job; the server only needs the sockets.
   const sc = planSubclassGroups({ instanceId: id, groups }, () => undefined);
+  const seated = new Set([...sc.plugs, ...sc.inPlace].map((p) => p.plugItemHash));
+  // Without aspects of its own, the loadout doesn't decide which sockets are open: what
+  // sits in a closed one isn't its business.
+  const opensSockets = groups.some((g) => g.kind === "aspect");
+  const closed = groups.flatMap((g): ClosedPlug[] => {
+    const held = (i: number) => item.sockets[i]?.plugHash;
+    const waiting = [...new Set(g.desired)].filter((hash) => !seated.has(hash));
+    const spare = g.unavailable.filter((i) => !waiting.includes(held(i) ?? 0));
+    // Picks past the group's own size have no socket here at all: the client reported those.
+    const picks = waiting.flatMap((plugItemHash) => {
+      const socketIndex = g.unavailable.find((i) => held(i) === plugItemHash) ?? spare.shift();
+      return socketIndex === undefined ? [] : [{ itemInstanceId: id, socketIndex, plugItemHash }];
+    });
+    const empty = opensSockets && g.clearUnused ? g.emptyHash : undefined;
+    const unwanted = empty === undefined ? [] : spare.filter((i) => held(i) && held(i) !== empty);
+    return [...picks, ...unwanted.map((socketIndex) =>
+      ({ itemInstanceId: id, socketIndex, plugItemHash: empty!, current: held(socketIndex), clear: true as const }))];
+  });
   return {
     freeing: [],
     // In the group order the planner chose: abilities and aspects before fragments.
@@ -290,6 +324,7 @@ function planSubclass(target: SubclassTarget, item: LiveItem): ItemPlan {
       planned("subclass", id, p.socketIndex, p.plugItemHash, currentAt(p.socketIndex), empties.has(p.plugItemHash)),
     ),
     inPlace: sc.inPlace.map(({ socketIndex, plugItemHash }) => ({ itemInstanceId: id, socketIndex, plugItemHash })),
+    closed,
   };
 }
 
@@ -335,6 +370,7 @@ export function planFromLive(
     fromSnapshot: [],
     overEnergy: [],
     kept: [],
+    closed: [],
   };
   for (const target of targets.items) {
     const read = live(target.itemInstanceId);
@@ -350,6 +386,7 @@ export function planFromLive(
     out.plugs.push(...plan.freeing);
     out.using.push(...plan.using);
     out.kept.push(...(plan.kept ?? []));
+    out.closed.push(...(plan.closed ?? []));
     if (plan.overEnergy) out.overEnergy.push(target.itemInstanceId);
     if (read) out.inPlace.push(...plan.inPlace);
     else {
@@ -437,17 +474,15 @@ export function verificationProblem(
   if (plan.overEnergy.length) return "Armor exceeds its energy capacity";
   if (plan.kept.length) return "A protected shader would be lost";
   if (plan.plugs.length) return "Bungie still shows a different plug";
+  if (plan.closed.length) return "Couldn't confirm the subclass sockets";
   for (const target of targets.items) {
     const item = live(target.itemInstanceId);
     if (!item) return "Missing item response";
     if (target.kind === "subclass") {
-      for (const group of target.groups) {
-        const active = Array.from({ length: group.count }, (_, i) => visiblePlug(item.sockets[group.start + i]));
-        if (group.desired.some(hash => !active.includes(hash)) ||
-            (group.clearUnused && active.some(h => !h || (h !== group.emptyHash && !group.desired.includes(h))))) {
-          return `Couldn't confirm the subclass ${group.kind} sockets`;
-        }
-      }
+      // The plan compared the picks. A set also has to see every socket it saves as empty.
+      const unseen = target.groups.find(g => g.clearUnused &&
+        Array.from({ length: g.count }, (_, i) => item.sockets[g.start + i]).some(s => !visiblePlug(s)));
+      if (unseen) return `Couldn't confirm the subclass ${unseen.kind} sockets`;
       continue;
     }
     if (target.kind === "armor" && !item.energy) return "Couldn't confirm armor energy";

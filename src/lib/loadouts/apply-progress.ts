@@ -51,10 +51,18 @@ export function plugStepId(plug: Pick<PlugRequest, "itemInstanceId" | "socketInd
 /**
  * Swap the plug steps for `plugSteps`, keeping every equip step where it is. The client
  * shows its own guess at the plugs until the server, having read the items' live
- * sockets, says what it will actually insert (`plugs-planned`).
+ * sockets, says what it will actually insert (`plugs-planned`). That can come again while
+ * it runs, so a step the card already has keeps where it got to.
  */
 export function withPlugSteps(steps: ApplyStep[], plugSteps: ApplyStep[]): ApplyStep[] {
-  return [...steps.filter((s) => !s.id.startsWith("plug:")), ...plugSteps];
+  const now = new Map(steps.map((s) => [s.id, s]));
+  return [
+    ...steps.filter((s) => !s.id.startsWith("plug:")),
+    ...plugSteps.map((s) => {
+      const { status, message } = now.get(s.id) ?? s;
+      return s.status === "pending" ? { ...s, status, ...(message ? { message } : {}) } : s;
+    }),
+  ];
 }
 
 function patchStep(steps: ApplyStep[], id: string, patch: Partial<ApplyStep>): ApplyStep[] {

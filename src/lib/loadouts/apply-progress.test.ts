@@ -139,6 +139,13 @@ describe("withPlugSteps", () => {
     ];
     expect(withPlugSteps([helm, guess], live)).toEqual([helm, ...live]);
   });
+
+  test("a plan sent again while it runs keeps where each step got to", () => {
+    const [done, waiting, added] = [0, 1, 2].map((socketIndex) =>
+      step(plugStepId({ itemInstanceId: "sub", socketIndex, plugItemHash: 9 })));
+    const failed = { ...done, status: "fail" as const, message: "No" };
+    expect(withPlugSteps([failed, waiting], [done, added])).toEqual([failed, added]);
+  });
 });
 
 describe("snapshot-start phase and live ETA", () => {

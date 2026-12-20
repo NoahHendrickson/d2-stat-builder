@@ -11,11 +11,13 @@ import {
 } from "./apply-plugs-fixtures";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { BungieHttpError } from "./http";
+import type { PlugOutcome } from "./apply-plugs-server";
 import type { ItemResult } from "./equip-server";
 import { SINGLE_APPLY, SINGLE_SNAPSHOT, setSlotPolicy, type ApplyPolicy } from "../loadouts/apply-policy";
 
-const { applyPlugTargets, readApplyLiveData, summarize, withKnown, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
+const { applyPlugTargets, readApplyLiveData, summarize, NOT_STUCK_MESSAGE, NOT_WORN_MESSAGE, UNCHECKED_MESSAGE } =
   await import("./apply-plugs-server");
+const { withKnown } = await import("./live-items");
 const { ApplyCancelledError } = await import("./equip-server");
 const { planLoadoutPlugs } = await import("../loadouts/apply-plan");
 const { armorTargets, plugCosts } = await import("../loadouts/apply-targets");
@@ -163,7 +165,7 @@ describe("planning from live sockets (NoahHendrickson/d2-conflux-feedback#9)", (
     fakeBungie(real);
     const pieces = planPieces(clone(real));
     const armor = armorTargets(pieces, planLoadoutPlugs({ pieces, modHashes: LOADOUT_MODS, plugInfo, placements: PINS }));
-    const outcomes: { result: { ok: boolean } }[] = [];
+    const outcomes = new Map<string, PlugOutcome>();
     let checks = 0;
     const run = applyPlugTargets({
       http,
@@ -173,13 +175,13 @@ describe("planning from live sockets (NoahHendrickson/d2-conflux-feedback#9)", (
       targets: { items: armor, costs: plugCosts(pieces, armor, plugInfo) },
       equip: [],
       shouldStop: async () => ++checks > 1,
-      onOutcome: (o) => outcomes.push(o),
+      outcomes,
     });
     const settled = run.then(() => undefined, (err: unknown) => err);
     await vi.runAllTimersAsync();
     expect(await settled).toBeInstanceOf(ApplyCancelledError);
     expect(insertSocketPlugFree).toHaveBeenCalledTimes(1);
-    expect(outcomes.map((o) => o.result.ok)).toEqual([true]);
+    expect([...outcomes.values()].map((o) => o.result.ok)).toEqual([true]);
   });
 });
 
