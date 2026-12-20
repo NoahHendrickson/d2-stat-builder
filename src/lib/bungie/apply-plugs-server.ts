@@ -2,7 +2,6 @@
 // plan the inserts from them (apply-targets.ts), then run them one at a time, checking
 // each stayed in before the next. A plug Bungie accepted that isn't in its socket (or
 // can't be checked) gets one more try.
-import { energyWithSockets } from "../loadouts/energy";
 import { SINGLE_APPLY, type ApplyPolicy } from "../loadouts/apply-policy";
 import type { HttpClient } from "bungie-api-ts/http";
 import {
@@ -12,6 +11,7 @@ import {
   type DestinyItemResponse,
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
+import { holds, trackLiveItems, type CheckedBy } from "./live-items";
 import { protectedPlugHashes } from "./protected-plugs";
 import { withThrottleRetry } from "./throttle";
 import {
@@ -28,12 +28,13 @@ import {
   socketInactive,
   NO_PROTECTED_PLUGS,
   planFromLive,
+  plugKey,
   verificationProblem,
   type ApplyTargets,
+  type ArmorTarget,
   type ItemTarget,
   type LiveItem,
   type LivePlan,
-  type LiveSocket,
   type PlannedPlug,
 } from "../loadouts/apply-targets";
 
@@ -109,42 +110,18 @@ function isWornBy(response: DestinyItemResponse | undefined, characterId: string
   return instance.isEquipped && response?.characterId === characterId;
 }
 
-/** Whether `item`'s live sockets show `plug.plugItemHash` in `plug.socketIndex`. */
-function holds(item: LiveItem, plug: Pick<PlugRequest, "socketIndex" | "plugItemHash">): boolean {
-  return (item.sockets[plug.socketIndex]?.plugHash ?? 0) === plug.plugItemHash;
-}
-
-/**
- * Trim Bungie's raw socket state to the `LiveItem` fields streamed back to the client,
- * marked `confirmed` when it is sure (see `applyPlugTargets`).
- */
-function compactLiveItem(item: LiveItem, confirmed: boolean): LiveItem {
-  return {
-    sockets: item.sockets.map((s) => ({
-      ...(s.plugHash !== undefined ? { plugHash: s.plugHash } : {}),
-      ...(s.isVisible !== undefined ? { isVisible: s.isVisible } : {}),
-      ...(s.isEnabled !== undefined ? { isEnabled: s.isEnabled } : {}),
-    })),
-    ...(item.energy ? { energy: item.energy } : {}),
-    ...(confirmed ? { confirmed: true as const } : {}),
-  };
-}
-
-/**
- * How a plug's placement was told: from the insert's own answer, a re-read of the item,
- * Bungie's "already has that plug" (1679), or not at all (neither said).
- */
-export type CheckedBy = "response" | "reread" | "already" | "unchecked";
-
 /** One planned insert, settled. */
 export interface PlugOutcome {
   result: PlugResult;
   retried: boolean;
   /** Absent when the insert failed before anything could be checked, or was skipped. */
   checkedBy?: CheckedBy;
-  /** Not attempted: the item's equip failed, or (fashion) the character no longer wears it. */
+  /**
+   * Not attempted: the item's equip failed, (fashion) the character no longer wears it, or
+   * the subclass has no open socket for it.
+   */
   skipped?: true;
-  /** Refused for energy (1676) at first and tried again after the piece's later inserts. */
+  /** An armor insert refused for energy (1676) at first and tried again after the piece's later ones. */
   deferred?: true;
   /** Freeing this mod's old socket, or putting it back, failed: don't try the piece's energy again. */
   recoveryFailed?: true;
@@ -164,7 +141,7 @@ export interface PlugSummary {
   /** Armor inserts refused for energy (1676) and tried again later, however that went. */
   deferred: number;
   failed: number;
-  /** Not attempted: the item's equip failed, or (fashion) the character no longer wears it. */
+  /** Planned but not attempted (see `PlugOutcome.skipped`). */
   skipped: number;
   /** Fashion left as it is: the socket's plug couldn't be put back. */
   kept: number;
@@ -313,36 +290,8 @@ export async function readApplyLiveData(params: {
 
 /** DestinyFailedPlugInsertionRules: the mod can't go in, usually for want of armor energy. */
 const PLUG_RULES_FAILED = 1676;
-
-/**
- * The live reads with `known` laid over them: an item the client has a confirmed state for
- * is planned from that (its sockets and energy; the read's energy adjusted for socket changes when absent, and
- * the read's `worn`), since GetItem can lag the run's own inserts by seconds.
- */
-export function withKnown(
-  live: ReadonlyMap<string, LiveItem>,
-  known: Readonly<Record<string, LiveItem>> | undefined,
-  energyFromRead: (read: LiveItem, sockets: LiveSocket[], id: string) => LiveItem["energy"] = read => read.energy,
-): Map<string, LiveItem> {
-  const out = new Map(live);
-  for (const [id, item] of Object.entries(known ?? {})) {
-    const read = live.get(id);
-    const energy = item.energy ?? (read && energyFromRead(read, item.sockets, id));
-    out.set(id, {
-      sockets: item.sockets,
-      ...(energy ? { energy } : {}),
-      ...(read?.worn !== undefined ? { worn: read.worn } : {}),
-    });
-  }
-  return out;
-}
-
-/** `sockets` with `plug` in its socket. */
-function patched(sockets: readonly LiveSocket[], plug: PlugRequest): LiveSocket[] {
-  const out = [...sockets];
-  out[plug.socketIndex] = { ...out[plug.socketIndex], plugHash: plug.plugItemHash };
-  return out;
-}
+/** How long to let Bungie catch up before the last look at sockets an aspect should have opened. */
+const REOPEN_WAIT_MS = 1500;
 
 /**
  * Plan and run the socket targets after equipping, given what the equips did (`equip`).
@@ -351,15 +300,14 @@ function patched(sockets: readonly LiveSocket[], plug: PlugRequest): LiveSocket[
  * are reported as skipped, not attempted; so is fashion on a piece the character no longer
  * wears (a piece equipped by this request counts as worn, in case the read lags the equip).
  * Every item is read, so plugs already in place are reported in place even on a skipped
- * one. An armor insert refused for energy (1676) goes once more after the piece's later
- * armor inserts, if any of them went in: a plan made from a lagging read can free the
- * energy too late. Its step stays active on the apply card until then.
+ * one. Aspects decide which fragment sockets are open, so when aspects change, the
+ * fragments are planned again from the last aspect's answer.
  *
- * Aspects decide which fragment sockets are open, so when aspects change, the fragments are
- * planned again from the last aspect's answer. At the end the live sockets are compared with
- * the targets once more: one pass repairs what differs, and what still isn't there becomes a
- * failed outcome (a set reports it as its `verificationError` instead). Outcomes come back
- * one per planned insert, and through `onOutcome` as each settles.
+ * At the end the live sockets are compared with the targets once more. One pass repairs
+ * what differs, including an armor insert refused for energy (1676) that the piece's later
+ * ones may have made room for; its step stays active on the apply card until then. What
+ * still isn't there becomes a failed outcome (a set reports its `verificationError`
+ * instead). Outcomes come back in plan order, one per planned insert.
  */
 export async function applyPlugTargets({
   targets,
@@ -368,9 +316,8 @@ export async function applyPlugTargets({
   equip,
   liveData,
   onPlanned,
-  onReplanned,
   onEnergyReread,
-  onOutcome,
+  outcomes = new Map(),
   onProgress,
   ...inserter
 }: PlugInserterOptions & {
@@ -381,139 +328,44 @@ export async function applyPlugTargets({
   equip: readonly ItemResult[];
   /** Pre-fetched live item reads (e.g. overlapped with `stageAndEquip`). */
   liveData?: LiveApplyData;
+  /** Called before any insert, and with the whole plan again whenever it changes. */
   onPlanned?: (plan: Omit<LivePlan, "plugs"> & { plugs: Omit<PlannedPlug, "refill">[] }) => void;
-  /** The plan changed while running: what left it, what it gained (to insert, or `inPlace`), and all its `plugs` now. */
-  onReplanned?: (change: { dropped: PlugRequest[]; added: PlannedPlug[]; inPlace: PlugRequest[]; plugs: PlannedPlug[] }) => void;
   onEnergyReread?: () => void;
-  onOutcome?: (outcome: PlugOutcome) => void;
+  /** Filled by `plugKey` as each insert settles, so a caller still has them if this throws. */
+  outcomes?: Map<string, PlugOutcome>;
   onProgress?: (event: PlugProgressEvent) => void;
 }): Promise<{ verificationError?: string; plan: LivePlan; outcomes: PlugOutcome[]; items: Record<string, LiveItem> }> {
   const { http, membershipType, characterId } = inserter;
   const read = (ids: string[]) =>
     readLiveItems({ http, membershipType, membershipId, characterId, itemInstanceIds: ids });
   const data = liveData ?? (await readApplyLiveData({ http, membershipType, membershipId, characterId, targets }));
-  const armor = new Map(targets.items.filter(t => t.kind === "armor").map(t => [t.itemInstanceId, t.sockets]));
-  const energyFromRead = (read: LiveItem, sockets: LiveSocket[], id: string) => {
-    const before = armor.get(id)?.map(({ index }) => ({ index, plugHash: read.sockets[index]?.plugHash }));
-    return energyWithSockets(read.energy, before ?? [], sockets, h => targets.costs[h] ?? 0);
-  };
-  const live = withKnown(data.live, data.known, energyFromRead);
-  /** Each item's latest state, and whether it is sure: from Bungie's own insert answers. */
-  const finalLive = new Map([...live].map(([id, item]) => {
-    const known = data.known?.[id];
-    return [id, { item, socketsConfirmed: !!known, energyConfirmed: !!known?.energy }] as const;
-  }));
+  const live = trackLiveItems({
+    targets, live: data.live, known: data.known, preferReceipts: policy.preferReceipts, onEnergyReread,
+    read: async (id) => (await read([id])).get(id),
+  });
   const equipFailed = new Map(equip.flatMap((r) => (r.ok ? [] : [[r.itemInstanceId, r.message ?? "Equip failed"] as const])));
   const equipped = new Set(equip.flatMap((r) => (r.ok ? [r.itemInstanceId] : [])));
   const liveItem = (id: string) => {
-    const item = finalLive.get(id)?.item;
+    const item = live.get(id);
     return item && equipped.has(id) ? { ...item, worn: true } : item;
   };
   const diff = (scope = targets) => planFromLive(scope, liveItem, data.protectedPlugs, policy);
+  /** The plan as it stands: repairs join it, and fragments are planned again after the aspects. */
   const plan = diff();
-  const subclass = targets.items.find(t => t.kind === "subclass");
-  const inGroup = (p: PlugRequest, kind: "aspect" | "fragment") =>
-    p.itemInstanceId === subclass?.itemInstanceId && subclass.groups.some(g => g.kind === kind &&
-      p.socketIndex >= g.start && p.socketIndex < g.start + g.count);
-  // Keep the temporary clear marker out of the progress stream.
-  const asStep = (p: PlannedPlug): PlannedPlug => {
-    const { refill, ...step } = p;
+  const sendPlan = () => onPlanned?.({ ...plan, plugs: plan.plugs.map((p) => {
+    const { refill, ...step } = p; // Keep the temporary clear marker out of the progress stream.
     return refill === undefined ? p : step;
-  };
-  onPlanned?.({ ...plan, plugs: plan.plugs.map(asStep) });
+  }) });
+  sendPlan();
 
   /** Why a planned insert isn't attempted, if it isn't. */
-  const skipMessage = (plug: PlannedPlug): string | undefined => {
+  const skipMessage = (plug: PlugRequest & Pick<PlannedPlug, "kind" | "notWorn">): string | undefined => {
     const failure = equipFailed.get(plug.itemInstanceId);
     if (failure !== undefined) return `Skipped — ${SKIPPED_ITEM[plug.kind]} wasn't equipped (${failure})`;
     return plug.notWorn ? NOT_WORN_MESSAGE : undefined;
   };
 
-  // Aspect changes can open and close fragment sockets, so fragments wait for the last one.
-  const lastAspect = plan.plugs.findLast(p => inGroup(p, "aspect"));
-  const waiting = lastAspect && skipMessage(lastAspect) === undefined
-    ? plan.plugs.filter(p => inGroup(p, "fragment")) : undefined;
-  if (waiting) plan.plugs = plan.plugs.filter(p => !waiting.includes(p));
-
-  /**
-   * The fragments' plan now the aspects are in. These aspects open every socket of the
-   * group, so one still closed means the last answer predates them: read it once more, and
-   * take only what that opened.
-   */
-  const fragmentsNow = async ({ itemInstanceId: id }: PlugRequest, aspectsIn: boolean) => {
-    const entry = finalLive.get(id);
-    const closed = (s: LiveSocket, i: number) =>
-      socketInactive(s) && inGroup({ itemInstanceId: id, socketIndex: i, plugItemHash: 0 }, "fragment");
-    if (aspectsIn && entry?.item.sockets.some(closed)) {
-      const fresh = (await read([id])).get(id)?.sockets;
-      const sockets = entry.item.sockets.map((s, i) => (closed(s, i) && fresh?.[i] && !closed(fresh[i], i) ? fresh[i] : s));
-      finalLive.set(id, { ...entry, item: { ...entry.item, sockets } });
-    }
-    const now = diff();
-    const fragment = (p: PlugRequest) => inGroup(p, "fragment");
-    return { added: now.plugs.filter(fragment), inPlace: now.inPlace.filter(fragment) };
-  };
-
   const insert = plugInserter(inserter);
-  /** Armor inserts that went in, per piece: whether a deferred one has a reason to go again. */
-  const landed = new Map<string, number>();
-  const armorWrites = new Set<string>();
-  /** The socket's empty plug, for the armor sockets the targets manage. */
-  const emptyPlug = new Map(
-    targets.items.flatMap((t) =>
-      t.kind === "armor" ? t.sockets.map((s) => [`${t.itemInstanceId}:${s.index}`, s.empty] as const) : [],
-    ),
-  );
-  /** Is `hash`'s armor energy cost known: priced, or the socket's empty plug? */
-  const costKnown = (plug: PlugRequest, hash: number) =>
-    hash === 0 || hash in targets.costs || emptyPlug.get(`${plug.itemInstanceId}:${plug.socketIndex}`) === hash;
-  /**
-   * Record the item's state once `plug` is in: its sockets, its energy, and whether both
-   * are sure. They are only when they come from the insert's own answer, or are worked out
-   * exactly from a sure state. When an armor answer leaves energy out and it can't be
-   * worked out surely, the energy is re-read.
-   */
-  const recordLive = async (plug: PlannedPlug, checked: { by: CheckedBy; item?: LiveItem }) => {
-    const id = plug.itemInstanceId;
-    // A clear response can show the requested final plug instead. Keep the
-    // receipt without counting a write or inferring a confirmed energy delta.
-    if (checked.item && !holds(checked.item, plug)) {
-      const prior = finalLive.get(id)?.item;
-      const energy = checked.item.energy ?? (prior && energyFromRead(prior, checked.item.sockets, id));
-      finalLive.set(id, { item: { ...checked.item, energy }, socketsConfirmed: true, energyConfirmed: !!checked.item.energy });
-      return;
-    }
-    if (plug.kind === "armor") {
-      landed.set(id, (landed.get(id) ?? 0) + 1);
-      armorWrites.add(`${id}:${plug.socketIndex}`);
-    }
-    const prev = finalLive.get(id);
-    const updated = checked.item;
-    const prevHash = prev?.item.sockets[plug.socketIndex]?.plugHash ?? 0;
-    // Bungie said "already there" (1679), and the last state agreed.
-    if (!updated && (!prev || prevHash === plug.plugItemHash)) return;
-    const base = updated ?? prev!.item;
-    const sockets = updated?.sockets ?? patched(prev!.item.sockets, plug);
-    const prevEnergy = prev?.item.energy;
-    const carried = updated?.energy === undefined && prevEnergy !== undefined;
-    const armorCarried = carried && plug.kind === "armor";
-    let energy = updated?.energy ?? prevEnergy;
-    if (armorCarried && prev) energy = energyFromRead(prev.item, sockets, id);
-    const confirmed =
-      checked.by === "response" &&
-      (updated?.energy !== undefined ||
-        (carried
-          ? !!prev?.energyConfirmed && (!armorCarried || (costKnown(plug, prevHash) && costKnown(plug, plug.plugItemHash)))
-          : plug.kind !== "armor"));
-    if (armorCarried && !confirmed) {
-      onEnergyReread?.();
-      const fresh = (await read([id])).get(id);
-      if (fresh?.energy) energy = energyFromRead(fresh, sockets, id);
-    }
-    const keepResponseSockets = plug.kind === "cosmetic" || (policy.preferReceipts && (plug.kind === "armor" || !!prev?.socketsConfirmed));
-    const socketsConfirmed = confirmed || (keepResponseSockets && checked.by === "response");
-    finalLive.set(id, { item: { ...base, sockets, ...(energy ? { energy } : {}) }, socketsConfirmed, energyConfirmed: confirmed && !!energy });
-  };
   // Only live state and direct receipts can supersede a clear. A reread may lag.
   const satisfied = (step: PlannedPlug, hash?: number) =>
     hash === step.plugItemHash || (step.refill !== undefined && hash === step.refill);
@@ -529,13 +381,8 @@ export async function applyPlugTargets({
     if (!item) return { by: "unchecked" };
     return { inPlace: holds(item, plug), by: "reread", item };
   };
-  const failed = (plug: PlugRequest, message: string): PlugResult => ({ ...plug, ok: false, message });
-  /** Bungie accepted an insert on `id` that can't be shown in: its state is no longer sure. */
-  const doubt = (id: string) => {
-    const entry = finalLive.get(id);
-    if (entry) finalLive.set(id, { ...entry, socketsConfirmed: false, energyConfirmed: false });
-  };
-
+  const failed = ({ itemInstanceId, socketIndex, plugItemHash }: PlugRequest, message: string): PlugResult =>
+    ({ itemInstanceId, socketIndex, plugItemHash, ok: false, message });
   function cosmeticStillSafe({ itemInstanceId, socketIndex }: PlugRequest, current?: number) {
     if (current !== undefined && data.protectedPlugs.has(current)) return false;
     if (!policy.guardCosmetics) return true;
@@ -562,32 +409,32 @@ export async function applyPlugTargets({
       }
     }
     const first = await insert(plug, start);
-    if (!first.ok && first.unknown) doubt(itemInstanceId);
+    if (!first.ok && first.unknown) live.doubt(itemInstanceId);
     if (!first.ok) return { result: { ...plug, ...first }, retried: false };
     const before = await check(planned, first);
     if (before.inPlace) {
-      await recordLive(planned, before);
+      await live.record(planned, before);
       return { result: { ...plug, ok: true }, retried: false, checkedBy: before.by };
     }
 
     const hiddenArmor = policy.verify && planned.kind === "armor" && before.item?.sockets[socketIndex]?.isVisible === false;
     if (hiddenArmor || (policy.guardCosmetics && planned.kind === "cosmetic") || (policy.abortOnAmbiguous && before.inPlace === undefined)) {
-      doubt(itemInstanceId);
+      live.doubt(itemInstanceId);
       return { result: failed(plug, hiddenArmor ? HIDDEN_ARMOR : UNCHECKED_MESSAGE), retried: false, checkedBy: before.by };
     }
     const second = await insert(plug, start);
     if (!second.ok) {
-      doubt(itemInstanceId);
+      live.doubt(itemInstanceId);
       // A retry that couldn't go out (out of time, throttled) says nothing about the first try.
       const message = before.inPlace === undefined ? UNCHECKED_MESSAGE : second.message;
       return { result: { ...plug, ...second, message }, retried: true, checkedBy: before.by };
     }
     const after = await check(planned, second);
     if (after.inPlace) {
-      await recordLive(planned, after);
+      await live.record(planned, after);
       return { result: { ...plug, ok: true }, retried: true, checkedBy: after.by };
     }
-    doubt(itemInstanceId);
+    live.doubt(itemInstanceId);
     const message = after.inPlace === false ? NOT_STUCK_MESSAGE : UNCHECKED_MESSAGE;
     return { result: failed(plug, message), retried: true, checkedBy: after.by };
   };
@@ -599,9 +446,10 @@ export async function applyPlugTargets({
     const { itemInstanceId: id, socketIndex, plugItemHash: hash } = step;
     const plug: PlugRequest = { itemInstanceId: id, socketIndex, plugItemHash: hash };
     if (refusal.result.code !== PLUG_RULES_FAILED || refusal.retried || step.kind !== "armor" || step.clear || targets.costs[hash]) return refusal;
-    const live = liveItem(id)?.sockets;
-    const source = armor.get(id)?.find(s => s.plug === undefined && s.empty && s.empty !== hash &&
-      live?.[s.index]?.plugHash === hash && !socketInactive(live[s.index]));
+    const sockets = liveItem(id)?.sockets;
+    const source = targets.items.find((t): t is ArmorTarget => t.kind === "armor" && t.itemInstanceId === id)?.sockets.find(s =>
+      s.plug === undefined && s.empty && s.empty !== hash &&
+      sockets?.[s.index]?.plugHash === hash && !socketInactive(sockets[s.index]));
     if (!source?.empty) return refusal;
     const writeSource = async (plugItemHash: number) => {
       const out = await attemptWrite({ kind: "armor", itemInstanceId: id, socketIndex: source.index, plugItemHash });
@@ -626,132 +474,161 @@ export async function applyPlugTargets({
     return moved;
   }
 
-  const outcomes: PlugOutcome[] = [];
-  const settle = (index: number, outcome: PlugOutcome) => {
-    outcomes[index] = outcome;
-    onOutcome?.(outcome);
-    onProgress?.({ phase: "result", result: outcome.result });
+  /** Refused inserts the card shows as still running, until the repair pass has had its try. */
+  const held = new Set<string>();
+  const settle = (plug: PlugRequest, outcome: PlugOutcome, hold = false) => {
+    const key = plugKey(plug);
+    outcomes.set(key, outcome);
+    if (hold) held.add(key);
+    else {
+      held.delete(key);
+      onProgress?.({ phase: "result", result: outcome.result });
+    }
   };
-  /** Each piece's last armor insert that will be attempted. */
-  const lastArmor = new Map<string, number>();
-  plan.plugs.forEach((p, i) => {
-    if (p.kind === "armor" && !skipMessage(p)) lastArmor.set(p.itemInstanceId, i);
-  });
-  /** Armor inserts refused for energy, to try again once the piece's later inserts are in. */
-  const deferred: { index: number; planned: PlannedPlug; outcome: PlugOutcome; landed: number }[] = [];
-  for (const [index, planned] of plan.plugs.entries()) {
-    const { itemInstanceId, socketIndex, plugItemHash } = planned;
-    const plug: PlugRequest = { itemInstanceId, socketIndex, plugItemHash };
-    const message = skipMessage(planned);
-    if (message !== undefined) {
-      onProgress?.({ phase: "start", plug });
-      settle(index, { result: failed(plug, message), retried: false, skipped: true });
-      continue;
-    }
-    const outcome = await attemptPlug(planned);
-    if (policy.abortOnAmbiguous && (outcome.result.unknown || outcome.result.blocked)) {
-      settle(index, outcome);
-      break;
-    }
-    if (
-      !outcome.result.ok &&
-      outcome.result.code === PLUG_RULES_FAILED && !outcome.recoveryFailed &&
-      planned.kind === "armor" &&
-      planned.refill === undefined && // Retrying a clear after its refill would undo the final placement.
-      (lastArmor.get(itemInstanceId) ?? -1) > index
-    ) {
-      deferred.push({ index, planned, outcome, landed: landed.get(itemInstanceId) ?? 0 });
-      continue;
-    }
-    settle(index, outcome);
-    if (waiting && planned === lastAspect) {
-      const now = await fragmentsNow(planned, outcome.result.ok);
-      plan.plugs.splice(index + 1, 0, ...now.added);
-      const dropped = [...waiting, ...plan.inPlace.filter(p => inGroup(p, "fragment"))];
-      onReplanned?.({ dropped, ...now, plugs: plan.plugs });
-    }
-  }
-  for (const d of deferred) {
-    // No other armor insert went in on the piece, so its energy is as it was: the answer would be too.
-    if (outcomes.some(o => o.result.unknown || (policy.abortOnAmbiguous && o.result.blocked)) || (landed.get(d.planned.itemInstanceId) ?? 0) === d.landed) {
-      settle(d.index, d.outcome);
-      continue;
-    }
-    settle(d.index, { ...(await attemptPlug(d.planned)), deferred: true });
-  }
-  /** Settle a plug the first plan didn't have, or had and lost since. */
-  const settleExtra = (plug: PlannedPlug, outcome: PlugOutcome, prior: number) => {
-    if (prior < 0) plan.plugs.push(plug);
-    settle(prior < 0 ? outcomes.length : prior, outcome);
+  /** Each energy refusal (1676), with how many inserts had gone in on its item by then. */
+  const refusedAt = new Map<string, number>();
+  const attempt = async (plug: PlannedPlug) => {
+    const outcome = await attemptPlug(plug);
+    if (outcome.result.code === PLUG_RULES_FAILED && !outcome.recoveryFailed) refusedAt.set(plugKey(plug), live.writes(plug.itemInstanceId));
+    else refusedAt.delete(plugKey(plug));
+    return outcome;
   };
-  const addStep = (plug: PlannedPlug) => onReplanned?.({ dropped: [], added: [asStep(plug)], inPlace: [], plugs: plan.plugs });
-  const priorOutcome = (p: PlugRequest) => outcomes.findIndex(o => o?.result.itemInstanceId === p.itemInstanceId &&
-    o.result.socketIndex === p.socketIndex && o.result.plugItemHash === p.plugItemHash);
 
+  const subclass = targets.items.find(t => t.kind === "subclass");
+  const inGroup = (kind: "aspect" | "fragment", at: Pick<PlugRequest, "itemInstanceId" | "socketIndex">) =>
+    at.itemInstanceId === subclass?.itemInstanceId && subclass.groups.some(g => g.kind === kind &&
+      at.socketIndex >= g.start && at.socketIndex < g.start + g.count);
+  let aspectsChanged = false;
+  /**
+   * Look again at the fragment sockets that still read as closed after an aspect went in:
+   * Bungie may be behind its own insert.
+   */
+  const reopenFragments = async (waitMs = 0) => {
+    if (!aspectsChanged || !subclass || Date.now() >= (inserter.deadline ?? Infinity)) return;
+    const { itemInstanceId } = subclass;
+    const isFragment = (socketIndex: number) => inGroup("fragment", { itemInstanceId, socketIndex });
+    if (!live.get(itemInstanceId)?.sockets.some((s, i) => socketInactive(s) && isFragment(i))) return;
+    if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+    await live.reopen(itemInstanceId, isFragment);
+  };
+
+  /** Run `plugs` in order. False: the set has to stop here. */
+  async function runAll(plugs: readonly PlannedPlug[]): Promise<boolean> {
+    for (const [i, plug] of plugs.entries()) {
+      const message = skipMessage(plug);
+      if (message !== undefined) {
+        const { itemInstanceId, socketIndex, plugItemHash } = plug;
+        onProgress?.({ phase: "start", plug: { itemInstanceId, socketIndex, plugItemHash } });
+        settle(plug, { result: failed(plug, message), retried: false, skipped: true });
+        continue;
+      }
+      const outcome = await attempt(plug);
+      settle(plug, outcome, refusedAt.has(plugKey(plug)) && plug.kind === "armor" &&
+        plugs.slice(i + 1).some(p => p.kind === "armor" && p.itemInstanceId === plug.itemInstanceId));
+      if (outcome.result.ok && inGroup("aspect", plug)) aspectsChanged = true;
+      if (policy.abortOnAmbiguous && (outcome.result.unknown || outcome.result.blocked)) return false;
+    }
+    return true;
+  }
+
+  async function runPlan() {
+    // Aspects open and close fragment sockets, so the fragments are planned after the last one.
+    const isFragment = (p: PlugRequest) => inGroup("fragment", p);
+    const afterAspects = plan.plugs.findLastIndex(p => inGroup("aspect", p)) + 1;
+    const first = plan.plugs.slice(0, afterAspects).filter(p => !isFragment(p));
+    if (!(await runAll(first))) return;
+    const rest = plan.plugs.filter(p => !first.includes(p));
+    if (!aspectsChanged) {
+      await runAll(rest);
+      return;
+    }
+    await reopenFragments();
+    const now = diff();
+    const fragments = now.plugs.filter(isFragment);
+    const others = rest.filter(p => !isFragment(p));
+    plan.plugs = [...first, ...fragments, ...others];
+    plan.inPlace = [...plan.inPlace.filter(p => !isFragment(p)), ...now.inPlace.filter(isFragment)];
+    sendPlan();
+    await runAll([...fragments, ...others]);
+  }
+
+  /** Put a plug the plan lacks, or had in place and lost since, among the inserts. */
+  const addToPlan = (plug: PlannedPlug) => {
+    const key = plugKey(plug);
+    if (plan.plugs.some(p => plugKey(p) === key)) return;
+    plan.plugs.push(plug);
+    plan.inPlace = plan.inPlace.filter(p => plugKey(p) !== key);
+    sendPlan();
+  };
+
+  /**
+   * Reconcile the latest *whole* responses: a later insert can free the energy an earlier one
+   * was refused for, reveal a leftover, or displace a plug that was in place at the first
+   * read. One bounded pass with the same pacer: each plug once, planned from the latest
+   * state, so an aspect repaired here still opens the sockets its fragments need.
+   */
   async function repairResidual() {
-    // Reconcile the latest *whole* responses. A later insert can reveal a leftover
-    // or displace a plug that was in place at the first read. One bounded repair
-    // pass, with the same pacer: each plug once, planned from the latest state, so an
-    // aspect repaired here still opens the sockets its fragments need.
-    const residual = diff();
-    const energyRefusal = (o: PlugOutcome) => o.result.code === PLUG_RULES_FAILED && !o.recoveryFailed;
     // A set never saves after a failure these repairs can't fix, so it stops here.
-    if (policy.verify && (residual.fromSnapshot.length || residual.overEnergy.length ||
-        !outcomes.every(o => o.result.ok || energyRefusal(o)))) return;
-    const changed = new Set<string>();
-    const key = (p: PlugRequest) => `${p.itemInstanceId}:${p.socketIndex}:${p.plugItemHash}`;
-    const lost = new Set(residual.plugs.map(key));
+    if (policy.verify && [...outcomes].some(([key, o]) => !o.result.ok && !refusedAt.has(key))) return;
+    await reopenFragments(REOPEN_WAIT_MS);
+    const residual = diff();
+    if (policy.verify && (residual.fromSnapshot.length || residual.overEnergy.length)) return;
+    const lost = new Set(residual.plugs.map(plugKey));
     const tried = new Set<string>();
     const due = (p: PlannedPlug) => {
-      if (tried.has(key(p)) || skipMessage(p) !== undefined) return false;
-      const prior = outcomes[priorOutcome(p)];
+      const key = plugKey(p);
+      if (tried.has(key) || skipMessage(p) !== undefined) return false;
+      const prior = outcomes.get(key);
       if (!prior) return true;
       // Nothing new to learn: the item can't be read, or the refusal would be the same.
-      return prior.result.ok ? lost.has(key(p)) && !residual.fromSnapshot.includes(p.itemInstanceId)
-        : energyRefusal(prior) && changed.has(p.itemInstanceId);
+      if (prior.result.ok) return lost.has(key) && !residual.fromSnapshot.includes(p.itemInstanceId);
+      return live.writes(p.itemInstanceId) > (refusedAt.get(key) ?? Infinity) && ![...outcomes.values()].some(o => o.result.unknown);
     };
-    for (let p = residual.plugs.find(due); p; p = diff().plugs.find(due)) {
-      tried.add(key(p));
-      const index = priorOutcome(p);
-      addStep(p);
-      const outcome = await attemptPlug(p);
-      settleExtra(p, outcome, index);
-      if (outcome.result.ok) {
-        changed.add(p.itemInstanceId);
-        if (inGroup(p, "aspect")) await fragmentsNow(p, true);
-      } else if (policy.verify) break;
+    for (let plug = residual.plugs.find(due); plug; plug = diff().plugs.find(due)) {
+      const key = plugKey(plug);
+      tried.add(key);
+      addToPlan(plug);
+      const deferred = held.has(key);
+      const outcome = await attempt(plug);
+      settle(plug, deferred ? { ...outcome, deferred } : outcome);
+      if (!outcome.result.ok) {
+        if (policy.verify) break;
+      } else if (inGroup("aspect", plug)) {
+        aspectsChanged = true;
+        await reopenFragments(REOPEN_WAIT_MS); // The last look its fragments get.
+      }
     }
   }
 
   /** What Bungie still doesn't show in place, as failures. An earlier failure keeps its reason. */
   function reportMissing() {
     const left = diff();
-    const closed = new Set(left.closed);
-    for (const p of [...left.plugs, ...left.closed]) {
-      const index = priorOutcome(p);
-      if (index >= 0 && (!outcomes[index].result.ok || left.fromSnapshot.includes(p.itemInstanceId))) continue;
-      const skipped = skipMessage(p);
-      addStep(p);
-      settleExtra(p, {
-        result: failed(p, skipped ?? (closed.has(p) ? CLOSED_SOCKET_MESSAGE : DISPLACED_MESSAGE)),
-        retried: false,
-        ...(skipped !== undefined ? { skipped: true as const } : {}),
-      }, index);
+    for (const plug of left.plugs) {
+      const prior = outcomes.get(plugKey(plug));
+      if (prior && (!prior.result.ok || left.fromSnapshot.includes(plug.itemInstanceId))) continue;
+      addToPlan(plug);
+      settle(plug, { result: failed(plug, DISPLACED_MESSAGE), retried: false });
+    }
+    for (const plug of left.closed) {
+      // One that's in there had an open socket, whatever the answer still shows.
+      const prior = outcomes.get(plugKey(plug));
+      if (prior && (!prior.result.ok || holds(live.get(plug.itemInstanceId)!, plug))) continue;
+      const step = { ...plug, kind: "subclass" as const };
+      addToPlan(step);
+      settle(plug, { result: failed(plug, skipMessage(step) ?? CLOSED_SOCKET_MESSAGE), retried: false, skipped: true });
     }
   }
 
+  await runPlan();
   await repairResidual();
+  for (const key of held) onProgress?.({ phase: "result", result: outcomes.get(key)!.result });
   if (!policy.verify) reportMissing();
+  const settled = plan.plugs.flatMap(p => outcomes.get(plugKey(p)) ?? []);
   // An equip or insert failure already blocks a direct save. Keep its specific error.
-  const checkLook = policy.guardCosmetics && !equipFailed.size && outcomes.every(o => o.result.ok);
+  const checkLook = policy.guardCosmetics && !equipFailed.size && settled.every(o => o.result.ok);
   const scope = policy.verify ? targets : checkLook
     ? { ...targets, items: targets.items.filter(t => t.kind === "cosmetic") }
     : undefined;
-  const verificationError = scope && verificationProblem(scope, liveItem, diff(scope), armorWrites);
-  const items: Record<string, LiveItem> = {};
-  for (const [id, { item, socketsConfirmed, energyConfirmed }] of finalLive) {
-    const socketsOnly = socketsConfirmed && !energyConfirmed;
-    items[id] = compactLiveItem(socketsOnly ? { sockets: item.sockets } : item, socketsConfirmed);
-  }
-  return { plan, outcomes, items, ...(verificationError ? { verificationError } : {}) };
+  const verificationError = scope && verificationProblem(scope, liveItem, diff(scope), live.armorWrites);
+  return { plan, outcomes: settled, items: live.states(), ...(verificationError ? { verificationError } : {}) };
 }

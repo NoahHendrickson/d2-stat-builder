@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { getItem, insertSocketPlugFree, E_HEAD, SUPER_FONT, HELMET, CHARACTER, itemResponse, fakeBungie, http } from "./apply-plugs-fixtures";
 import { BungieHttpError } from "./http";
 import { SINGLE_APPLY, SINGLE_SNAPSHOT, setSlotPolicy, type ApplyPolicy } from "../loadouts/apply-policy";
-import type { ApplyTargets } from "../loadouts/apply-targets";
+import type { ApplyTargets, SubclassTarget } from "../loadouts/apply-targets";
 import type { ItemResult } from "./equip-server";
 
-const { applyPlugTargets, CLOSED_SOCKET_MESSAGE, DISPLACED_MESSAGE } = await import("./apply-plugs-server");
+const { applyPlugTargets, summarize, CLOSED_SOCKET_MESSAGE, DISPLACED_MESSAGE } = await import("./apply-plugs-server");
 
 const SUBCLASS = "900";
 const E_FRAGMENT = 91, OLD = 100, SMALL = 101, BIG = 102;
@@ -40,16 +40,17 @@ function fakeSubclass(sockets: number[], { stale = false, refuse = 0, opens = OP
 }
 
 async function run(items: ApplyTargets["items"], policy: ApplyPolicy = SINGLE_APPLY, equip: ItemResult[] = []) {
-  const replans: { dropped: number[]; added: number[] }[] = [];
+  /** Each plan sent to the card: what it inserts, and what it found in place. */
+  const plans: number[][][] = [];
   const hashes = (plugs: { plugItemHash: number }[]) => plugs.map((p) => p.plugItemHash);
   const pending = applyPlugTargets({
     http, membershipType: 3, membershipId: "123", characterId: CHARACTER, equip, policy, targets: { items, costs: {} },
-    onReplanned: ({ dropped, added }) => replans.push({ dropped: hashes(dropped), added: hashes(added) }),
+    onPlanned: ({ plugs, inPlace }) => plans.push([hashes(plugs), hashes(inPlace)]),
   });
   await vi.runAllTimersAsync();
   const out = await pending;
   return {
-    ...out, replans,
+    ...out, plans, summary: summarize(items.length, out.plan, out.outcomes),
     sent: insertSocketPlugFree.mock.calls.map(([, r]) => r.plug.plugItemHash),
     failed: out.outcomes.flatMap(({ result: r }) => (r.ok ? [] : [[r.plugItemHash, r.message]])),
   };
@@ -70,9 +71,9 @@ describe("fragments after an aspect change", () => {
     expect(real).toEqual([BIG, 202, 203, 204, E_FRAGMENT]);
     expect(out.failed).toEqual([]);
     expect(out.verificationError).toBeUndefined();
-    // The one the first plan could see gives way to the full list.
-    expect(out.replans).toEqual([{ dropped: [202], added: [202, 203, 204] }]);
-    expect(out.plan.plugs.map((p) => p.plugItemHash)).toEqual([BIG, 202, 203, 204]);
+    // The card first gets the one fragment with an open socket, then the full list.
+    expect(out.plans).toEqual([[[BIG, 202], []], [[BIG, 202, 203, 204], []]]);
+    expect(out.summary).toMatchObject({ sent: 4, inserted: 4, inPlace: 0 });
     expect(getItem).toHaveBeenCalledTimes(1);
   });
 
@@ -101,9 +102,20 @@ describe("fragments after an aspect change", () => {
   });
 
   test("go in after an aspect that only the repair pass put back", async () => {
-    const real = fakeSubclass([SMALL, 202, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT]);
+    const real = fakeSubclass([SMALL, 202, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT], { stale: true });
     // The first read is from before the player swapped the aspect in-game.
     const before = itemResponse({ capacity: 0, sockets: [BIG, 209, 203, 204, E_FRAGMENT] });
+    // For a second after the repair, reads lag it like its answer does.
+    const behind = itemResponse({ capacity: 0, sockets: [BIG, 202, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT] });
+    for (const s of behind.sockets.data.sockets.slice(2)) s.isVisible = s.isEnabled = false;
+    const now = getItem.getMockImplementation()!;
+    const insert = insertSocketPlugFree.getMockImplementation()!;
+    let repaired = -Infinity;
+    insertSocketPlugFree.mockImplementation(async (http, req) => {
+      if (req.plug.plugItemHash === BIG) repaired = Date.now();
+      return insert(http, req);
+    });
+    getItem.mockImplementation(async (...args) => (Date.now() - repaired < 1000 ? { Response: behind } : now(...args)));
     getItem.mockResolvedValueOnce({ Response: before });
     const out = await run([subclass([202, 203, 204])]);
     expect(real).toEqual([BIG, 202, 203, 204, E_FRAGMENT]);
@@ -115,6 +127,110 @@ describe("fragments after an aspect change", () => {
     const out = await run([subclass([202, 203, 204])]);
     expect(real).toEqual([BIG, 202, 203, E_FRAGMENT, E_FRAGMENT]);
     expect(out.failed).toEqual([[204, CLOSED_SOCKET_MESSAGE]]);
+    expect(out.summary).toMatchObject({ sent: 4, inserted: 3, skipped: 1, failed: 0 });
+  });
+
+  test.each(POLICIES)("a read that lags as well gets a second look, seconds later (%s)", async (_, policy) => {
+    const real = fakeSubclass([OLD, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT], { stale: true });
+    const behind = itemResponse({ capacity: 0, sockets: [BIG, ...real.slice(1)] });
+    for (const s of behind.sockets.data.sockets.slice(1)) s.isVisible = s.isEnabled = false;
+    const now = getItem.getMockImplementation()!;
+    let reads = 0;
+    getItem.mockImplementation(async (...args) => (++reads === 2 ? { Response: behind } : now(...args)));
+    const out = await run([subclass([202, 203, 204])], policy);
+    expect(real).toEqual([BIG, 202, 203, 204, E_FRAGMENT]);
+    expect(out.failed).toEqual([]);
+    expect(reads).toBe(3);
+  });
+
+  test("one Bungie took stays in, even if every answer still shows its socket closed", async () => {
+    const real = fakeSubclass([SMALL, 202, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT]);
+    const insert = insertSocketPlugFree.getMockImplementation()!;
+    insertSocketPlugFree.mockImplementation(async (http, req) => {
+      const answer = await insert(http, req);
+      if (req.plug.plugItemHash === 204) answer.Response.item.sockets.data.sockets[3].isVisible = false;
+      return answer;
+    });
+    getItem.mockResolvedValueOnce(await getItem()).mockRejectedValue(new Error("down"));
+    const out = await run([subclass([202, 203, 204])], SINGLE_SNAPSHOT);
+    expect(real).toEqual([BIG, 202, 203, 204, E_FRAGMENT]);
+    expect(out.failed).toEqual([]);
+  });
+
+  test("one that went in and was then emptied behind a closed socket is a failure", async () => {
+    fakeSubclass([BIG, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT]);
+    const insert = insertSocketPlugFree.getMockImplementation()!;
+    insertSocketPlugFree.mockImplementation(async (http, req) => {
+      const answer = await insert(http, req);
+      if (req.plug.plugItemHash === 203) {
+        Object.assign(answer.Response.item.sockets.data.sockets[1], { plugHash: E_FRAGMENT, isVisible: false });
+      }
+      return answer;
+    });
+    const out = await run([subclass([202, 203], 2)], SINGLE_SNAPSHOT);
+    expect(out.failed).toEqual([[202, CLOSED_SOCKET_MESSAGE]]);
+  });
+
+  test("wait for the aspects even when the subclass can't be read", async () => {
+    const real = fakeSubclass([BIG, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT]);
+    getItem.mockRejectedValue(new Error("down"));
+    // The page shows the aspect in place, so it's only sent to have Bungie confirm it.
+    const { groups, ...rest } = subclass([202, 203]) as SubclassTarget;
+    const out = await run([{ ...rest, groups: groups.map((g) => (g.kind === "aspect" ? { ...g, current: { 0: BIG } } : g)) }]);
+    expect(out.sent).toEqual([BIG, 202, 203]);
+    expect(real).toEqual([BIG, 202, 203, E_FRAGMENT, E_FRAGMENT]);
+    expect(out.outcomes).toHaveLength(3);
+  });
+
+  test("a re-read only speaks for the fragment sockets", async () => {
+    // Socket 4 is an ability: switched off in the aspect's answer, fine in a read that lags it.
+    const real = fakeSubclass([SMALL, 202, E_FRAGMENT, 55, 301], { stale: true, opens: { [SMALL]: 1, [BIG]: 4 } });
+    const insert = insertSocketPlugFree.getMockImplementation()!;
+    insertSocketPlugFree.mockImplementation(async (http, req) => {
+      const answer = await insert(http, req);
+      Object.assign(answer.Response.item.sockets.data.sockets[4], { plugHash: 302, isVisible: false });
+      return answer;
+    });
+    const out = await run([subclass([202], 2)]);
+    expect(real[0]).toBe(BIG);
+    expect(out.items[SUBCLASS].sockets[4]).toMatchObject({ plugHash: 302, isVisible: false });
+  });
+
+  test("what a re-read shows isn't sent on as confirmed", async () => {
+    fakeSubclass([SMALL, 202, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT], { stale: true });
+    const out = await run([subclass([202])], setSlotPolicy());
+    expect(out.verificationError).toBeUndefined();
+    expect(out.items[SUBCLASS].confirmed).toBeUndefined();
+  });
+
+  test("a closed slot is ignored when the loadout doesn't choose the aspects", async () => {
+    // The page had three slots open; in-game the player has since gone down to one.
+    fakeSubclass([SMALL, 202, 209, E_FRAGMENT, E_FRAGMENT]);
+    const { groups, ...rest } = subclass([202]) as SubclassTarget;
+    const out = await run([{ ...rest, groups: groups.filter((g) => g.kind === "fragment") }]);
+    expect(out.outcomes).toEqual([]);
+  });
+
+  test("an aspect that went in still opens its slots when the next one is refused", async () => {
+    // Two aspect sockets: the first opens all three slots, and its answer lags.
+    const sockets = [SMALL, 90, E_FRAGMENT, E_FRAGMENT, E_FRAGMENT];
+    const answer = (open: number) => {
+      const item = itemResponse({ capacity: 0, sockets });
+      for (const s of item.sockets.data.sockets.slice(2 + open)) s.isVisible = s.isEnabled = false;
+      return { item };
+    };
+    getItem.mockImplementation(async () => ({ Response: answer(sockets[0] === BIG ? 3 : 1).item }));
+    insertSocketPlugFree.mockImplementation(async (_http, { plug }) => {
+      if (plug.plugItemHash === 103) throw new BungieHttpError(200, "DestinySocketActionNotAllowed", 1678);
+      sockets[plug.socketIndex] = plug.plugItemHash;
+      return { Response: answer(plug.plugItemHash === BIG ? 1 : 3) };
+    });
+    const out = await run([{ kind: "subclass", itemInstanceId: SUBCLASS, groups: [
+      { kind: "aspect", start: 0, count: 2, desired: [BIG, 103] },
+      { kind: "fragment", start: 2, count: 3, desired: [202, 203, 204], emptyHash: E_FRAGMENT },
+    ] }]);
+    expect(sockets).toEqual([BIG, 90, 202, 203, 204]);
+    expect(out.failed.map(([hash]) => hash)).toEqual([103]);
   });
 
   test("one past the loadout's own slots was already reported, so it isn't a failure here", async () => {
@@ -167,6 +283,8 @@ describe("a mod knocked off by a later insert", () => {
     expect(out.failed).toEqual([]);
     expect(out.verificationError).toBeUndefined();
     expect(out.sent).toEqual([SUPER_FONT, 50]);
+    // It was in place, and then it was inserted: counted once.
+    expect(out.summary).toMatchObject({ sent: 2, inserted: 2, inPlace: 0 });
   });
 
   test.each([SINGLE_APPLY, SINGLE_SNAPSHOT])("is a failure when the two can't stay in together", async (policy) => {

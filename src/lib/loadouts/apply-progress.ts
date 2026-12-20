@@ -51,26 +51,18 @@ export function plugStepId(plug: Pick<PlugRequest, "itemInstanceId" | "socketInd
 /**
  * Swap the plug steps for `plugSteps`, keeping every equip step where it is. The client
  * shows its own guess at the plugs until the server, having read the items' live
- * sockets, says what it will actually insert (`plugs-planned`).
+ * sockets, says what it will actually insert (`plugs-planned`). That can come again while
+ * it runs, so a step the card already has keeps where it got to.
  */
 export function withPlugSteps(steps: ApplyStep[], plugSteps: ApplyStep[]): ApplyStep[] {
-  return [...steps.filter((s) => !s.id.startsWith("plug:")), ...plugSteps];
-}
-
-/**
- * A plan that changed while running: take out `dropped`, and put `added` in front of the
- * plugs still waiting, where they'll run. A step that's back (a mod that was knocked off)
- * moves there too.
- */
-export function withReplannedSteps(
-  steps: ApplyStep[],
-  dropped: readonly string[],
-  added: readonly ApplyStep[],
-): ApplyStep[] {
-  const gone = new Set([...dropped, ...added.map((s) => s.id)]);
-  const kept = steps.filter((s) => !gone.has(s.id));
-  const next = kept.findIndex((s) => s.id.startsWith("plug:") && s.status === "pending");
-  return next < 0 ? [...kept, ...added] : [...kept.slice(0, next), ...added, ...kept.slice(next)];
+  const now = new Map(steps.map((s) => [s.id, s]));
+  return [
+    ...steps.filter((s) => !s.id.startsWith("plug:")),
+    ...plugSteps.map((s) => {
+      const { status, message } = now.get(s.id) ?? s;
+      return s.status === "pending" ? { ...s, status, ...(message ? { message } : {}) } : s;
+    }),
+  ];
 }
 
 function patchStep(steps: ApplyStep[], id: string, patch: Partial<ApplyStep>): ApplyStep[] {
@@ -187,7 +179,7 @@ export function estimateRemainingMs(
   }
   const snapshotMs = state.hasSnapshot ? SNAPSHOT_ESTIMATE_MS : 0;
   const startedAt = state.plugTiming?.activeStartedAt;
-  // Freeing a mod's old socket has no step of its own, so there's nothing to take its time off.
+  // A repair insert has no step of its own, so there's nothing to take its time off.
   const elapsedMs = now === undefined || startedAt === undefined || pendingPlugs === 0
     ? 0
     : Math.min(avgPlugMs, Math.max(0, now - startedAt));
@@ -318,12 +310,6 @@ export function replacePendingMoves(id: number, pending: ApplyStep[]) {
 export function replaceApplyPlugSteps(id: number, plugSteps: ApplyStep[]) {
   if (snapshot?.session !== id) return;
   snapshot = { ...snapshot, planned: true, steps: withPlugSteps(snapshot.steps, plugSteps) };
-  emit();
-}
-
-export function replanApplyPlugSteps(id: number, dropped: readonly string[], added: readonly ApplyStep[]) {
-  if (snapshot?.session !== id) return;
-  snapshot = { ...snapshot, steps: withReplannedSteps(snapshot.steps, dropped, added) };
   emit();
 }
 

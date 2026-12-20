@@ -89,9 +89,14 @@ export interface ResolvedLoadout {
   missing: boolean;
   /**
    * Every armor piece resolved and none is a synthetic (theoretical) roll. A missing weapon
-   * doesn't count against it, though an in-game slot needs that too (`missing`).
+   * doesn't count against it.
    */
   actionable: boolean;
+  /**
+   * An in-game slot can hold it: nothing is missing, weapons included. A slot saves what is
+   * worn, so it would keep whatever is in a missing item's place.
+   */
+  saveable: boolean;
   /**
    * Equip can put on what's left: at least one armor piece resolved, and none is a
    * synthetic roll (saved without an instance id). Missing armor and weapons are skipped.
@@ -183,5 +188,5 @@ export function resolveLoadout(
     armor.some((a) => !a.missing) &&
     !armor.some((a) => a.ref.id === undefined || isSyntheticClassItemId(a.ref.id));
   const actionable = equippable && !armor.some((a) => a.missing);
-  return { armor, weapons, subclass, ...(artifact ? { artifact } : {}), missing, actionable, equippable };
+  return { armor, weapons, subclass, ...(artifact ? { artifact } : {}), missing, actionable, saveable: actionable && !missing, equippable };
 }

@@ -242,7 +242,7 @@ export async function POST(request: Request) {
   let errorCode: number | undefined;
   let plan: LivePlan | undefined;
   /** Filled as each insert settles, so a cancelled or failed apply still logs what ran. */
-  const outcomes: PlugOutcome[] = [];
+  const outcomes = new Map<string, PlugOutcome>();
 
   // Single applies can finish after disconnect. A set must stop at the next
   // checkpoint because the client can no longer account for its writes.
@@ -341,19 +341,14 @@ export async function POST(request: Request) {
             plan = p;
             send({ type: "plugs-planned", plugs: p.plugs, inPlace: p.inPlace, kept: p.kept });
           },
-          onReplanned: ({ plugs, ...change }) => {
-            if (plan) plan = { ...plan, plugs };
-            send({ type: "plugs-replanned", ...change });
-          },
           onEnergyReread: () => totals.energyRereads++,
-          onOutcome: (o) => outcomes.push(o),
+          outcomes,
           onProgress: (event) => {
             if (event.phase === "start") send({ type: "plug-start", plug: event.plug });
             else send({ type: "plug", result: event.result });
           },
         });
 
-        outcomes.splice(0, outcomes.length, ...out.outcomes); // A repair can replace an earlier outcome.
         const plugsOut = out.outcomes.map((o) => o.result);
         const snapshotOutcome = out.verificationError ? undefined : await snapshotAfterApply({
           http,
@@ -401,7 +396,7 @@ export async function POST(request: Request) {
           ms: Date.now() - startedAt,
           equip: equipCounts,
           code: errorCode,
-          plugs: plan && summarize(targets.items.length, plan, outcomes),
+          plugs: plan && summarize(targets.items.length, plan, [...outcomes.values()]),
         });
         if (!closed) {
           closed = true;
