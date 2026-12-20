@@ -56,15 +56,16 @@ async function run(
   update: (patch: Partial<GearMoveJob>) => void,
 ): Promise<void> {
   const attempted = new Set<string>();
-  const plan = async (original?: ReadonlyMap<string, string>, since = 0) => {
+  const reserved = new Set(gear.flatMap(g => g.instanceId ?? []));
+  const plan = async (since = 0) => {
     const profile = await rereadProfileResult(refreshArmory, since);
     if (!profile || profile.data.incomplete) return;
     if (since && (!profile.mintedAt || profile.mintedAt < since)) return;
     settleMoves(queryClient);
-    const account = gearInventory(queryClient, original);
+    const account = gearInventory(queryClient);
     if (!account) return;
     const remaining = gear.filter(g => !g.instanceId || !attempted.has(g.instanceId));
-    return { ...account, ...planGearMoves(account.inventory, remaining, character.id, { ...account.context, pinned: attempted }) };
+    return { ...account, ...planGearMoves(account.inventory, remaining, character.id, { ...account.context, pinned: attempted, reserved }) };
   };
   const account = await plan();
   if (!account) {
@@ -112,14 +113,14 @@ async function run(
     const { item, steps } = pending.moves.shift()!;
     attempted.add(item.key);
     patchApplyProgress(session, { type: "item-start", itemInstanceId: item.key });
-    const error = checkDisplacements(steps.filter(s => s.replaces), queryClient, membershipId);
+    const error = checkDisplacements(steps, queryClient, membershipId);
     let outcome = error ? { ok: false as const, message: error, done: 0 }
       : await requestMoves(steps, { queryClient, membershipId }, { notify: false });
     const room = steps.slice(0, outcome.ok ? -1 : outcome.done);
     madeRoom.push(...room);
     if (!outcome.ok) {
       // A lost response or full slot can invalidate the space needed for the next swap.
-      const current = "reauth" in outcome && outcome.reauth ? undefined : await plan(account.context.replacements, error ? 0 : Date.now());
+      const current = "reauth" in outcome && outcome.reauth ? undefined : await plan(error ? 0 : Date.now());
       if (current?.membershipId === membershipId) {
         pending = current;
         const place = locate(current.inventory, item.key)?.place;

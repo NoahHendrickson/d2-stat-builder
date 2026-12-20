@@ -1,7 +1,7 @@
 // "Move gear": bring a loadout's or an activity set's weapons and armor onto a character,
 // leaving the destination outfit alone. Plans what fits with the Items page's smart moves.
 // Pure — the run is in gear-move.ts.
-import { TIER_EXOTIC, WEAPON_BUCKETS } from "../armory/stats";
+import { TIER_EXOTIC } from "../armory/stats";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { listAnd } from "../format-list";
 import { planMoves, type PlannedMove } from "../inventory/batch-moves";
@@ -49,27 +49,25 @@ export interface GearMovePlan {
   left: GearLeft[];
 }
 
-/** Only weapons carried by the original owner qualify, even after vault relief. */
-export function weaponReplacements(inventory: ManagerInventory) {
-  return new Map(inventory.characters.flatMap(c => WEAPON_ROWS.flatMap(({ hash }) =>
-    (c.inventory[hash] ?? []).filter(i => !i.locked && i.tierType !== TIER_EXOTIC).map(i => [i.key, c.id] as const))));
-}
-
 /** Exclude every hop of the requested item, including transit through the vault. */
 export function roomMoves(moves: readonly PlannedMove[]): MoveStep[] {
   return moves.flatMap(move => move.steps.filter(step => step.item.key !== move.item.key));
 }
 
+/** What `steps` equip on another character so an item it wears can leave. */
+const standIns = (steps: readonly MoveStep[]) => new Set(steps.flatMap(s => (s.replaces ? [s.item.key] : [])));
+
 /**
  * The moves that put as much of `gear` as fits in `characterId`'s inventory. Items already
  * there are skipped. A full slot sends its least wanted item to the vault, but never one of
- * `gear`. Only Apply can equip a set item to make room on the target character.
+ * `gear`. One another character wears is freed by equipping something else there; pass
+ * `reserved` when the gear still needed is more than `gear`. Only Apply can equip a set item to make room on the target character.
  */
 export function planGearMoves(
   inventory: ManagerInventory,
   gear: readonly WantedGear[],
   characterId: string,
-  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished" | "replacements">,
+  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished" | "reserved">,
   { applying = false }: { applying?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
@@ -94,8 +92,6 @@ export function planGearMoves(
     if (place.kind === "character" && place.characterId === characterId) continue;
     if (!usableBy(item, target)) {
       left.push({ instanceId, name: item.name, reason: `Your ${characterName(target)} can't wear` });
-    } else if (place.kind === "character" && place.equipped && !WEAPON_BUCKETS[item.bucketHash]) {
-      left.push({ instanceId, name: item.name, reason: "Only weapons can be swapped out" });
     } else {
       if (place.kind !== "postmaster" && item.transferStatus & NOT_TRANSFERRABLE) {
         left.push({ instanceId, name: item.name, reason: "Cannot transfer" });
@@ -104,15 +100,26 @@ export function planGearMoves(
   }
 
   // A full vault is eased onto the other characters, so the room here goes to the gear.
-  // Rotation passes the original owners so vault relief never supplies a spare.
-  const replacements = ctx.replacements ?? weaponReplacements(inventory);
-  const context = { ...ctx, replacements, pinned: protectedIds, spare: characterId };
+  const reserved = new Set([...setIds, ...(ctx.reserved ?? [])]);
+  const context = { ...ctx, reserved, pinned: protectedIds, spare: characterId };
   // Apply lists required gear first. Prioritize withdrawals only if we need the space.
   const ordered = planMoves(inventory, queue, { kind: "character", characterId }, context);
-  const plan = !ordered.left.length && !roomMoves(ordered.moves).some(s => s.place.kind === "vault")
+  const room = roomMoves(ordered.moves);
+  const fetched = standIns(room);
+  const plan = !ordered.left.length && !room.some(s => s.place.kind === "vault" && !fetched.has(s.item.key))
     ? ordered : planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
   let owner = plan.after.characters.find(c => c.id === characterId)!;
-  for (const { item, problem } of plan.left) {
+  // Freeing a worn exotic can let an exotic stand in for what's worn beside it: those go first,
+  // and the rest try again.
+  const exoticsFirst = [...plan.left].sort((a, b) => Number(b.item.tierType === TIER_EXOTIC) - Number(a.item.tierType === TIER_EXOTIC));
+  for (const { item, problem } of exoticsFirst) {
+    const again = planMoves(plan.after, [item], { kind: "character", characterId }, context);
+    if (again.moves.length) {
+      plan.moves.push(...again.moves);
+      plan.after = again.after;
+      owner = plan.after.characters.find(c => c.id === characterId)!;
+      continue;
+    }
     const slot = owner.inventory[item.bucketHash] ?? [];
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => protectedIds.has(i.key));
     if (applying && crowdedOut) {
@@ -184,8 +191,10 @@ export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory
 
 /** What else had to move: spares sent to the vault, and items taken out of a full one. */
 export function roomNotes(steps: readonly MoveStep[], inventory: ManagerInventory): string[] {
+  // One fetched to be equipped is named once, with what it replaced.
+  const equipped = standIns(steps);
   const line = (kind: MoveStep["to"]["kind"], text: string) => {
-    const names = steps.filter((s) => !s.replaces && s.to.kind === kind).map((s) => s.item.name);
+    const names = steps.filter((s) => !equipped.has(s.item.key) && s.to.kind === kind).map((s) => s.item.name);
     return names.length > 0 ? [`${text}: ${nameList(names)}`] : [];
   };
   return [
@@ -195,6 +204,6 @@ export function roomNotes(steps: readonly MoveStep[], inventory: ManagerInventor
       return [`Your ${owner} equipped ${item.name} in place of ${replaces.name}`];
     }),
     ...line("vault", "Sent to the vault to make room"),
-    ...line("character", "Taken out of your full vault to make room"),
+    ...line("character", "Moved to another character to make room"),
   ];
 }

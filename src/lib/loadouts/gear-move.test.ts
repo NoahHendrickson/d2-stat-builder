@@ -155,18 +155,25 @@ test.each<GearMoveTarget>([{ kind: "set", setId: "s" }, { kind: "slot", characte
   },
 );
 
-test("leaves worn armor and weapons without a safe local spare, but moves the rest", async () => {
-  const owner = titan();
-  owner.inventory[BUCKETS.kinetic] = [gun("loose"), { ...gun("locked"), locked: true },
-    { ...gun("exotic"), tierType: 6 }, { ...gun("bound"), transferStatus: 2 }];
+test("fetches a spare from the vault for a worn gun, and leaves armor nothing can replace", async () => {
+  titan().inventory[BUCKETS.kinetic] = [gun("loose")];
   const helm = { ...gun("helm"), bucketHash: BUCKETS.helmet, classType: 1 };
-  inventory.characters.push({ ...inventory.characters[0], id: "H2", equipped: { [BUCKETS.helmet]: helm },
-    inventory: { [BUCKETS.helmet]: [{ ...helm, key: "other", instanceId: "other" }] } });
+  inventory.characters.push({ ...inventory.characters[0], id: "H2", equipped: { [BUCKETS.helmet]: helm } });
+  const calls = simulate();
   await move(["worn", "loose", "helm", "a"]);
-  expect(sent()).toEqual(["loose", "a"]);
+  expect(calls.slice(3)).toEqual(["fromVault/b/T", "equip/b/T", "toVault/worn/T", "fromVault/worn/H"]);
   expect(getApplyProgress()).toMatchObject({ finished: "partial", notes: [
-    "helm — Equipped on your Hunter — Only weapons can be swapped out", expect.stringMatching(/worn.*Equipped on your Titan.*non-exotic spare/),
+    "helm — Equipped on your Hunter — Nothing else to equip in that slot on your Hunter", "Your Titan equipped b in place of worn",
   ] });
+});
+
+test("a spare that was locked when planned is equipped, and stays locked", async () => {
+  titan().inventory[BUCKETS.kinetic] = [{ ...gun("spare"), locked: true }];
+  inventory.vault = {};
+  const calls = simulate();
+  await move(["worn"]);
+  expect(calls).toEqual(["equip/spare/T", "toVault/worn/T", "fromVault/worn/H"]);
+  expect(getApplyProgress()?.finished).toBe("ok");
 });
 
 test("checks pending locks again before equipping and continues after a blocked swap", async () => {

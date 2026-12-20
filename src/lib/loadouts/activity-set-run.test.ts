@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { BUCKETS } from "../inventory/buckets";
 import type { ManagerInventory } from "../inventory/build";
+import { applySteps } from "../inventory/moves";
 import type { Armory } from "../armory/fetch";
 import { ARMOR_SLOTS } from "../armory/stats";
 import type { Manifest } from "../manifest/load";
@@ -533,6 +534,25 @@ describe("runActivitySet", () => {
       expect(moves.mock.invocationCallOrder[0]).toBeGreaterThan(slotSnapshotLanded.mock.invocationCallOrder[1]);
       expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 2);
       expect(toastMock.success).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Sent to vault: first"));
+    });
+
+    test("frees worn armor with a locked spare from the vault, just before the slot that needs it", async () => {
+      const { args, moves, inventory } = crowded();
+      const legs = { ...inventory.characters[0].equipped[BUCKETS.legs], locked: true };
+      inventory.characters.push({ ...inventory.characters[0], id: "other", inventory: {},
+        equipped: { [BUCKETS.legs]: inventory.vault[BUCKETS.legs][0] } });
+      inventory.vault[BUCKETS.legs] = [{ ...legs, key: "spare", instanceId: "spare", name: "spare" }];
+      moves.mockImplementation(async steps => {
+        const before = manager.peekInventory(args.queryClient)!;
+        vi.mocked(manager.peekInventory).mockReturnValue({ ...before, inventory: applySteps(before.inventory, steps) });
+        return { ok: true };
+      });
+      await runActivitySet({ ...args, preview: await checkActivitySet(args) });
+      const sent = moves.mock.calls.map(([[{ item, to }]]) => [item.key, to.kind === "vault" ? "vault" : to.characterId, "equipped" in to && !!to.equipped]);
+      expect(sent).toHaveLength(4);
+      expect(sent).toEqual(expect.arrayContaining([["first", "vault", false]]));
+      expect(sent.filter(([key]) => key !== "first")).toEqual([["spare", "other", false], ["spare", "other", true], ["final", CHAR, false]]);
+      expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 2);
     });
 
     test.each([{ snapshot: { ok: false, error: "failed" } }, { cancelled: true }, { unknown: true }, {}])(

@@ -24,7 +24,7 @@ export interface MoveStep {
   item: InventoryItem;
   place: Place;
   to: Landing;
-  /** A weapon being freed for an Apply transfer. */
+  /** The worn item this one is equipped in place of, so that one can leave. */
   replaces?: InventoryItem;
 }
 
@@ -40,8 +40,11 @@ export interface SmartContext {
   spare?: string;
   /** Saved set pieces may go to the vault only after ordinary spares, and stay there. */
   finished?: ReadonlySet<string>;
-  /** Apply may borrow a worn weapon only with a non-exotic already on its owner. */
-  replacements?: ReadonlyMap<string, string>;
+  /**
+   * Gathering a loadout's or set's gear: every item it uses, so none of them stands in for
+   * a worn one. Anything else may, locked or not, from wherever it is (see `standIns`).
+   */
+  reserved?: ReadonlySet<string>;
 }
 
 const WEAPON_BUCKETS = new Set<number>([BUCKETS.kinetic, BUCKETS.energy, BUCKETS.power]);
@@ -145,11 +148,9 @@ export function planSmartMove(
     sim = applySteps(sim, [step]);
   };
   const where = (i: InventoryItem): Place => locate(sim, i.key)!.place;
-  const movable = (i: InventoryItem) =>
-    !busy.has(i.key) &&
-    !ctx.pinned?.has(i.key) &&
-    Boolean(i.instanceId) &&
-    !(i.transferStatus & NOT_TRANSFERRABLE);
+  const transferable = (i: InventoryItem) =>
+    !busy.has(i.key) && Boolean(i.instanceId) && !(i.transferStatus & NOT_TRANSFERRABLE);
+  const movable = (i: InventoryItem) => transferable(i) && !ctx.pinned?.has(i.key);
 
   /** Send vault items to characters with room until the vault has `needed` free slots. */
   const makeVaultSpace = (needed: number, avoid: { characterId: string; bucket: number }[]) => {
@@ -195,34 +196,52 @@ export function planSmartMove(
   };
 
   /**
-   * Equip something else in `bucket` on `c` (so what's there can leave): the best item
-   * already on the character, else one from the vault. `exoticOk` is false when another
-   * slot keeps an exotic equipped, or when this slot is being cleared for an exotic
-   * that's about to be equipped elsewhere (`exoticIncoming`).
+   * What could be equipped in `bucket` on `c` in place of what's there, best group first:
+   * an item it carries, else one from the vault. Gathering gear (`ctx.reserved`) looks
+   * harder: unlocked before locked, exotics last, and then another character's inventory.
+   * Equipping or fetching an item leaves its lock alone.
+   */
+  const standIns = (c: ManagerCharacter, bucket: number): InventoryItem[][] => {
+    const carried = character(c.id).inventory[bucket] ?? [];
+    const vault = sim.vault[bucket] ?? [];
+    if (!ctx.reserved) return [carried, vault];
+    const elsewhere = sim.characters.flatMap((o) => (o.id === c.id ? [] : (o.inventory[bucket] ?? [])));
+    const grades = (places: InventoryItem[][]) =>
+      [false, true].flatMap((exotic) => [false, true].flatMap((locked) =>
+        places.map((list) => list.filter((i) => (i.tierType === TIER_EXOTIC) === exotic && i.locked === locked))));
+    // A full slot has no space to fetch into, so anything it carries comes before that.
+    return carried.length < CHARACTER_SLOTS
+      ? grades([carried, vault, elsewhere])
+      : [...grades([carried]), ...grades([vault, elsewhere])];
+  };
+
+  /**
+   * Equip something else in `bucket` on `c` (so what's there can leave). `exoticOk` is
+   * false when another slot keeps an exotic equipped, or when this slot is being cleared
+   * for an exotic that's about to be equipped elsewhere (`exoticIncoming`).
    */
   const equipReplacement = (c: ManagerCharacter, bucket: number, exoticIncoming = false) => {
     const current = character(c.id).equipped[bucket];
     const exoticOk = !exoticIncoming && !equippedExoticBesides(character(c.id), bucket);
-    const fits = (i: InventoryItem) =>
-      (!ctx.replacements || ctx.replacements.get(i.key) === c.id) &&
-      movable(i) && usableBy(i, c) && (exoticOk || i.tierType !== TIER_EXOTIC);
+    const free = (i: InventoryItem) => (ctx.reserved ? transferable(i) && !ctx.reserved.has(i.key) : movable(i));
+    const fits = (i: InventoryItem) => free(i) && usableBy(i, c) && (exoticOk || i.tierType !== TIER_EXOTIC);
     const better = (a: InventoryItem, b: InventoryItem) => {
       const sameType = (i: InventoryItem) => (i.typeName === current?.typeName ? 1 : 0);
       const junk = (i: InventoryItem) => (tagOf(i) === "junk" ? 1 : 0);
       return junk(a) - junk(b) || sameType(b) - sameType(a) || (b.power ?? 0) - (a.power ?? 0);
     };
-    let replacement = (character(c.id).inventory[bucket] ?? []).filter(fits).sort(better)[0];
-    if (!replacement) {
-      if (ctx.replacements) throw new PlanError(`Equip an unlocked non-exotic spare on your ${characterName(c)} first`);
-      replacement = (sim.vault[bucket] ?? []).filter(fits).sort(better)[0];
-      if (!replacement) {
-        throw new PlanError(`Nothing else to equip in that slot on your ${characterName(c)}`);
-      }
-      push({ item: replacement, place: { kind: "vault" }, to: { kind: "character", characterId: c.id } });
+    const replacement = standIns(c, bucket).map((group) => group.filter(fits)).find((group) => group.length)?.sort(better)[0];
+    if (!replacement) throw new PlanError(`Nothing else to equip in that slot on your ${characterName(c)}`);
+    const from = where(replacement);
+    if (from.kind !== "character" || from.characterId !== c.id) {
+      busy.add(replacement.key);
+      makeSlotSpace(c, bucket);
+      if (from.kind === "character") makeVaultSpace(1, [{ characterId: c.id, bucket }]);
+      push({ item: replacement, place: from, to: { kind: "character", characterId: c.id } });
     }
     push({
       item: replacement,
-      ...(ctx.replacements && { replaces: current }),
+      ...(current && { replaces: current }),
       place: where(replacement),
       to: { kind: "character", characterId: c.id, equipped: true },
     });

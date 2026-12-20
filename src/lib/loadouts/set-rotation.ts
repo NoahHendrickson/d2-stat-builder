@@ -57,13 +57,14 @@ export function planRotation(
     return item;
   });
   const finished = new Set<string>();
+  const reserved = new Set(lastUse.keys());
   const rotation: RotationSlot[] = [];
   const room: SetStaging["room"] = [];
   let simulated = inventory;
   for (const { index, position, gear } of schedule) {
     const pinned = new Set(locked);
     for (const [id, last] of lastUse) if (!finished.has(id) || last >= position) pinned.add(id);
-    const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished });
+    const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished, reserved });
     if (left.length) return blocked(left.map(item => ({ ...item, reason: `Slot ${index + 1} — ${item.reason}` })));
     const gearIds = gear.map(item => item.instanceId);
     rotation.push({ index, gearIds, moves });
@@ -75,5 +76,5 @@ export function planRotation(
     // The runner stops at the first unconfirmed save. A matched final has no successor.
     for (const id of gearIds) finished.add(id);
   }
-  return { rotation, room, restoreWeapons: schedule.at(-1)?.inherited, reserved: [...lastUse.keys()], left: [], moves: [] };
+  return { rotation, room, restoreWeapons: schedule.at(-1)?.inherited, reserved: [...reserved], left: [], moves: [] };
 }

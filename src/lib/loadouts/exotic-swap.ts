@@ -7,7 +7,7 @@ export function planWeaponSwap(
 ) {
   return planExoticSwap(weapons, owned.filter(w =>
     (w.classType === undefined || w.classType === character.classType) &&
-    (w.characterId === character.id || w.transferable !== false)), character.id);
+    (w.characterId === character.id || w.postmaster || w.transferable !== false)), character.id);
 }
 
 /** The bit of a weapon or armor piece the swap reads. */
@@ -34,8 +34,9 @@ export interface ExoticSwap<T> {
  * call won't take the old one off for us (error 1641). When the loadout brings an exotic
  * but leaves alone the slot the character's current exotic sits in, pick a legendary for
  * that slot to equip first: one already on the character if there is one, else from the
- * vault, else from another character; the strongest of those. Nothing to do when the
- * loadout fills that slot itself, or carries no exotic.
+ * vault, another character's inventory, a postmaster, or off another character; the
+ * strongest of those. Nothing to do when the loadout fills that slot itself, or carries no
+ * exotic.
  *
  * Call it once for weapons and once for armor; armor in `owned` must be the character's class.
  */
@@ -57,16 +58,10 @@ export function planExoticSwap<T extends ExoticSwapItem>(
   );
   if (!blocker) return { equip: loadoutItems };
 
-  const rank = (i: T) => (i.characterId === characterId ? 0 : i.location === "vault" ? 1 : 2);
+  const rank = (i: T) =>
+    i.location === "equipped" ? 4 : i.postmaster ? 3 : i.characterId === characterId ? 0 : i.location === "vault" ? 1 : 2;
   const [swap] = owned
-    .filter(
-      (i) =>
-        i.slot === blocker.slot &&
-        !i.isExotic &&
-        !i.postmaster &&
-        // Equipped elsewhere can't be transferred; equipped here would be the blocker.
-        i.location !== "equipped",
-    )
+    .filter((i) => i.slot === blocker.slot && !i.isExotic)
     .sort((a, b) => rank(a) - rank(b) || (b.power ?? 0) - (a.power ?? 0));
   return swap
     ? { equip: [swap, ...loadoutItems] }

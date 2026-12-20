@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-20",
+    changes: [
+      "Loadouts, activity sets and Move gear can now pull any weapon or armor another character is wearing, fetching a spare for that character if it needs one.",
+    ],
+  },
+  {
     date: "2026-12-19",
     changes: [
       "Applying a loadout counts mods already in place as done and stops at once during an activity, and an activity set skips a slot Bungie refuses.",

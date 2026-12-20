@@ -3,14 +3,15 @@ import type { ArmorPiece } from "../armory/normalize";
 import type { LoadoutWeapon } from "../armory/weapons";
 import { applyLocks, lockOps } from "../inventory/lock-queue";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
-import { locate, moveProblem } from "../inventory/moves";
+import { applySteps, locate, moveProblem } from "../inventory/moves";
 import { slotWeapons, planRotation } from "./set-rotation";
 import type { MoveStep } from "../inventory/smart-moves";
+import type { InventoryItem } from "../inventory/build";
 import type { QueryClient } from "@tanstack/react-query";
 import { annotationsStore } from "../inventory/annotations";
 import { recentlyMoved, requestMoves, moveOps } from "../inventory/move-queue";
 import { peekInventory, settleMoves } from "../inventory/use-inventory";
-import { describeLeft, planGearMoves, roomMoves, weaponReplacements, type GearMovePlan } from "./gear-move-plan";
+import { describeLeft, leftNotes, planGearMoves, roomMoves, roomNotes, type GearMovePlan } from "./gear-move-plan";
 import { spotFor, type GearSpot, type KnownSpots } from "./known-moves";
 import type { SetSlotPlan } from "./slot-match";
 
@@ -77,14 +78,16 @@ export function planSetStaging(
   return { ...plan, reserved, restoreWeapons, room, membershipId: account.membershipId };
 }
 
-/** Direct Equip and Save normally transfer on the server. A worn weapon first
- * needs a replacement on its owner, so stage the weapons inside the same gear job. */
-export async function stageWeapons(
-  weapons: readonly LoadoutWeapon[], armor: readonly ArmorPiece[], characterId: string, queryClient: QueryClient,
-  stop: () => boolean,
-): Promise<{ error?: string; spots?: KnownSpots }> {
+/** Direct Equip and Save normally transfer on the server. Gear another character wears
+ * first needs a replacement there, so bring that over inside the same gear job. `notes`
+ * say what stayed behind, what the other character now wears and what else moved. With
+ * `needAll` (a slot save) nothing moves unless all of it can. */
+export async function stageWornGear(
+  gear: readonly (ArmorPiece | LoadoutWeapon)[], characterId: string, queryClient: QueryClient,
+  { needAll, stop }: { needAll: boolean; stop: () => boolean },
+): Promise<{ error?: string; spots?: KnownSpots; notes?: string[] }> {
   const membershipId = peekInventory(queryClient)?.membershipId;
-  const refresh = "Refresh your inventory before moving weapons";
+  const refresh = "Refresh your inventory before moving gear";
   if (!membershipId) return { error: refresh };
   try { await queryClient.refetchQueries({ queryKey: profileKey(membershipId) }, { throwOnError: true }); }
   catch { return { error: refresh }; }
@@ -93,22 +96,32 @@ export async function stageWeapons(
   if (!account || account.membershipId !== membershipId) return { error: refresh };
   const { inventory, context } = account;
   const spots = new Map<string, GearSpot>();
-  for (const w of weapons) {
-    const place = locate(inventory, w.instanceId)?.place;
-    if (place?.kind === "character" || place?.kind === "vault") spots.set(w.instanceId, spotFor(place));
+  for (const { instanceId } of gear) {
+    const place = locate(inventory, instanceId)?.place;
+    if (place?.kind === "character" || place?.kind === "vault") spots.set(instanceId, spotFor(place));
   }
-  if (![...spots.values()].some(s => s.location === "equipped" && s.characterId !== characterId)) return { spots };
-  // With a full vault, an easy withdrawal of requested armor can open the transit space.
-  const withdrawals = inventory.vaultCount === inventory.vaultCapacity ? armor.filter(piece => {
-    const at = locate(inventory, piece.instanceId);
+  const worn = gear.filter(({ instanceId }) => {
+    const spot = spots.get(instanceId);
+    return spot?.location === "equipped" && spot.characterId !== characterId;
+  });
+  if (!worn.length) return { spots };
+  // With a full vault, an easy withdrawal of requested gear can open the transit space.
+  const withdrawals = inventory.vaultCount === inventory.vaultCapacity ? gear.filter(({ instanceId }) => {
+    const at = locate(inventory, instanceId);
     return at?.place.kind === "vault" && !moveProblem(inventory, at.item, at.place, { kind: "character", characterId });
   }) : [];
-  const gear = [...withdrawals, ...weapons];
-  const pinned = new Set(Object.values(inventory.vault).flat().map(item => item.key));
-  const plan = planGearMoves(inventory, gear, characterId,
-    { ...context, pinned }, { applying: true });
-  const result = await stageSet({ ...plan, membershipId, reserved: gear.map(w => w.instanceId) }, queryClient, stop);
-  return { error: result.error, spots: new Map([...spots, ...result.spots]) };
+  const ids = gear.map(g => g.instanceId);
+  const pinned = new Set([...ids, ...Object.values(inventory.vault).flat().map(item => item.key)]);
+  const plan = planGearMoves(inventory, [...withdrawals, ...worn], characterId,
+    { ...context, pinned, reserved: new Set(ids) }, { applying: true });
+  const result = await stageSet({ ...plan, left: needAll ? plan.left : [], membershipId, reserved: ids }, queryClient, stop);
+  const moved = roomMoves(plan.moves).filter(({ item, to }) => {
+    const spot = result.spots.get(item.key);
+    const landed = spotFor(to);
+    return spot?.location === landed.location && spot.characterId === landed.characterId;
+  });
+  return { error: result.error, spots: new Map([...spots, ...result.spots]),
+    notes: [...(needAll ? [] : leftNotes(plan.left, inventory)), ...roomNotes(moved, inventory)] };
 }
 
 export async function stageSet(
@@ -132,8 +145,8 @@ export async function stageSet(
       const source = sources.get(item.key) ?? (live && (live.place.kind === "character" || live.place.kind === "vault")
         ? spotFor(live.place) : undefined);
       const expected = place.kind === "character" || place.kind === "vault" ? spotFor(place) : undefined;
-      if (!live || account?.membershipId !== plan.membershipId || live.item.locked ||
-          live.item.transferStatus & NOT_TRANSFERRABLE || lockOps.get().some(op => op.instanceId === item.key && op.locked) ||
+      if (!live || account?.membershipId !== plan.membershipId || lockedSince(item, live.item) ||
+          live.item.transferStatus & NOT_TRANSFERRABLE ||
           !source || !expected || source.location !== expected.location || source.characterId !== expected.characterId) {
         return { spots, error: `Check the set again before moving ${item.name}` };
       }
@@ -144,7 +157,7 @@ export async function stageSet(
   const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
   for (const steps of batches) {
     if (stop()) return { spots, error: "Stopped while moving gear" };
-    const error = checkDisplacements(steps.filter(s => s.replaces || room.includes(s)), queryClient, plan.membershipId);
+    const error = checkDisplacements(steps, queryClient, plan.membershipId, room);
     if (error) return { spots, error };
     const result = await requestMoves(steps, { queryClient, membershipId: plan.membershipId }, { notify: false });
     for (const { item, to } of steps.slice(0, result.ok ? steps.length : result.done)) {
@@ -157,34 +170,44 @@ export async function stageSet(
   return { spots };
 }
 
-/** Recheck the source and outstanding locks just before a planned swap or displacement. */
-export function checkDisplacements(steps: readonly MoveStep[], queryClient: QueryClient, membershipId?: string) {
+/** The player locked it after the plan was made. One planned while locked may go: its lock stays on. */
+function lockedSince(planned: InventoryItem, live: InventoryItem) {
+  return !planned.locked && (live.locked || lockOps.get().some(op => op.instanceId === live.key && op.locked));
+}
+
+/** Recheck the source and outstanding locks just before `steps` run, for each swap and each
+ * displacement in `room`. The steps before one count as done: they can fetch its spare. */
+export function checkDisplacements(
+  steps: readonly MoveStep[], queryClient: QueryClient, membershipId?: string, room: readonly MoveStep[] = [],
+) {
+  const account = peekInventory(queryClient);
+  let inventory = account?.inventory;
   for (const step of steps) {
-    const account = peekInventory(queryClient);
     const { key, name } = step.item;
     const { to, replaces: requested } = step;
+    const before = inventory;
+    inventory = before && applySteps(before, [step]);
+    if (!requested && !room.includes(step)) continue;
     if (requested && to.kind === "character") {
-      const owner = account?.inventory.characters.find(c => c.id === to.characterId);
+      const owner = before?.characters.find(c => c.id === to.characterId);
       const worn = owner?.equipped[requested.bucketHash];
       if (!owner || worn?.key !== requested.key || worn.transferStatus & NOT_TRANSFERRABLE ||
           !owner.inventory[requested.bucketHash]?.some(i => i.key === key && !(i.transferStatus & NOT_TRANSFERRABLE))) {
         return `The gear needed to replace ${requested.name} has changed`;
       }
     }
-    if (!account || account.membershipId !== membershipId || locate(account.inventory, key)?.item.locked !== false
-      || lockOps.get().some(op => op.instanceId === key && op.locked)) {
+    const live = before && locate(before, key)?.item;
+    if (!live || account?.membershipId !== membershipId || lockedSince(step.item, live)) {
       return `${name} is locked or has moved`;
     }
   }
 }
 
-/** Take current locks into account without borrowing spares brought over during the job. */
-export function gearInventory(queryClient: QueryClient, original?: ReadonlyMap<string, string>) {
+/** The account's gear with the locks still on their way to Bungie. */
+export function gearInventory(queryClient: QueryClient) {
   const account = peekInventory(queryClient);
   if (!account) return;
   const inventory = applyLocks(account.inventory, lockOps.get().filter(op => op.locked));
-  const replacements = weaponReplacements(inventory);
-  if (original) for (const [id, owner] of replacements) if (original.get(id) !== owner) replacements.delete(id);
   return { inventory, membershipId: account.membershipId,
-    context: { annotations: annotationsStore.get(), recent: recentlyMoved(), replacements } };
+    context: { annotations: annotationsStore.get(), recent: recentlyMoved() } };
 }

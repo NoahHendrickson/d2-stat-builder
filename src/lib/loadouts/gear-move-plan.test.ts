@@ -113,6 +113,90 @@ describe("planGearMoves", () => {
     expect(apply.moves.map(m => m.item.key)).toEqual(["titans", "optional"]);
   });
 
+  describe("freeing a worn item", () => {
+    const exotic = { tierType: TIER_EXOTIC };
+    const locked = { locked: true };
+    const on = (id: string) => ({ kind: "character" as const, characterId: id, equipped: false });
+    const inVault = { kind: "vault" as const };
+    /** Free the Titan's gun for the Hunter: what the Titan equips instead, and where it was. */
+    function standIn({ carried = [], vault = [], hunter = [], energy, reserved }: {
+      carried?: InventoryItem[]; vault?: InventoryItem[]; hunter?: InventoryItem[]; energy?: InventoryItem; reserved?: string[];
+    }) {
+      const i = inv([character("H", 1, { inventory: kinetic(hunter) }), character("T", 0, {
+        equipped: Object.fromEntries([gun("worn"), ...(energy ? [energy] : [])].map(i => [i.bucketHash, i])), inventory: kinetic(carried),
+      })], vault);
+      const { moves, left } = planGearMoves(i, [gun("worn")], "H", { annotations: {}, reserved: reserved && new Set(reserved) }, { applying: true });
+      if (left.length) return left[0].reason;
+      const steps = moves[0].steps;
+      expect(steps.at(-1)).toMatchObject({ item: { key: "worn" }, to: { characterId: "H" } });
+      expect(steps.filter(s => s.replaces)).toMatchObject([{ replaces: { key: "worn" }, to: { characterId: "T", equipped: true } }]);
+      return steps.slice(0, -1).map(s => `${s.item.key} ${s.place.kind === "vault" ? "vault" : (s.place as { characterId: string }).characterId}`);
+    }
+
+    test("prefers unlocked, then locked, then exotic; carried before the vault before another character", () => {
+      const carried = [gun("exotic", exotic), gun("locked", locked), gun("spare")];
+      const vault = [gun("v-locked", locked), gun("v-spare")];
+      expect(standIn({ carried, vault })).toEqual(["spare T"]);
+      expect(standIn({ carried: carried.slice(0, 2), vault })).toEqual(["v-spare vault", "v-spare T"]);
+      expect(standIn({ carried: carried.slice(0, 2), vault: vault.slice(0, 1) })).toEqual(["locked T"]);
+      expect(standIn({ carried: carried.slice(0, 1), vault: vault.slice(0, 1) })).toEqual(["v-locked vault", "v-locked T"]);
+      expect(standIn({ carried: carried.slice(0, 1) })).toEqual(["exotic T"]);
+      expect(standIn({ hunter: [gun("mine")] })).toEqual(["mine H", "mine T"]);
+    });
+
+    test("never uses the loadout's own gear, or a second exotic", () => {
+      expect(standIn({ carried: [gun("needed")], vault: [gun("v-spare")], reserved: ["needed"] })).toEqual(["v-spare vault", "v-spare T"]);
+      const energy = gun("other", { ...exotic, bucketHash: BUCKETS.energy });
+      expect(standIn({ carried: [gun("exotic", exotic)], vault: [gun("v-spare")], energy })).toEqual(["v-spare vault", "v-spare T"]);
+      expect(standIn({ carried: [gun("exotic", exotic)], energy })).toBe("Nothing else to equip in that slot on your Titan");
+      expect(standIn({ carried: [gun("bound", { transferStatus: 2 })] })).toMatch(/Nothing else to equip/);
+    });
+
+    test("a full slot equips what it carries, and makes room for a fetched spare only if it must", () => {
+      const full = guns("t", 9).map(i => ({ ...i, ...locked }));
+      expect(standIn({ carried: full, vault: [gun("v-spare")] })).toEqual(["t8 T"]);
+      const energy = gun("other", { ...exotic, bucketHash: BUCKETS.energy });
+      const exotics = guns("t", 9).map(i => ({ ...i, ...exotic }));
+      expect(standIn({ carried: exotics, vault: [gun("v-spare")], energy })).toEqual(["t0 T", "v-spare vault", "v-spare T"]);
+    });
+
+    test("an exotic can stand in once the exotic worn beside it has left", () => {
+      const energy = (key: string, extra = {}) => gun(key, { ...extra, bucketHash: BUCKETS.energy });
+      const i = inv([character("H", 1), character("T", 0, {
+        equipped: { [BUCKETS.kinetic]: gun("worn"), [BUCKETS.energy]: energy("worn2", exotic) },
+        inventory: { ...kinetic([gun("exotic", exotic)]), [BUCKETS.energy]: [energy("legendary")] },
+      })]);
+      const { moves, left } = planGearMoves(i, [gun("worn"), energy("worn2")], "H", { annotations: {} });
+      expect(left).toEqual([]);
+      expect(moves.flatMap(m => m.steps.map(s => s.item.key))).toEqual(["legendary", "worn2", "exotic", "worn"]);
+
+      // The same when the exotic itself first needs a pocket freed on the Hunter.
+      const mine = guns("h", 9).map(({ key }) => energy(key));
+      Object.assign(i.characters[0], { equipped: { [BUCKETS.energy]: energy("old") }, inventory: { [BUCKETS.energy]: mine } });
+      expect(planGearMoves(i, [gun("worn"), energy("worn2"), ...mine], "H", { annotations: {} }, { applying: true }).left).toEqual([]);
+    });
+
+    test("fetching a spare doesn't send optional gear ahead of what's needed", () => {
+      const i = inv([character("H", 1), character("T", 0, { equipped: { [BUCKETS.kinetic]: gun("worn") } })],
+        [gun("spare"), gun("optional", { bucketHash: BUCKETS.energy })]);
+      const { moves } = planGearMoves(i, [gun("worn"), gun("optional")], "H", { annotations: {} }, { applying: true });
+      expect(moves.map(m => m.item.key)).toEqual(["worn", "optional"]);
+    });
+
+    test("armor worn by a second character of the class comes over too", () => {
+      const i = inv([character("H", 1), character("H2", 1, { equipped: { [BUCKETS.helmet]: helm("worn") } })],
+        [helm("titan's", 0), helm("spare")]);
+      const { moves, left } = planGearMoves(i, [helm("worn")], "H", { annotations: {} });
+      expect(left).toEqual([]);
+      expect(moves[0].steps).toMatchObject([
+        { item: { key: "spare" }, place: inVault, to: { characterId: "H2" } },
+        { item: { key: "spare" }, place: on("H2"), to: { characterId: "H2", equipped: true }, replaces: { key: "worn" } },
+        { item: { key: "worn" }, to: { characterId: "H" } },
+      ]);
+      expect(roomNotes(roomMoves(moves), i)).toEqual(["Your Hunter equipped spare in place of worn"]);
+    });
+  });
+
   test("a full slot sends out its least wanted item, never one of the gear", () => {
     // h0 has the lowest power, so it would go first if it weren't part of the gear.
     const i = inv([character("H", 1, { inventory: kinetic(guns("h", 9)) })], [gun("new")]);

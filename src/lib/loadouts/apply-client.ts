@@ -26,7 +26,7 @@ import type {
 import { resolveLoadout, type ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
-import { stageWeapons } from "./set-staging";
+import { stageWornGear } from "./set-staging";
 import { compileLoadout } from "./compile-loadout";
 import { knownFor, withKnownSpots } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
@@ -148,14 +148,19 @@ export async function applySavedLoadout({
   });
 
   let compiled = compile();
-  if (!compiled.problem && !policy.intent && compiled.equipWeapons.some(w => w.characterId && w.characterId !== character.id)) {
+  let moveNotes: string[] = [];
+  const wanted = [...compiled.equipArmor, ...compiled.equipWeapons];
+  if (!compiled.problem && !policy.intent && wanted.some(i => i.characterId && i.characterId !== character.id)) {
     let stopped = false;
     beginApplyProgress({
       name: saved.loadout.name, action: "move", notes: [],
-      steps: [{ id: "weapons", name: "Moving weapons", status: "active" }],
+      steps: [{ id: "gear", name: "Moving gear from another character", status: "active" }],
     }, async () => { stopped = true; });
-    const { error, spots } = await stageWeapons(compiled.equipWeapons, compiled.equipArmor, character.id, queryClient,
-      () => stopped).finally(dismissApplyProgress);
+    const { error: failed, spots, notes = [] } = await stageWornGear(wanted, character.id, queryClient,
+      { needAll: !!snapshot, stop: () => stopped }).finally(dismissApplyProgress);
+    const error = failed && [failed, ...notes].join(". ");
+    moveNotes = notes;
+    if (stopped && notes.length) toast.info(`Stopped equipping ${saved.loadout.name}`, notes.join(". "));
     if (stopped) return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], cancelled: true, cancelRequested: true };
     if (error) {
       if (!snapshot) toast.error("Couldn't equip loadout", error);
@@ -171,8 +176,8 @@ export async function applySavedLoadout({
     }
   }
   const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
-  const problem = compiled.problem ?? (policy.intent && equipWeapons.some(w => w.location === "equipped" && w.characterId !== character.id)
-    ? "A weapon is still equipped on another character. Check the set again." : undefined);
+  const stuck = policy.intent && [...equipArmor, ...equipWeapons].find(i => i.location === "equipped" && i.characterId !== character.id);
+  const problem = compiled.problem ?? (stuck ? `${stuck.name} is still equipped on another character. Check the set again.` : undefined);
   if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
   if (stagedGear && (planTransfers(items, character.id).length ||
       [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
@@ -247,7 +252,7 @@ export async function applySavedLoadout({
   const run = await streamApply({
     name: saved.loadout.name,
     steps,
-    skipped: plan.skipped,
+    notes: [...plan.skipped, ...moveNotes],
     characterId: character.id,
     items,
     targets,
@@ -328,7 +333,7 @@ export async function applyOutfit({
   const run = await streamApply({
     name: outfit.loadout.name,
     steps: [],
-    skipped: fashion.skipped,
+    notes: fashion.skipped,
     characterId,
     items: [],
     targets: { items: fashion.targets, costs: {} },
@@ -369,7 +374,7 @@ interface StreamedApply {
 async function streamApply({
   name,
   steps,
-  skipped,
+  notes,
   characterId,
   items,
   targets,
@@ -385,7 +390,8 @@ async function streamApply({
 }: {
   name: string;
   steps: ApplyStep[];
-  skipped: string[];
+  /** Shown under the finished card: what was skipped, and what had to move. */
+  notes: string[];
   characterId: string;
   items: EquipItemState[];
   targets: ApplyTargets;
@@ -439,7 +445,7 @@ async function streamApply({
           planned: targets.items.length === 0,
           hasSnapshot: !!snapshot,
           steps,
-          notes: skipped,
+          notes,
         },
         requestCancel,
       )

@@ -50,14 +50,15 @@ describe("planExoticSwap", () => {
     expect(equipped([incoming], owned)).toEqual(["here-strong", "new-exotic"]);
   });
 
-  test("falls back to the vault, never to the postmaster or another character's equipped gear", () => {
+  test("falls back to the vault, another character, a postmaster, then what another character wears", () => {
     const owned = [
-      equippedExotic,
-      weapon("lost", { location: "inventory", characterId: me, postmaster: true }),
       weapon("worn-elsewhere", { location: "equipped", characterId: "char-2" }),
+      weapon("lost", { location: "inventory", characterId: me, postmaster: true }),
+      weapon("elsewhere", { location: "inventory", characterId: "char-2" }),
       weapon("vaulted", { power: 200 }),
     ];
-    expect(equipped([incoming], owned)).toEqual(["vaulted", "new-exotic"]);
+    const picks = [4, 3, 2, 1].map((n) => equipped([incoming], [equippedExotic, ...owned.slice(0, n)])[0]);
+    expect(picks).toEqual(["vaulted", "elsewhere", "lost", "worn-elsewhere"]);
   });
 
   test("says so when nothing can take the slot", () => {
