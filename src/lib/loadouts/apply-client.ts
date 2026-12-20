@@ -28,7 +28,7 @@ import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
 import { stageWornGear } from "./set-staging";
 import { compileLoadout } from "./compile-loadout";
-import { knownFor, withKnownSpots } from "./known-moves";
+import { knownFor, withKnownSpots, type KnownSpots } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
   NO_PROTECTED_PLUGS,
@@ -151,34 +151,22 @@ export async function applySavedLoadout({
   let moveNotes: string[] = [];
   const wanted = [...compiled.equipArmor, ...compiled.equipWeapons];
   if (!compiled.problem && !policy.intent && wanted.some(i => i.characterId && i.characterId !== character.id)) {
-    let stopped = false;
-    beginApplyProgress({
-      name: saved.loadout.name, action: "move", notes: [],
-      steps: [{ id: "gear", name: "Moving gear from another character", status: "active" }],
-    }, async () => { stopped = true; });
-    const { error: failed, spots, notes = [] } = await stageWornGear(wanted, character.id, queryClient,
-      { needAll: !!snapshot, stop: () => stopped }).finally(dismissApplyProgress);
-    const error = failed && [failed, ...notes].join(". ");
-    moveNotes = notes;
-    if (stopped && notes.length) toast.info(`Stopped equipping ${saved.loadout.name}`, notes.join(". "));
-    if (stopped) return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], cancelled: true, cancelRequested: true };
-    if (error) {
-      if (!snapshot) toast.error("Couldn't equip loadout", error);
-      return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], verificationError: error };
-    }
-    if (spots?.size) {
-      const current = withKnownSpots({ pieces: owned, weapons: [...ownedWeapons], characters: [character] }, spots);
-      owned = current.pieces;
-      ownedWeapons = current.weapons ?? [];
-      resolved = resolveLoadout(saved.loadout, new Map(owned.map(p => [p.instanceId, p])), manifest,
-        new Map(ownedWeapons.map(w => [w.instanceId, w])));
-      compiled = compile();
-    }
+    const gathered = await gatherWornGear({ name: saved.loadout.name, wanted, characterId: character.id, queryClient, saving: !!snapshot });
+    const nothing = { plan: compiled.plan, equip: [], plugs: [], inPlace: [] };
+    if (gathered.kind === "stopped") return { ...nothing, cancelled: true, cancelRequested: true };
+    if (gathered.kind === "failed") return { ...nothing, verificationError: gathered.error };
+    moveNotes = gathered.notes;
+    const current = withKnownSpots({ pieces: owned, weapons: [...ownedWeapons], characters: [character] }, gathered.spots);
+    owned = current.pieces;
+    ownedWeapons = current.weapons ?? [];
+    resolved = resolveLoadout(saved.loadout, new Map(owned.map(p => [p.instanceId, p])), manifest,
+      new Map(ownedWeapons.map(w => [w.instanceId, w])));
+    compiled = compile();
   }
   const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
   const stuck = policy.intent && [...equipArmor, ...equipWeapons].find(i => i.location === "equipped" && i.characterId !== character.id);
   const problem = compiled.problem ?? (stuck ? `${stuck.name} is still equipped on another character. Check the set again.` : undefined);
-  if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
+  if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: [problem, ...moveNotes].join(". ") };
   if (stagedGear && (planTransfers(items, character.id).length ||
       [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
     return { plan, equip: [], plugs: [], inPlace: [], verificationError: "Gear changed. Check the set again." };
@@ -284,6 +272,31 @@ export async function applySavedLoadout({
     toastOutcome(outcome, [...equipArmor, ...equipWeapons], character, pieceName, run.labelFor);
   }
   return outcome;
+}
+
+/**
+ * Bring over what other characters wear before an Equip or Save, under its own progress
+ * card. A stop or failure is reported here, with whatever had already changed; a failed
+ * save is left to the caller, which shows its outcome's error.
+ */
+async function gatherWornGear({ name, wanted, characterId, queryClient, saving }: {
+  name: string; wanted: readonly (ArmorPiece | LoadoutWeapon)[]; characterId: string; queryClient: QueryClient; saving: boolean;
+}): Promise<{ kind: "ready"; spots: KnownSpots; notes: string[] } | { kind: "stopped" } | { kind: "failed"; error: string }> {
+  let stopped = false;
+  beginApplyProgress({
+    name, action: "move", notes: [],
+    steps: [{ id: "gear", name: "Moving gear from another character", status: "active" }],
+  }, async () => { stopped = true; });
+  const { error, spots, notes } = await stageWornGear(wanted, characterId, queryClient, { needAll: saving, stop: () => stopped })
+    .finally(dismissApplyProgress);
+  if (stopped) {
+    if (notes.length) toast.info(`Stopped ${saving ? "saving" : "equipping"} ${name}`, notes.join(". "));
+    return { kind: "stopped" };
+  }
+  if (!error) return { kind: "ready", spots, notes };
+  const why = [error, ...notes].join(". ");
+  if (!saving) toast.error("Couldn't equip loadout", why);
+  return { kind: "failed", error: why };
 }
 
 /**

@@ -14,7 +14,7 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
   {
     date: "2026-12-20",
     changes: [
-      "Loadouts, activity sets and Move gear can now pull any weapon or armor another character is wearing, fetching a spare for that character if it needs one.",
+      "Loadouts, activity sets and Move gear can pull any weapon or armor another character is wearing.",
     ],
   },
   {
@@ -26,15 +26,8 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     ],
   },
   {
-    date: "2026-12-18",
-    changes: [
-      "Move gear on activity sets and in-game loadouts can now swap in a spare to bring over a weapon another character has equipped.",
-    ],
-  },
-  {
     date: "2026-12-17",
     changes: [
-      "Equipping a loadout or applying an activity set can now pull a worn weapon by equipping a spare on its owner.",
       "Loadouts and activity sets now move armor mods between sockets even when the piece is at its energy or mod copy limit.",
     ],
   },

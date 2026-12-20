@@ -35,6 +35,7 @@ import {
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
 import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
+import { describeLeft } from "./gear-move-plan";
 import { stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
@@ -197,6 +198,11 @@ async function run(
   if (state.ended) return false;
   const { plans, character: initialCharacter, staging } = check;
   const { reserved, rotation } = staging;
+  if (staging.left.length) {
+    toast.warning("Stopped before saving slots", staging.left.map(describeLeft).join(". "));
+    void refreshArmory();
+    return false;
+  }
   if (staging.moves.length) update({ phase: "Moving gear and making room…" });
   const stageStart = Date.now();
   const stage = async (slot?: RotationSlot, receipts?: KnownSpots) => {

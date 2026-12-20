@@ -56,7 +56,7 @@ async function run(
   update: (patch: Partial<GearMoveJob>) => void,
 ): Promise<void> {
   const attempted = new Set<string>();
-  const reserved = new Set(gear.flatMap(g => g.instanceId ?? []));
+  const needs = gear.flatMap(g => g.instanceId ?? []);
   const plan = async (since = 0) => {
     const profile = await rereadProfileResult(refreshArmory, since);
     if (!profile || profile.data.incomplete) return;
@@ -65,7 +65,7 @@ async function run(
     const account = gearInventory(queryClient);
     if (!account) return;
     const remaining = gear.filter(g => !g.instanceId || !attempted.has(g.instanceId));
-    return { ...account, ...planGearMoves(account.inventory, remaining, character.id, { ...account.context, pinned: attempted, reserved }) };
+    return { ...account, ...planGearMoves(account.inventory, remaining, character.id, { ...account.context, pinned: attempted }, { needs }) };
   };
   const account = await plan();
   if (!account) {

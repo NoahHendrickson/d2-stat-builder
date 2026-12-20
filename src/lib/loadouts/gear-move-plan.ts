@@ -54,21 +54,19 @@ export function roomMoves(moves: readonly PlannedMove[]): MoveStep[] {
   return moves.flatMap(move => move.steps.filter(step => step.item.key !== move.item.key));
 }
 
-/** What `steps` equip on another character so an item it wears can leave. */
-const standIns = (steps: readonly MoveStep[]) => new Set(steps.flatMap(s => (s.replaces ? [s.item.key] : [])));
-
 /**
  * The moves that put as much of `gear` as fits in `characterId`'s inventory. Items already
  * there are skipped. A full slot sends its least wanted item to the vault, but never one of
- * `gear`. One another character wears is freed by equipping something else there; pass
- * `reserved` when the gear still needed is more than `gear`. Only Apply can equip a set item to make room on the target character.
+ * `gear`. One another character wears is freed by equipping something else there, never
+ * one of `gear` or `needs` (what the whole loadout or set uses, when that's more). Only
+ * Apply can equip a set item to make room on the target character.
  */
 export function planGearMoves(
   inventory: ManagerInventory,
   gear: readonly WantedGear[],
   characterId: string,
-  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished" | "reserved">,
-  { applying = false }: { applying?: boolean } = {},
+  ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished">,
+  { applying = false, needs = [] }: { applying?: boolean; needs?: Iterable<string> } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map(({ instanceId, name }) => ({ instanceId, name, reason: "Their character is gone" })) };
@@ -100,48 +98,40 @@ export function planGearMoves(
   }
 
   // A full vault is eased onto the other characters, so the room here goes to the gear.
-  const reserved = new Set([...setIds, ...(ctx.reserved ?? [])]);
-  const context = { ...ctx, reserved, pinned: protectedIds, spare: characterId };
+  const context = { ...ctx, gathering: { needs: new Set([...setIds, ...needs]) }, pinned: protectedIds, spare: characterId };
   // Apply lists required gear first. Prioritize withdrawals only if we need the space.
   const ordered = planMoves(inventory, queue, { kind: "character", characterId }, context);
-  const room = roomMoves(ordered.moves);
-  const fetched = standIns(room);
-  const plan = !ordered.left.length && !room.some(s => s.place.kind === "vault" && !fetched.has(s.item.key))
+  const plan = !ordered.left.length && !roomMoves(ordered.moves).some(s => s.place.kind === "vault" && !s.standIn)
     ? ordered : planMoves(inventory, queue, { kind: "character", characterId }, context, { easyFirst: true });
-  let owner = plan.after.characters.find(c => c.id === characterId)!;
   // Freeing a worn exotic can let an exotic stand in for what's worn beside it: those go first,
   // and the rest try again.
   const exoticsFirst = [...plan.left].sort((a, b) => Number(b.item.tierType === TIER_EXOTIC) - Number(a.item.tierType === TIER_EXOTIC));
+  const crowdedReason = (slot: InventoryItem[]) => {
+    if (ctx.finished) return "No room. No unlocked spare or finished piece can move to the vault.";
+    return applying && slot.some(i => !setIds.has(i.key))
+      ? "No room. Locked gear is taking up space in this slot."
+      : `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`;
+  };
   for (const { item, problem } of exoticsFirst) {
-    const again = planMoves(plan.after, [item], { kind: "character", characterId }, context);
-    if (again.moves.length) {
-      plan.moves.push(...again.moves);
-      plan.after = again.after;
-      owner = plan.after.characters.find(c => c.id === characterId)!;
-      continue;
-    }
+    const owner = plan.after.characters.find(c => c.id === characterId)!;
     const slot = owner.inventory[item.bucketHash] ?? [];
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => protectedIds.has(i.key));
-    if (applying && crowdedOut) {
-      const retry = freePocket(plan.after, owner, slot, setIds, item, context);
-      if (retry) {
-        plan.moves.push(retry.move);
-        plan.after = retry.after;
-        owner = plan.after.characters.find(c => c.id === characterId)!;
-        continue;
-      }
+    const retry = planOne(plan.after, item, characterId, context) ??
+      (applying && crowdedOut ? freePocket(plan.after, owner, slot, setIds, item, context) : undefined);
+    if (retry) {
+      plan.moves.push(retry.move);
+      plan.after = retry.after;
+    } else {
+      left.push({ instanceId: item.key, name: item.name, reason: crowdedOut ? crowdedReason(slot) : problem });
     }
-    let reason = problem;
-    if (crowdedOut && ctx.finished) {
-      reason = "No room. No unlocked spare or finished piece can move to the vault.";
-    } else if (crowdedOut) {
-      reason = applying && slot.some(i => !setIds.has(i.key))
-        ? "No room. Locked gear is taking up space in this slot."
-        : `No room (your ${characterName(target)} holds ${CHARACTER_SLOTS} unequipped items per slot)`;
-    }
-    left.push({ instanceId: item.key, name: item.name, reason });
   }
   return { moves: plan.moves, left };
+}
+
+/** `item`'s move onto `characterId` and the inventory after it, when it can go. */
+function planOne(inventory: ManagerInventory, item: InventoryItem, characterId: string, ctx: SmartContext) {
+  const { moves: [move], after } = planMoves(inventory, [item], { kind: "character", characterId }, ctx);
+  return move && { move, after };
 }
 
 /** Try a previewed non-exotic in place of an unrelated, unlocked item, then simulate the pull. */
@@ -155,8 +145,8 @@ function freePocket(
   if (!swap) return;
   const target = { kind: "character" as const, characterId: owner.id };
   const step: MoveStep = { item: swap, place: { ...target, equipped: false }, to: { ...target, equipped: true } };
-  const retry = planMoves(applySteps(inventory, [step]), [item], target, ctx);
-  if (retry.moves.length) return { move: { item, steps: [step, ...retry.moves[0].steps] }, after: retry.after };
+  const pull = planOne(applySteps(inventory, [step]), item, owner.id, ctx);
+  return pull && { move: { item, steps: [step, ...pull.move.steps] }, after: pull.after };
 }
 
 /** Names past this many are counted, so a big set's notes stay readable. */
@@ -192,7 +182,7 @@ export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory
 /** What else had to move: spares sent to the vault, and items taken out of a full one. */
 export function roomNotes(steps: readonly MoveStep[], inventory: ManagerInventory): string[] {
   // One fetched to be equipped is named once, with what it replaced.
-  const equipped = standIns(steps);
+  const equipped = new Set(steps.flatMap((s) => (s.replaces ? [s.item.key] : [])));
   const line = (kind: MoveStep["to"]["kind"], text: string) => {
     const names = steps.filter((s) => !equipped.has(s.item.key) && s.to.kind === kind).map((s) => s.item.name);
     return names.length > 0 ? [`${text}: ${nameList(names)}`] : [];

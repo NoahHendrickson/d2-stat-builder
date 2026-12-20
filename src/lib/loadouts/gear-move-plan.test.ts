@@ -125,7 +125,7 @@ describe("planGearMoves", () => {
       const i = inv([character("H", 1, { inventory: kinetic(hunter) }), character("T", 0, {
         equipped: Object.fromEntries([gun("worn"), ...(energy ? [energy] : [])].map(i => [i.bucketHash, i])), inventory: kinetic(carried),
       })], vault);
-      const { moves, left } = planGearMoves(i, [gun("worn")], "H", { annotations: {}, reserved: reserved && new Set(reserved) }, { applying: true });
+      const { moves, left } = planGearMoves(i, [gun("worn")], "H", { annotations: {} }, { applying: true, needs: reserved });
       if (left.length) return left[0].reason;
       const steps = moves[0].steps;
       expect(steps.at(-1)).toMatchObject({ item: { key: "worn" }, to: { characterId: "H" } });
@@ -149,7 +149,10 @@ describe("planGearMoves", () => {
       const energy = gun("other", { ...exotic, bucketHash: BUCKETS.energy });
       expect(standIn({ carried: [gun("exotic", exotic)], vault: [gun("v-spare")], energy })).toEqual(["v-spare vault", "v-spare T"]);
       expect(standIn({ carried: [gun("exotic", exotic)], energy })).toBe("Nothing else to equip in that slot on your Titan");
-      expect(standIn({ carried: [gun("bound", { transferStatus: 2 })] })).toMatch(/Nothing else to equip/);
+      // One that can't be transferred only has to be equipped where it is.
+      const bound = gun("bound", { transferStatus: 2 });
+      expect(standIn({ carried: [bound] })).toEqual(["bound T"]);
+      expect(standIn({ vault: [bound] })).toMatch(/Nothing else to equip/);
     });
 
     test("a full slot equips what it carries, and makes room for a fetched spare only if it must", () => {

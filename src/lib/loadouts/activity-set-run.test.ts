@@ -536,6 +536,42 @@ describe("runActivitySet", () => {
       expect(toastMock.success).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Sent to vault: first"));
     });
 
+    test("worn armor nothing can replace blocks only its own slot", async () => {
+      const { args, moves, inventory } = crowded(["apply", "apply", "apply"]);
+      Object.assign(args.armory.pieces[2], { location: "equipped", characterId: "other" });
+      inventory.characters[0].inventory[BUCKETS.legs].splice(1);
+      inventory.characters.push({ ...inventory.characters[0], id: "other", inventory: {},
+        equipped: { [BUCKETS.legs]: inventory.vault[BUCKETS.legs][0] } });
+      inventory.vault = {};
+      const preview = await checkActivitySet(args);
+      if (preview.kind !== "checked") throw Error();
+      expect(setCheckView({ result: preview, checking: false, again: false, failed: false }).applyBlocker).toBeUndefined();
+      expect(preview.plans[2]).toMatchObject({ kind: "blocked", index: 2, reason: expect.stringMatching(/^final is equipped on another character/) });
+      applySavedLoadout.mockResolvedValue({ equip: [], plugs: [], snapshot: { ok: true } });
+      await runActivitySet({ ...args, preview });
+      expect(moves).not.toHaveBeenCalled();
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);
+    });
+
+    test("Re-save all can free a slot Apply skips, but only as previewed", async () => {
+      const { args, inventory } = crowded(["exact", "exact", "exact"]);
+      Object.assign(args.armory.pieces[2], { location: "equipped", characterId: "other" });
+      const [final] = inventory.vault[BUCKETS.legs];
+      inventory.characters.push({ ...inventory.characters[0], id: "other", equipped: { [BUCKETS.legs]: final },
+        inventory: { [BUCKETS.legs]: [{ ...final, key: "spare", instanceId: "spare" }] } });
+      inventory.vault = {};
+      inventory.vaultCount = 0;
+      const preview = await checkActivitySet(args);
+      if (preview.kind !== "checked") throw Error();
+      expect(preview.plans.map(p => p.kind)).toEqual(["exact", "exact", "blocked"]);
+      expect(preview.resave?.plans.map(p => p.kind)).toEqual(["apply", "apply", "apply"]);
+      const forced = { ...preview, ...preview.resave!, forced: true };
+      expect(previewStillHolds(preview, forced)).toBe(true);
+      expect(previewStillHolds({ ...preview, resave: { ...preview.resave!, plans: preview.plans } }, forced)).toBe(false);
+      await runActivitySet({ ...args, preview, forceAll: true });
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1, 2]);
+    });
+
     test("frees worn armor with a locked spare from the vault, just before the slot that needs it", async () => {
       const { args, moves, inventory } = crowded();
       const legs = { ...inventory.characters[0].equipped[BUCKETS.legs], locked: true };
@@ -596,7 +632,7 @@ describe("runActivitySet", () => {
       const state = { result, checking: false, again: false, failed: false };
       expect(setCheckView(state).applyBlocker).toContain("Slot 3");
       expect(setCheckView(state, true).applyBlocker).toBeUndefined();
-      const staging = result.resaveStaging!;
+      const staging = result.resave!.staging;
       expect(staging.room[0].beforeSlot).toBe(2);
       expect(previewStillHolds(result, { ...result, forced: true, staging: {
         ...staging, rotation: staging.rotation!.slice(1),
