@@ -78,8 +78,10 @@ export function planSetStaging(
     const unlocking = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true, moveLocked: true });
     if (unlocking.left.length) {
       if (restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
-      // What can't come even so: its slots are blocked and the rest planned again.
-      return { ...rotation, left: unlocking.left, membershipId: account.membershipId };
+      // What can't come either way: its slots are blocked and the rest planned again, where
+      // rotating may work once it's gone.
+      const both = rotation.left.filter(l => unlocking.left.some(u => u.instanceId && u.instanceId === l.instanceId));
+      return { ...rotation, left: both.length ? both : unlocking.left, membershipId: account.membershipId };
     }
     plan = unlocking;
   }
@@ -113,14 +115,16 @@ function planForApply(
 
 /**
  * The server stages gear itself, vaulting spares when a slot is full. It can't free gear
- * another character wears, or take something out of a full vault for room, and with a
- * full vault its own order can matter. The plan's moves up to the last one that frees,
- * relieves, or (vault full) puts anything in the vault are the client's; the server does the rest.
+ * another character wears, or take something out of a full vault for room, and when the
+ * plan puts more in the vault than it has room for, its own order can matter. The plan's
+ * moves up to the last one that frees, relieves, or (then) puts anything in the vault are
+ * the client's; the server does the rest.
  */
 function clientMoves(plan: GearMovePlan, inventory: ManagerInventory, characterId: string): GearMovePlan["moves"] {
-  const full = inventory.vaultCount >= (inventory.vaultCapacity ?? Infinity);
+  const deposits = plan.moves.flatMap(m => m.steps).filter(step => step.to.kind === "vault").length;
+  const tight = deposits > (inventory.vaultCapacity ?? Infinity) - inventory.vaultCount;
   const last = plan.moves.findLastIndex(({ item, steps }) => steps.some(step => step.replaces ||
-    (full && step.to.kind === "vault") ||
+    (tight && step.to.kind === "vault") ||
     (step.item.key !== item.key && !step.standIn && step.place.kind === "vault" &&
       step.to.kind === "character" && step.to.characterId !== characterId)));
   return plan.moves.slice(0, last + 1);
