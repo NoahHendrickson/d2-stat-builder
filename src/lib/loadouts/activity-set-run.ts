@@ -208,7 +208,8 @@ async function run(
   const stageStart = Date.now();
   const stage = async (slot?: RotationSlot, receipts?: KnownSpots) => {
     const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts, { keepGoing: true });
-    if (!result.error || result.reauth || state.ended || !staging.restoreWeapons?.length) return result;
+    // Outside a rotation, a move that fails is `stuck`; only a refusal of everything is an error.
+    if (!slot || !result.error || result.reauth || state.ended || !staging.restoreWeapons?.length) return result;
     // Never continue across a missing dependency. Only optional final weapons may be left.
     const missing = (slot ?? staging).moves.map(m => m.item.key).filter(id => result.spots.get(id)?.characterId !== set.characterId);
     if (!missing.length || missing.some(id => !staging.restoreWeapons?.some(w => w.id === id) ||

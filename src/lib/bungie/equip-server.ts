@@ -221,7 +221,8 @@ function spareSource(
         if (!spare) {
           if (refilled) return undefined;
           refilled = true;
-          queue.push(...(await live(budget)));
+          // All of them: one that can't move after all gives its try back.
+          queue.push(...(await live(Infinity)));
           continue;
         }
         if (tried.has(spare.itemInstanceId)) continue;
@@ -319,7 +320,7 @@ export async function stageAndEquip({
   );
   /** Each transferred item's last hop. */
   const lastHop = new Map<string, TransferAction>();
-  /** Where each item is, as far as this run knows: the client's word until Bungie's `relocate` read. */
+  /** Where the client says each item is. */
   const states = new Map(items.map((i) => [i.itemInstanceId, i]));
   const relocated = new Set<string>();
   /**
@@ -351,7 +352,6 @@ export async function stageAndEquip({
     else if (owner && location === IN_INVENTORY) {
       now = { ...before, location: instance?.data?.isEquipped ? "equipped" : "inventory", characterId: owner, postmaster: false };
     }
-    if (now) states.set(id, now);
     return now;
   };
   const pacer = createPacer(ACTION_SPACING_MS);
@@ -580,7 +580,26 @@ export async function stageAndEquip({
     // Legendaries first so a currently equipped exotic in another slot comes off
     // before the loadout's exotic is equipped (Bungie 1641 otherwise).
     const { first, second } = planEquipBatches(stagedIds, items);
-    const left = (ids: string[]) => ids.filter((id) => !emitted.has(id));
+    const left = (ids: string[]) => ids.filter((id) => !emitted.has(id) && !misplaced.has(id));
+    /** Bring each misplaced one over from where it is now, then equip them together. */
+    const recover = async () => {
+      const found: string[] = [];
+      for (const [id, result] of [...misplaced]) {
+        misplaced.delete(id);
+        const now = await relocate(id);
+        const hops = now && hopsFrom(now);
+        if (!hops || typeof hops === "string") {
+          const reported = typeof hops === "string" ? withVaulted({ itemInstanceId: id, ok: false, message: hops }) : result;
+          results.push(reported);
+          emitResult(reported);
+          continue;
+        }
+        await checkpoint(shouldStop);
+        await runHops(hops);
+        found.push(id);
+      }
+      await collect(found.filter((id) => !failed.has(id)));
+    };
     const maybeWorn = new Set(items
       .filter((i) => i.location === "equipped" && i.characterId === characterId &&
         alreadyWorn?.ids.has(i.itemInstanceId) && !lastHop.has(i.itemInstanceId))
@@ -601,26 +620,14 @@ export async function stageAndEquip({
       }
     }
     await collect(left(first));
+    // A legendary may be what takes the old exotic off, so it goes on before the exotics.
+    await recover();
     if (policy.allOrNothing && results.some(r => !r.ok)) {
       for (const id of left(second)) failed.set(id, { message: "Skipped exotic after a required equip failed" });
     } else {
       await collect(left(second));
+      await recover();
     }
-    // Bring each one over from where it is now, then equip them together.
-    const found: string[] = [];
-    for (const [id, result] of misplaced) {
-      const now = await relocate(id);
-      const hops = now && hopsFrom(now);
-      if (!hops || typeof hops === "string") {
-        const reported = typeof hops === "string" ? { ...result, message: hops } : result;
-        results.push(reported);
-        emitResult(reported);
-        continue;
-      }
-      await runHops(hops);
-      found.push(id);
-    }
-    await collect(found.filter((id) => !failed.has(id)));
   }
   for (const [itemInstanceId, failure] of failed) {
     const result = withVaulted({ itemInstanceId, ok: false, ...failure });

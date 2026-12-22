@@ -78,7 +78,8 @@ export function planSetStaging(
     const unlocking = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true, moveLocked: true });
     if (unlocking.left.length) {
       if (restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
-      return { ...rotation, membershipId: account.membershipId };
+      // What can't come even so: its slots are blocked and the rest planned again.
+      return { ...rotation, left: unlocking.left, membershipId: account.membershipId };
     }
     plan = unlocking;
   }
@@ -96,7 +97,8 @@ export function needsClientMoves(
 ): boolean {
   if (gear.some(g => g.characterId && g.characterId !== characterId)) return true;
   const account = gearInventory(queryClient);
-  return !!account && clientMoves(planForApply(account.inventory, gear, characterId, account.context), characterId).length > 0;
+  if (!account) return false;
+  return clientMoves(planForApply(account.inventory, gear, characterId, account.context), account.inventory, characterId).length > 0;
 }
 
 /** Everything `gear` needs to reach `characterId`, as Apply plans it. */
@@ -111,11 +113,14 @@ function planForApply(
 
 /**
  * The server stages gear itself, vaulting spares when a slot is full. It can't free gear
- * another character wears, or take something out of a full vault for room. The plan's
- * moves up to the last one that does either are the client's; the server does the rest.
+ * another character wears, or take something out of a full vault for room, and with a
+ * full vault its own order can matter. The plan's moves up to the last one that frees,
+ * relieves, or (vault full) puts anything in the vault are the client's; the server does the rest.
  */
-function clientMoves(plan: GearMovePlan, characterId: string): GearMovePlan["moves"] {
+function clientMoves(plan: GearMovePlan, inventory: ManagerInventory, characterId: string): GearMovePlan["moves"] {
+  const full = inventory.vaultCount >= (inventory.vaultCapacity ?? Infinity);
   const last = plan.moves.findLastIndex(({ item, steps }) => steps.some(step => step.replaces ||
+    (full && step.to.kind === "vault") ||
     (step.item.key !== item.key && !step.standIn && step.place.kind === "vault" &&
       step.to.kind === "character" && step.to.characterId !== characterId)));
   return plan.moves.slice(0, last + 1);
@@ -149,14 +154,14 @@ export async function stageGearForApply(
   }));
   const spots = spotsIn(inventory);
   const plan = planForApply(inventory, gear, characterId, context);
-  const moves = clientMoves(plan, characterId);
+  const moves = clientMoves(plan, inventory, characterId);
   // The server explains the rest of what stays behind itself.
   const wornLeft = plan.left.filter(({ instanceId }) => {
     const spot = instanceId ? spots.get(instanceId) : undefined;
     return spot?.location === "equipped" && spot.characterId !== characterId;
   });
-  if (!moves.length && !wornLeft.length) return { spots, notes: [] };
   if (needAll && plan.left.length) return { error: plan.left.map(describeLeft).join(". "), spots, notes: [] };
+  if (!moves.length && !wornLeft.length) return { spots, notes: [] };
   const ids = gear.map(g => g.instanceId);
   const result = await stageSet({ moves, membershipId, reserved: ids }, queryClient, stop, undefined, undefined,
     { keepGoing: !needAll });

@@ -122,6 +122,18 @@ describe("stageAndEquip finds an item that moved since the page loaded", () => {
     expect(results).toEqual([{ itemInstanceId: "helm", ok: true }]);
   });
 
+  test("a misplaced legendary goes on before the exotic it makes room for", async () => {
+    const carried = (itemInstanceId: string, isExotic: boolean) => ({ itemInstanceId, itemHash: 1, isExotic,
+      location: "inventory" as const, characterId: TARGET });
+    equipItems.mockResolvedValueOnce({ Response: { equipResults: [{ itemInstanceId: "leg", equipStatus: 1623 }] } });
+    transferItem.mockResolvedValue({});
+    getItem.mockResolvedValueOnce(at("vault"));
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET,
+      items: [carried("leg", false), carried("exo", true)] });
+    expect(equipped()).toEqual([["leg"], ["leg"], ["exo"]]);
+    expect(results.every((r) => r.ok)).toBe(true);
+  });
+
   test("a set's slot doesn't look: its gear was staged from a fresh read", async () => {
     transferItem.mockRejectedValue(notFound());
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm],
@@ -362,16 +374,13 @@ describe("stageAndEquip make-room from the live inventory", () => {
   });
 
   test("a spare that turns out untransferable doesn't use up a try", async () => {
-    liveInventory(live("live-1"), live("live-2"));
+    liveInventory(live("live-1"), live("live-2"), live("live-3"), live("live-4"));
     const cantMove = () => new BungieHttpError(200, "raw", 1660);
-    transferItem
-      .mockRejectedValueOnce(noRoom())
-      .mockRejectedValueOnce(cantMove()) // spare-1
-      .mockRejectedValueOnce(cantMove()) // spare-2
-      .mockRejectedValueOnce(cantMove()); // live-1; live-2 goes
+    transferItem.mockRejectedValueOnce(noRoom());
+    for (let n = 0; n < 5; n++) transferItem.mockRejectedValueOnce(cantMove()); // both spares, live-1 to live-3
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [slottedHelm], spares });
-    expect(moved()).toEqual([["helm", false], ["spare-1", true], ["spare-2", true], ["live-1", true], ["live-2", true], ["helm", false]]);
-    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: true, vaulted: ["live-2"] });
+    expect(moved().slice(-2)).toEqual([["live-4", true], ["helm", false]]);
+    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: true, vaulted: ["live-4"] });
   });
 });
 

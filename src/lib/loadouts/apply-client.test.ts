@@ -308,3 +308,36 @@ test.each(["carried elsewhere", "my slot full", "no room anywhere", "roomy vault
     vi.clearAllTimers();
   }
 });
+
+test("with a full vault, Equip keeps the plan's order: the gun with room comes out first", async () => {
+  const manager = await import("../inventory/use-inventory");
+  const { moveOps } = await import("../inventory/move-queue");
+  const { runGearJob } = await import("./gear-job");
+  const weapon = (instanceId: string, slot: "kinetic" | "energy") => ({ instanceId, itemHash: GUN, name: instanceId,
+    typeName: "Rifle", isExotic: false, slot, location: "vault" as const, characterId: undefined });
+  const guns = [weapon("k", "kinetic"), weapon("e", "energy")];
+  const item = (key: string, bucketHash: number) => ({ ...guns[0], key, instanceId: key, name: key,
+    classType: 3, tierType: 5, bucketHash, locked: false, transferStatus: 0 });
+  const spares = Array.from({ length: 9 }, (_, n) => item(`spare${n}`, BUCKETS.kinetic));
+  const inventory = { characters: [{ id: CHAR, classType: 1, equipped: {}, inventory: { [BUCKETS.kinetic]: spares }, postmaster: [] }],
+    vault: { [BUCKETS.kinetic]: [item("k", BUCKETS.kinetic)], [BUCKETS.energy]: [item("e", BUCKETS.energy)] },
+    vaultCapacity: 2, vaultCount: 2, account: {} } as unknown as ManagerInventory;
+  const peek = vi.spyOn(manager, "peekInventory").mockImplementation(() => ({ membershipId: "1", inventory: applyMoves(inventory, moveOps.get()) }));
+  vi.mocked(fetch).mockImplementation(async url => url === "/api/bungie/move"
+    ? Response.json({ ok: true }) : Response.json({ error: "stop" }, { status: 500 }));
+  const loadout = { ...outfit.loadout, equipped: guns.map(g => ({ id: g.instanceId, hash: GUN })), parameters: { mods: [], assumeArmorMasterwork: 4 } };
+  try {
+    await runGearJob({ kind: "equip" }, () => applySavedLoadout({
+      saved: { ...outfit, id: "slot", createdAt: 0, updatedAt: 0, loadout },
+      resolved: resolveLoadout(loadout, new Map(), manifest, new Map(guns.map(g => [g.instanceId, g]))),
+      character: page.characters[0], armory: [], weapons: guns, manifest, queryClient: new QueryClient(),
+    }));
+    const moved = vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/bungie/move")
+      .map(([, init]) => JSON.parse(String(init?.body)).itemId);
+    expect(moved).toEqual(["e", "spare0", "k"]);
+  } finally {
+    moveOps.set([]);
+    peek.mockRestore();
+    vi.clearAllTimers();
+  }
+});

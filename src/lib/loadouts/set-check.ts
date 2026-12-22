@@ -185,22 +185,18 @@ interface StagedPlans {
   staging: SetStaging;
 }
 
-/**
- * Stage the set's gear. An item that can't be brought over, or that `stuck` names with
- * why, blocks only the slots that use it, and the rest are staged again.
- */
-export function stagePlans(
+/** Stage the set's gear. An item that can't be brought over blocks only the slots that use it, and the rest are staged again. */
+function stagePlans(
   plans: SetSlotPlan[], characterId: string, queryClient: QueryClient, weapons: Armory["weapons"],
-  stuck: ReadonlyMap<string, string> = new Map(),
 ): StagedPlans {
   const staging = planSetStaging(plans, characterId, queryClient, weapons);
   // A rotation names the slot it was planning; the blocked slot says that already.
-  const left = new Map([...stuck, ...staging.left.flatMap(({ instanceId, reason }) =>
-    instanceId ? [[instanceId, reason.replace(/^Slot \d+ — /, "")] as const] : [])]);
+  const left = new Map(staging.left.flatMap(({ instanceId, reason }) =>
+    instanceId ? [[instanceId, reason.replace(/^Slot \d+ — /, "")] as const] : []));
   const rest = blockSlotsUsing(plans, left, item =>
-    item.location === "equipped" && item.characterId !== characterId && !stuck.has(item.instanceId)
+    item.location === "equipped" && item.characterId !== characterId
       ? `${item.name} is equipped on another character, and they can’t swap it out` : undefined);
-  return rest !== plans ? stagePlans(rest, characterId, queryClient, weapons, stuck) : { plans, staging };
+  return rest !== plans ? stagePlans(rest, characterId, queryClient, weapons) : { plans, staging };
 }
 
 type SlotGear = Exclude<SetSlotPlan, { kind: "blocked" }>["gear"][number];
