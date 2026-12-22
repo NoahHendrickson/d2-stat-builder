@@ -18,6 +18,8 @@ import {
 } from "./ingame-save";
 import { planSetSlots, type SetSlotPlan } from "./slot-match";
 import { describeLeft } from "./gear-move-plan";
+import { slotWeapons } from "./set-rotation";
+import type { LoadoutWeapon } from "../armory/weapons";
 import { gearRevision } from "./gear-job";
 import type { SavedLoadout } from "./types";
 
@@ -193,11 +195,7 @@ function stagePlans(
   const gear = slotGear(plans);
   const reasons = new Map(staging.left.flatMap(({ instanceId, reason }) => {
     const item = instanceId ? gear.get(instanceId) : undefined;
-    if (!item) return [];
-    const why = item.location === "equipped" && item.characterId !== characterId
-      ? `${item.name} is equipped on another character, and they can’t swap it out`
-      : describeLeft({ name: item.name, reason });
-    return [[item.instanceId, why] as const];
+    return item ? [[item.instanceId, describeLeft({ name: item.name, reason })] as const] : [];
   }));
   const rest = blockSlotsUsing(plans, reasons);
   return rest !== plans ? stagePlans(rest, characterId, queryClient, weapons) : { plans, staging };
@@ -225,30 +223,40 @@ export function isOptionalWeapon({ plans, staging }: StagedPlans, id: string): b
   return !!staging.restoreWeapons?.some(w => w.id === id) && !slotGear(plans).has(id);
 }
 
+type RunnableSlot = Exclude<SetSlotPlan, { kind: "blocked" }>;
+const lastRunnable = (plans: readonly SetSlotPlan[]) => plans.findLast((p): p is RunnableSlot => p.kind !== "blocked");
+const OPTIONAL_WEAPONS = "Couldn't move optional weapons for the final slot.";
+
 /**
- * Settle gear that couldn't be brought over (id → why). An optional final weapon is left
- * out with a warning; anything else blocks only the slots that use it. When that changes
- * which slot is last, its inherited weapons go too, as they belong to the old final slot.
+ * Settle gear that couldn't be brought over (id → why): it blocks only the slots that use
+ * it. When that leaves a different slot last, the inherited weapons and their warning
+ * belonged to the old one: the new final slot keeps its own that are already on
+ * `characterId` (going by `weapons`, where they are now). Otherwise an optional final
+ * weapon that's stuck is left out, with a warning.
  */
-export function applyStuck(staged: StagedPlans, stuck: ReadonlyMap<string, string>): StagedPlans {
-  const optional = [...stuck].filter(([id]) => isOptionalWeapon(staged, id));
-  let { staging } = staged;
-  if (optional.length) {
-    const why = [...new Set(optional.map(([, reason]) => reason))].join(". ");
-    staging = {
-      ...staging,
-      restoreWeapons: staging.restoreWeapons?.filter(w => !optional.some(([id]) => id === w.id)),
-      warning: `Couldn't move optional weapons for the final slot. ${why}`,
-    };
-  }
+export function applyStuck(
+  staged: StagedPlans, stuck: ReadonlyMap<string, string>, weapons: readonly LoadoutWeapon[], characterId: string,
+): StagedPlans {
   const gear = slotGear(staged.plans);
   const plans = blockSlotsUsing(staged.plans, new Map([...stuck].flatMap(([id, reason]) => {
     const item = gear.get(id);
     return item ? [[id, describeLeft({ name: item.name, reason })] as const] : [];
   })));
-  const last = (list: readonly SetSlotPlan[]) => list.findLast(p => p.kind !== "blocked");
-  if (last(plans) !== last(staged.plans)) staging = { ...staging, restoreWeapons: [] };
-  return { plans, staging };
+  const final = lastRunnable(plans);
+  if (final !== lastRunnable(staged.plans)) {
+    const restore = final ? slotWeapons(final, weapons, { id: characterId, classType: final.saved.loadout.classType }) : undefined;
+    const inherited = restore && !restore.swap.blocked ? restore.inherited : [];
+    const here = inherited.filter(({ id }) => weapons.find(w => w.instanceId === id)?.characterId === characterId);
+    const away = (restore?.inherited.length ?? 0) > here.length;
+    return { plans, staging: { ...staged.staging, restoreWeapons: here,
+      warning: away ? `${OPTIONAL_WEAPONS} They aren't on this character.` : undefined } };
+  }
+  const optional = [...stuck].filter(([id]) => isOptionalWeapon({ plans, staging: staged.staging }, id));
+  if (!optional.length) return { plans, staging: staged.staging };
+  const why = [...new Set(optional.map(([, reason]) => reason))].join(". ");
+  return { plans, staging: { ...staged.staging,
+    restoreWeapons: staged.staging.restoreWeapons?.filter(w => !optional.some(([id]) => id === w.id)),
+    warning: `${OPTIONAL_WEAPONS} ${why}` } };
 }
 
 function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {

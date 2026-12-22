@@ -122,6 +122,15 @@ describe("stageAndEquip finds an item that moved since the page loaded", () => {
     expect(results).toEqual([{ itemInstanceId: "helm", ok: true }]);
   });
 
+  test("one Bungie can't find on the character, and can't say where it went, isn't reported as staged there", async () => {
+    const carried = { ...helm, location: "inventory" as const, characterId: TARGET };
+    equipItems.mockResolvedValueOnce({ Response: { equipResults: [{ itemInstanceId: "helm", equipStatus: 1623 }] } });
+    const [result] = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [carried] });
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ itemInstanceId: "helm", ok: false, code: 1623 });
+    expect(result.staged).toBeUndefined();
+  });
+
   test("a misplaced legendary goes on before the exotic it makes room for", async () => {
     const carried = (itemInstanceId: string, isExotic: boolean) => ({ itemInstanceId, itemHash: 1, isExotic,
       location: "inventory" as const, characterId: TARGET });

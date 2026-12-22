@@ -15,7 +15,8 @@ export const CHANGELOG: readonly ChangelogEntry[] = [
     date: "2026-12-21",
     changes: [
       "An activity set saves every slot it can when one item can't be moved, instead of stopping.",
-      "Equip and Save in-game make room in a full vault and find gear you moved since the page loaded.",
+      "Equip and Save in-game make room in a full vault.",
+      "Equip and Save in-game find gear you moved in-game since the page loaded.",
     ],
   },
   {

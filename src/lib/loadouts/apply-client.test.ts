@@ -341,3 +341,41 @@ test("with a full vault, Equip keeps the plan's order: the gun with room comes o
     vi.clearAllTimers();
   }
 });
+
+test("a save that can't bring every piece refuses before anything moves", async () => {
+  const manager = await import("../inventory/use-inventory");
+  const { moveOps } = await import("../inventory/move-queue");
+  const { runGearJob } = await import("./gear-job");
+  const weapon = (instanceId: string, slot: "kinetic" | "energy", characterId?: string) => ({ instanceId, itemHash: GUN,
+    name: instanceId, typeName: "Rifle", isExotic: false, slot, location: characterId ? "inventory" as const : "vault" as const, characterId });
+  // One gun waits on another character, which needs the client; the other can't leave the vault.
+  const guns = [weapon("away", "kinetic", "2"), weapon("bound", "energy")];
+  const item = (gun: (typeof guns)[number], bucketHash: number, transferStatus = 0) =>
+    ({ ...gun, key: gun.instanceId, classType: 3, tierType: 5, bucketHash, locked: false, transferStatus });
+  const helm = { ...page.pieces[1], key: "1001", classType: 1, tierType: 5, bucketHash: BUCKETS.helmet, locked: false, transferStatus: 0 };
+  const inventory = { characters: [
+    { id: CHAR, classType: 1, equipped: { [BUCKETS.helmet]: helm }, inventory: {}, postmaster: [] },
+    { id: "2", classType: 0, equipped: {}, postmaster: [], inventory: { [BUCKETS.kinetic]: [item(guns[0], BUCKETS.kinetic)] } },
+  ], vault: { [BUCKETS.energy]: [item(guns[1], BUCKETS.energy, 2)] }, vaultCapacity: 10, vaultCount: 1, account: {} } as unknown as ManagerInventory;
+  const peek = vi.spyOn(manager, "peekInventory").mockImplementation(() => ({ membershipId: "1", inventory: applyMoves(inventory, moveOps.get()) }));
+  vi.mocked(fetch).mockImplementation(async url => url === "/api/bungie/move"
+    ? Response.json({ ok: true }) : Response.json({ error: "stop" }, { status: 500 }));
+  const armor = [page.pieces[1]];
+  const loadout = { ...outfit.loadout, equipped: [{ id: "1001", hash: 500 }, ...guns.map(g => ({ id: g.instanceId, hash: GUN }))],
+    parameters: { mods: [], assumeArmorMasterwork: 4 } };
+  try {
+    const result = await runGearJob({ kind: "equip" }, () => applySavedLoadout({
+      saved: { ...outfit, id: "slot", createdAt: 0, updatedAt: 0, loadout },
+      resolved: resolveLoadout(loadout, new Map(armor.map(p => [p.instanceId, p])), manifest, new Map(guns.map(g => [g.instanceId, g]))),
+      character: page.characters[0], armory: armor, weapons: guns, manifest, queryClient: new QueryClient(),
+      snapshot: { loadoutIndex: 0, nameHash: 1, iconHash: 1, colorHash: 1 },
+    }));
+    // The server would equip the rest, then skip the snapshot: a save needs every equip.
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result?.verificationError).toMatch(/bound — Cannot transfer/);
+  } finally {
+    moveOps.set([]);
+    peek.mockRestore();
+    vi.clearAllTimers();
+  }
+});

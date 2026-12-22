@@ -169,6 +169,8 @@ export async function stageGearForApply(
     const spot = instanceId ? spots.get(instanceId) : undefined;
     return spot?.location === "equipped" && spot.characterId !== characterId;
   });
+  // A direct save lands only if every equip does (isFullyApplied), so one the plan already
+  // knows can't come refuses it now, before anything moves.
   if (needAll && plan.left.length) return { error: plan.left.map(describeLeft).join(". "), spots, notes: [] };
   if (!moves.length && !wornLeft.length) return { spots, notes: [] };
   const ids = gear.map(g => g.instanceId);
@@ -197,7 +199,8 @@ interface StageResult {
 /**
  * Run the staging moves, one requested item at a time. A failed move stops the run, unless
  * `keepGoing`: then it lands in `stuck`, with why, and the next one goes ahead. Only a
- * move Bungie would refuse again (`blocked`) or a lost sign-in stops it then.
+ * move Bungie would refuse again (`blocked`), one whose answer was lost (`unknown`, so the
+ * inventory is no longer known) or a lost sign-in stops it then.
  */
 export async function stageSet(
   plan: Pick<SetStaging, "moves" | "reserved" | "membershipId">,
@@ -279,7 +282,7 @@ async function sendSteps(
   for (const { item, to } of ran) if (item.instanceId) out.spots.set(item.instanceId, spotFor(to));
   if (result.ok) return undefined;
   return { reason: result.message, error: `${result.title} — ${result.message}`, reauth: result.reauth,
-    skippable: !result.reauth && !result.blocked };
+    skippable: !result.reauth && !result.blocked && !result.unknown };
 }
 
 /** Equipping an item where it is: the one step that doesn't need it to be transferable. */

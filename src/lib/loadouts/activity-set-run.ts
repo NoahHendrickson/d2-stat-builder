@@ -216,7 +216,8 @@ async function run(
     // Never continue across a missing dependency. Only optional final weapons may be left.
     const missing = slot.moves.map(m => m.item.key).filter(id => result.spots.get(id)?.characterId !== set.characterId);
     if (!missing.length || !missing.every(id => isOptionalWeapon({ plans, staging }, id))) return result;
-    ({ staging } = applyStuck({ plans, staging }, new Map(missing.map(id => [id, result.error!]))));
+    const why = new Map(missing.map(id => [id, result.error!]));
+    ({ staging } = applyStuck({ plans, staging }, why, current.weapons ?? [], set.characterId));
     return { ...result, error: undefined };
   };
   timing.stageMs = Date.now() - stageStart;
@@ -225,13 +226,13 @@ async function run(
     void refreshArmory();
     return false;
   }
-  // What couldn't come over blocks only the slots that use it.
-  if (staged.stuck.size) ({ plans, staging } = applyStuck({ plans, staging }, staged.stuck));
   let known: KnownSpots = staged.spots;
   const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" && spot.characterId === set.characterId ? [id] : []);
   if (staging.moves.length) state.equippedAt = Date.now();
   let baseArmory = check.profile.data;
   let current = withKnownSpots(baseArmory, known);
+  // What couldn't come over blocks only the slots that use it.
+  if (staged.stuck.size) ({ plans, staging } = applyStuck({ plans, staging }, staged.stuck, current.weapons ?? [], set.characterId));
 
   const rotationFor = (index: number) => rotation?.find(s => s.index === index);
   const vaulted = new Map<string, string>();

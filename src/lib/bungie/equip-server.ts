@@ -527,7 +527,7 @@ export async function stageAndEquip({
     }
   } else if (stagedIds.length > 0) {
     /** Equips Bungie couldn't find on the character, held back until `relocate` says where they went. */
-    const misplaced = new Map<string, ItemResult>();
+    const misplaced = new Map<string, WriteFailure>();
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
       await checkpoint(confirmStop ?? shouldStop);
@@ -561,15 +561,12 @@ export async function stageAndEquip({
         }
         const r = receipts[0];
         const ok = r.equipStatus === SUCCESS;
-        const result = withVaulted({
-          itemInstanceId: r.itemInstanceId,
-          ok,
-          ...(ok ? {} : { ...itemFailure(equipFailure(receiptError(r.equipStatus))), staged: true as const }),
-        });
-        if (r.equipStatus === ITEM_NOT_FOUND && canRelocate(id)) {
-          misplaced.set(id, result);
+        const failure = ok ? undefined : itemFailure(equipFailure(receiptError(r.equipStatus)));
+        if (failure && r.equipStatus === ITEM_NOT_FOUND && canRelocate(id)) {
+          misplaced.set(id, failure);
           continue;
         }
+        const result = withVaulted({ itemInstanceId: r.itemInstanceId, ok, ...(failure ? { ...failure, staged: true as const } : {}) });
         results.push(result);
         emitResult(result);
       }
@@ -581,12 +578,13 @@ export async function stageAndEquip({
     /** Bring each misplaced one over from where it is now, then equip them together. */
     const recover = async () => {
       const found: string[] = [];
-      for (const [id, result] of [...misplaced]) {
+      for (const [id, failure] of [...misplaced]) {
         misplaced.delete(id);
         const now = await relocate(id);
         const hops = now && hopsFrom(now);
         if (!hops || typeof hops === "string") {
-          const reported = typeof hops === "string" ? withVaulted({ itemInstanceId: id, ok: false, message: hops }) : result;
+          // Bungie said it isn't on the character, so it isn't reported as staged there.
+          const reported = withVaulted({ itemInstanceId: id, ok: false, ...(typeof hops === "string" ? { message: hops } : failure) });
           results.push(reported);
           emitResult(reported);
           continue;

@@ -549,21 +549,21 @@ describe("runActivitySet", () => {
       const preview = await checkActivitySet(args);
       if (preview.kind !== "checked") throw Error();
       expect(setCheckView({ result: preview, checking: false, again: false, failed: false }).applyBlocker).toBeUndefined();
-      expect(preview.plans[2]).toMatchObject({ kind: "blocked", index: 2, reason: expect.stringMatching(/^final is equipped on another character/) });
+      expect(preview.plans[2]).toMatchObject({ kind: "blocked", index: 2, reason: "final — Nothing else to equip in that slot on your Titan" });
       applySavedLoadout.mockResolvedValue({ equip: [], plugs: [], snapshot: { ok: true } });
       await runActivitySet({ ...args, preview });
       expect(moves).not.toHaveBeenCalled();
       expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);
     });
 
-    test.each([false, true])("a move that fails stops the set only when Bungie would refuse the next (blocked %s)", async blocked => {
+    test.each([undefined, "blocked", "unknown"] as const)("a move that fails stops the set only when Bungie would refuse the next, or its answer was lost (%s)", async flag => {
       const { args, moves, inventory } = crowded(["apply", "apply", "apply"]);
       inventory.characters[0].inventory[BUCKETS.legs].splice(1);
-      moves.mockResolvedValue({ ok: false, title: "Couldn't move final", message: "Bungie said no", done: 0, ...(blocked ? { blocked } : {}) });
+      moves.mockResolvedValue({ ok: false, title: "Couldn't move final", message: "Bungie said no", done: 0, ...(flag ? { [flag]: true } : {}) });
       applySavedLoadout.mockResolvedValue({ equip: [], plugs: [], snapshot: { ok: true } });
       await runActivitySet({ ...args, preview: await checkActivitySet(args) });
       expect(moves).toHaveBeenCalledTimes(1);
-      if (blocked) {
+      if (flag) {
         expect(applySavedLoadout).not.toHaveBeenCalled();
         expect(toastMock.warning).toHaveBeenCalledWith("Stopped before saving slots", expect.stringContaining("Bungie said no"));
         return;
