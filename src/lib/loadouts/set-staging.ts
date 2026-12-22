@@ -227,8 +227,8 @@ export async function stageSet(
     done.push(...ran);
     for (const { item, to } of ran) if (item.instanceId) spots.set(item.instanceId, spotFor(to));
     if (result.ok) continue;
-    // A partial hop is journalled by move-queue, and the plan's later moves were checked
-    // against the inventory as if this one went. Each is checked again before it's sent.
+    // A partial hop is journalled by move-queue. The plan's later moves were planned as if
+    // this one went: Bungie refuses any that can't go now, and those are stuck too.
     if (skip && wanted && !result.reauth && !result.blocked) {
       stuck.set(wanted, result.message);
       continue;
