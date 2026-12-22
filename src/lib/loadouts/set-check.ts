@@ -180,7 +180,7 @@ export async function checkActivitySet(
     profile: read, inventoryOffset: reads.inventoryOffset, character };
 }
 
-interface StagedPlans {
+export interface StagedPlans {
   plans: SetSlotPlan[];
   staging: SetStaging;
 }
@@ -190,34 +190,65 @@ function stagePlans(
   plans: SetSlotPlan[], characterId: string, queryClient: QueryClient, weapons: Armory["weapons"],
 ): StagedPlans {
   const staging = planSetStaging(plans, characterId, queryClient, weapons);
-  // A rotation names the slot it was planning; the blocked slot says that already.
-  const left = new Map(staging.left.flatMap(({ instanceId, reason }) =>
-    instanceId ? [[instanceId, reason.replace(/^Slot \d+ — /, "")] as const] : []));
-  const rest = blockSlotsUsing(plans, left, item =>
-    item.location === "equipped" && item.characterId !== characterId
-      ? `${item.name} is equipped on another character, and they can’t swap it out` : undefined);
+  const gear = slotGear(plans);
+  const reasons = new Map(staging.left.flatMap(({ instanceId, reason }) => {
+    const item = instanceId ? gear.get(instanceId) : undefined;
+    if (!item) return [];
+    const why = item.location === "equipped" && item.characterId !== characterId
+      ? `${item.name} is equipped on another character, and they can’t swap it out`
+      : describeLeft({ name: item.name, reason });
+    return [[item.instanceId, why] as const];
+  }));
+  const rest = blockSlotsUsing(plans, reasons);
   return rest !== plans ? stagePlans(rest, characterId, queryClient, weapons) : { plans, staging };
 }
 
 type SlotGear = Exclude<SetSlotPlan, { kind: "blocked" }>["gear"][number];
 
-/**
- * Block each runnable slot that uses an item in `reasons`, saying "name — why" unless
- * `describe` words it. The same array when nothing changes.
- */
-export function blockSlotsUsing(
-  plans: SetSlotPlan[], reasons: ReadonlyMap<string, string>,
-  describe: (item: SlotGear, reason: string) => string | undefined = () => undefined,
-): SetSlotPlan[] {
+/** The runnable slots' gear by instance id. */
+function slotGear(plans: readonly SetSlotPlan[]): Map<string, SlotGear> {
+  return new Map(plans.flatMap(p => p.kind === "blocked" ? [] : p.gear.map(i => [i.instanceId, i] as const)));
+}
+
+/** Block each runnable slot that uses an item in `reasons`, giving its reason. The same array when nothing changes. */
+function blockSlotsUsing(plans: SetSlotPlan[], reasons: ReadonlyMap<string, string>): SetSlotPlan[] {
   const rest = plans.map((plan): SetSlotPlan => {
     if (plan.kind === "blocked") return plan;
-    const item = plan.gear.find(i => reasons.has(i.instanceId));
-    if (!item) return plan;
-    const why = reasons.get(item.instanceId)!;
-    const reason = describe(item, why) ?? describeLeft({ name: item.name, reason: why });
-    return { kind: "blocked", index: plan.index, name: plan.saved.loadout.name, reason };
+    const reason = plan.gear.map(i => reasons.get(i.instanceId)).find(r => r !== undefined);
+    return reason === undefined ? plan : { kind: "blocked", index: plan.index, name: plan.saved.loadout.name, reason };
   });
   return rest.some((plan, i) => plan !== plans[i]) ? rest : plans;
+}
+
+/** A weapon only the final slot's restore wants, which no runnable slot uses. */
+export function isOptionalWeapon({ plans, staging }: StagedPlans, id: string): boolean {
+  return !!staging.restoreWeapons?.some(w => w.id === id) && !slotGear(plans).has(id);
+}
+
+/**
+ * Settle gear that couldn't be brought over (id → why). An optional final weapon is left
+ * out with a warning; anything else blocks only the slots that use it. When that changes
+ * which slot is last, its inherited weapons go too, as they belong to the old final slot.
+ */
+export function applyStuck(staged: StagedPlans, stuck: ReadonlyMap<string, string>): StagedPlans {
+  const optional = [...stuck].filter(([id]) => isOptionalWeapon(staged, id));
+  let { staging } = staged;
+  if (optional.length) {
+    const why = [...new Set(optional.map(([, reason]) => reason))].join(". ");
+    staging = {
+      ...staging,
+      restoreWeapons: staging.restoreWeapons?.filter(w => !optional.some(([id]) => id === w.id)),
+      warning: `Couldn't move optional weapons for the final slot. ${why}`,
+    };
+  }
+  const gear = slotGear(staged.plans);
+  const plans = blockSlotsUsing(staged.plans, new Map([...stuck].flatMap(([id, reason]) => {
+    const item = gear.get(id);
+    return item ? [[id, describeLeft({ name: item.name, reason })] as const] : [];
+  })));
+  const last = (list: readonly SetSlotPlan[]) => list.findLast(p => p.kind !== "blocked");
+  if (last(plans) !== last(staged.plans)) staging = { ...staging, restoreWeapons: [] };
+  return { plans, staging };
 }
 
 function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {

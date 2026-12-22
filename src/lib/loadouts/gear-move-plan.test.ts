@@ -5,7 +5,7 @@ import type { SetSlotPlan } from "./slot-match";
 import { TIER_EXOTIC } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
-import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
+import { describeLeft, leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
 
 const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   key,
@@ -422,7 +422,8 @@ describe("staging large sets in slot order", () => {
     const ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     for (const result of [rotate(hunter(), ids, []), rotate(hunter(["0"]), ids, [0, 1]),
       rotate(hunter([], 3), ids, [0, 1])]) {
-      expect(result.left[0].reason).toContain("Slot 11");
+      expect(describeLeft(result.left[0])).toContain("Slot 11");
+      expect(result.left[0].slotIndex).toBe(10);
       expect(result.moves).toEqual([]);
       expect(result.rotation).toBeUndefined();
     }

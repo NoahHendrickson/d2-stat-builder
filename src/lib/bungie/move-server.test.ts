@@ -81,7 +81,7 @@ test("a refusal the next move would also get is marked blocked; an ordinary one 
   transferItem.mockRejectedValueOnce(bungieError(1671));
   expect(await run({ ...acrossCharacters, to: { kind: "vault" } })).toMatchObject({ ok: false, blocked: true });
   transferItem.mockRejectedValueOnce(bungieError(1660));
-  expect(await run({ ...acrossCharacters, to: { kind: "vault" } })).not.toHaveProperty("blocked");
+  expect(await run({ ...acrossCharacters, to: { kind: "vault" } })).toEqual(expect.not.objectContaining({ blocked: true }));
 });
 
 test("a 401 is re-thrown for the route to clear the session", async () => {

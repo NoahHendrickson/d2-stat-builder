@@ -74,7 +74,7 @@ export type MoveOutcome =
       /** The session has ended, so no later move can work either. */
       reauth?: boolean;
       /** Bungie would refuse the next move too: in an activity, throttled, or down. */
-      blocked?: boolean;
+      blocked?: true;
     };
 
 export interface MoveToastOptions {
@@ -140,7 +140,7 @@ export function requestMoves(
           : `Couldn't make room for ${main.name}`;
         const message = isMain ? sent.message : `${step.item.name}: ${sent.message}`;
         if (pending) pending.error(title, message);
-        return { ok: false, title, message, done: i, reauth: sent.reauth, ...(sent.blocked ? { blocked: true } : {}) };
+        return { ok: false, title, message, done: i, reauth: sent.reauth, blocked: sent.blocked };
       }
     }
     if (pending) pending.success(`${equip ? "Equipped" : "Moved"} ${main.name}`, heading);
@@ -168,7 +168,7 @@ async function send(
   id: number,
   body: object,
   ctx: MoveContext,
-): Promise<{ ok: true } | { ok: false; message: string; reauth?: boolean; blocked?: boolean }> {
+): Promise<{ ok: true } | { ok: false; message: string; reauth?: boolean; blocked?: true }> {
   try {
     const res = await fetch("/api/bungie/move", {
       method: "POST",
@@ -190,7 +190,7 @@ async function send(
     // show it where it actually is.
     if (data.landed) updateOp(id, { status: "done", to: data.landed, at: Date.now() });
     else updateOp(id, null);
-    return { ok: false, message: data.error ?? "Move failed", ...(data.blocked ? { blocked: true } : {}) };
+    return { ok: false, message: data.error ?? "Move failed", blocked: data.blocked };
   } catch {
     updateOp(id, null);
     return { ok: false, message: "Network error — check your connection" };

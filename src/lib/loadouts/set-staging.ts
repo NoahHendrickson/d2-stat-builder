@@ -6,7 +6,7 @@ import { applyLocks, lockOps } from "../inventory/lock-queue";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { applySteps, locate } from "../inventory/moves";
 import { slotWeapons, planRotation } from "./set-rotation";
-import type { MoveStep } from "../inventory/smart-moves";
+import type { MoveStep, SmartContext } from "../inventory/smart-moves";
 import type { InventoryItem, ManagerInventory } from "../inventory/build";
 import type { QueryClient } from "@tanstack/react-query";
 import { annotationsStore } from "../inventory/annotations";
@@ -106,7 +106,7 @@ export function needsClientMoves(
 /** Everything `gear` needs to reach `characterId`, as Apply plans it. */
 function planForApply(
   inventory: ManagerInventory, gear: readonly (ArmorPiece | LoadoutWeapon)[], characterId: string,
-  context: NonNullable<ReturnType<typeof gearInventory>>["context"],
+  context: Pick<SmartContext, "annotations" | "recent">,
 ) {
   const ids = gear.map(g => g.instanceId);
   return planGearMoves(inventory, gear, characterId, { ...context, pinned: new Set(ids) },
@@ -126,10 +126,12 @@ function clientMoves(plan: GearMovePlan, inventory: ManagerInventory, characterI
   const crosses = steps.some(({ place, to }) => to.kind === "character" && "characterId" in place && place.characterId !== to.characterId);
   const deposits = steps.filter(step => step.to.kind === "vault").length + (crosses ? 1 : 0);
   const tight = deposits > (inventory.vaultCapacity ?? Infinity) - inventory.vaultCount;
-  const last = plan.moves.findLastIndex(({ item, steps }) => steps.some(step => step.replaces ||
+  /** A step only the client can take: freeing worn gear, vault relief, or (when tight) a deposit. */
+  const clientOnly = (step: MoveStep, moved: string) => !!step.replaces ||
     (tight && step.to.kind === "vault") ||
-    (step.item.key !== item.key && !step.standIn && step.place.kind === "vault" &&
-      step.to.kind === "character" && step.to.characterId !== characterId)));
+    (step.item.key !== moved && !step.standIn && step.place.kind === "vault" &&
+      step.to.kind === "character" && step.to.characterId !== characterId);
+  const last = plan.moves.findLastIndex(({ item, steps }) => steps.some(step => clientOnly(step, item.key)));
   return plan.moves.slice(0, last + 1);
 }
 
@@ -170,8 +172,7 @@ export async function stageGearForApply(
   if (needAll && plan.left.length) return { error: plan.left.map(describeLeft).join(". "), spots, notes: [] };
   if (!moves.length && !wornLeft.length) return { spots, notes: [] };
   const ids = gear.map(g => g.instanceId);
-  const result = await stageSet({ moves, membershipId, reserved: ids }, queryClient, stop, undefined, undefined,
-    { keepGoing: !needAll });
+  const result = await stageSet({ moves, membershipId, reserved: ids }, queryClient, stop, { keepGoing: !needAll });
   const wanted = new Set(moves.map(m => m.item.key));
   const roomMade = roomNotes(result.done.filter(s => !wanted.has(s.item.key)), inventory);
   const stuck = moves.flatMap(({ item }) => {
@@ -185,27 +186,57 @@ export async function stageGearForApply(
     notes: [...(result.error ? [result.error] : []), ...stuck, ...leftNotes(wornLeft, inventory), ...roomMade] };
 }
 
+interface StageResult {
+  /** Where each moved item is now. */
+  spots: Map<string, GearSpot>;
+  done: MoveStep[];
+  error?: string;
+  reauth?: boolean;
+}
+
 /**
- * Run the staging moves, or one rotation slot's. A failed move stops the run, unless
- * `keepGoing` (never with a slot): then it lands in `stuck`, with why, and the next move
- * goes ahead. Only a move Bungie would refuse again (`blocked`) or a lost sign-in stops it.
+ * Run the staging moves, one requested item at a time. A failed move stops the run, unless
+ * `keepGoing`: then it lands in `stuck`, with why, and the next one goes ahead. Only a
+ * move Bungie would refuse again (`blocked`) or a lost sign-in stops it then.
  */
 export async function stageSet(
   plan: Pick<SetStaging, "moves" | "reserved" | "membershipId">,
-  queryClient: QueryClient, stop: () => boolean, slot?: RotationSlot, receipts?: KnownSpots,
-  { keepGoing = false }: { keepGoing?: boolean } = {},
-): Promise<{ spots: Map<string, GearSpot>; done: MoveStep[]; error?: string; reauth?: boolean; stuck: Map<string, string> }> {
-  const spots = new Map<string, GearSpot>();
-  const done: MoveStep[] = [];
+  queryClient: QueryClient, stop: () => boolean, { keepGoing = false }: { keepGoing?: boolean } = {},
+): Promise<StageResult & { stuck: Map<string, string> }> {
+  const out: StageResult = { spots: new Map(), done: [] };
   const stuck = new Map<string, string>();
-  const skip = !slot && keepGoing;
-  for (const op of slot ? [] : moveOps.get()) {
+  for (const op of moveOps.get()) {
     if (op.status !== "done" || !plan.reserved.includes(op.itemKey)) continue;
-    spots.set(op.itemKey, spotFor(op.to));
+    out.spots.set(op.itemKey, spotFor(op.to));
   }
+  for (const { item, steps } of plan.moves) {
+    if (stop()) return { ...out, stuck, error: "Stopped while moving gear" };
+    const failure = await sendSteps(steps, queryClient, plan.membershipId, [], out);
+    if (!failure) continue;
+    // The plan's later moves were planned as if this one went: Bungie refuses any that
+    // can't go now, and those are stuck too.
+    if (keepGoing && failure.skippable) {
+      stuck.set(item.key, failure.reason);
+      continue;
+    }
+    // Otherwise stop the run and let the next check reconcile the queue with the profile.
+    return { ...out, stuck, reauth: failure.reauth, error: failure.error };
+  }
+  return { ...out, stuck };
+}
+
+/**
+ * Run one rotation slot's moves a step at a time, once the whole chain checks out. The
+ * first failure stops it: later slots depend on every one.
+ */
+export async function stageRotationSlot(
+  plan: Pick<SetStaging, "membershipId">, slot: RotationSlot,
+  queryClient: QueryClient, stop: () => boolean, receipts?: KnownSpots,
+): Promise<StageResult> {
+  const out: StageResult = { spots: new Map(), done: [] };
   // Check the whole chain before moving even a vault spare. A later step can use
   // a spare the same slot just displaced, so replay the sources in order.
-  const room = slot ? roomMoves(slot.moves) : [];
+  const room = roomMoves(slot.moves);
   if (room.length) {
     const account = peekInventory(queryClient);
     const sources = new Map(receipts);
@@ -217,38 +248,38 @@ export async function stageSet(
       if (!live || account?.membershipId !== plan.membershipId || lockedSince(item, live.item) ||
           (!equips(to) && live.item.transferStatus & NOT_TRANSFERRABLE) ||
           !source || !expected || source.location !== expected.location || source.characterId !== expected.characterId) {
-        return { spots, done, stuck, error: `Check the set again before moving ${item.name}` };
+        return { ...out, error: `Check the set again before moving ${item.name}` };
       }
       sources.set(item.key, spotFor(to));
     }
   }
-  // Check each displacement immediately before sending it, including after vault relief.
-  const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
-  for (const [n, steps] of batches.entries()) {
-    if (stop()) return { spots, done, stuck, error: "Stopped while moving gear" };
-    // Without a slot, each batch is one requested item's move.
-    const wanted = plan.moves[n]?.item.key;
-    const error = checkDisplacements(steps, queryClient, plan.membershipId, room);
-    if (error && skip && wanted) {
-      stuck.set(wanted, error);
-      continue;
-    }
-    if (error) return { spots, done, stuck, error };
-    const result = await requestMoves(steps, { queryClient, membershipId: plan.membershipId }, { notify: false });
-    const ran = steps.slice(0, result.ok ? steps.length : result.done);
-    done.push(...ran);
-    for (const { item, to } of ran) if (item.instanceId) spots.set(item.instanceId, spotFor(to));
-    if (result.ok) continue;
-    // A partial hop is journalled by move-queue. The plan's later moves were planned as if
-    // this one went: Bungie refuses any that can't go now, and those are stuck too.
-    if (skip && wanted && !result.reauth && !result.blocked) {
-      stuck.set(wanted, result.message);
-      continue;
-    }
-    // Otherwise stop the run and let the next check reconcile the queue with the profile.
-    return { spots, done, stuck, reauth: result.reauth, error: `${result.title} — ${result.message}` };
+  for (const step of slot.moves.flatMap(move => move.steps)) {
+    if (stop()) return { ...out, error: "Stopped while moving gear" };
+    const failure = await sendSteps([step], queryClient, plan.membershipId, room, out);
+    if (failure) return { ...out, reauth: failure.reauth, error: failure.error };
   }
-  return { spots, done, stuck };
+  return out;
+}
+
+/**
+ * Check each displacement in `steps` immediately before sending them (vault relief
+ * included), then send them, adding what ran to `out`. A partial hop is journalled by
+ * move-queue. On failure: `reason` for a list of stuck items, `error` to stop on, and
+ * whether the next move may still go.
+ */
+async function sendSteps(
+  steps: readonly MoveStep[], queryClient: QueryClient, membershipId: string | undefined,
+  room: readonly MoveStep[], out: StageResult,
+): Promise<{ reason: string; error: string; reauth?: boolean; skippable: boolean } | undefined> {
+  const error = checkDisplacements(steps, queryClient, membershipId, room);
+  if (error) return { reason: error, error, skippable: true };
+  const result = await requestMoves(steps, { queryClient, membershipId }, { notify: false });
+  const ran = steps.slice(0, result.ok ? steps.length : result.done);
+  out.done.push(...ran);
+  for (const { item, to } of ran) if (item.instanceId) out.spots.set(item.instanceId, spotFor(to));
+  if (result.ok) return undefined;
+  return { reason: result.message, error: `${result.title} — ${result.message}`, reauth: result.reauth,
+    skippable: !result.reauth && !result.blocked };
 }
 
 /** Equipping an item where it is: the one step that doesn't need it to be transferable. */

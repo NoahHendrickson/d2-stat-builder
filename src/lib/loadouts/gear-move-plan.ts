@@ -42,6 +42,8 @@ export function wantedGear(
 /** An item that isn't moved, and why. */
 export interface GearLeft extends WantedGear {
   reason: string;
+  /** The set slot (0-based) a rotation was planning when it got stuck. */
+  slotIndex?: number;
 }
 
 export interface GearMovePlan {
@@ -72,16 +74,17 @@ export function planGearMoves(
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map(({ instanceId, name }) => ({ instanceId, name, reason: "Their character is gone" })) };
   const setIds = new Set(gear.flatMap((g) => g.instanceId ?? []));
-  const protectedIds = new Set([...setIds, ...(ctx.pinned ?? [])]);
+  const pinned = new Set([...setIds, ...(ctx.pinned ?? [])]);
+  /** Carried locked items, which Apply leaves alone. */
   const lockedIds = new Set<string>();
   if (applying) {
     for (const c of inventory.characters) {
       for (const items of Object.values(c.inventory)) {
-        for (const i of items) if (i.locked && !protectedIds.has(i.key)) lockedIds.add(i.key);
+        for (const i of items) if (i.locked && !pinned.has(i.key)) lockedIds.add(i.key);
       }
     }
   }
-  for (const id of lockedIds) protectedIds.add(id);
+  const protectedIds = new Set([...pinned, ...lockedIds]);
   const left: GearLeft[] = [];
   const queue: InventoryItem[] = [];
   for (const { instanceId, name } of gear) {
@@ -123,7 +126,7 @@ export function planGearMoves(
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => protectedIds.has(i.key));
     const retry = planOne(plan.after, item, characterId, context) ??
       (applying && crowdedOut ? freePocket(plan.after, owner, slot, setIds, item, context) : undefined) ??
-      (moveLocked && lockedIds.size ? planOne(plan.after, item, characterId, { ...context, pinned: unlocked(protectedIds, lockedIds) }) : undefined);
+      (moveLocked && lockedIds.size ? planOne(plan.after, item, characterId, { ...context, pinned }) : undefined);
     if (retry) {
       plan.moves.push(retry.move);
       plan.after = retry.after;
@@ -132,11 +135,6 @@ export function planGearMoves(
     }
   }
   return { moves: plan.moves, left };
-}
-
-/** `ids` without the locked items Apply protects. */
-function unlocked(ids: ReadonlySet<string>, locked: ReadonlySet<string>): Set<string> {
-  return new Set([...ids].filter(id => !locked.has(id)));
 }
 
 /** `item`'s move onto `characterId` and the inventory after it, when it can go. */
@@ -171,13 +169,14 @@ function nameList(names: readonly (string | undefined)[]): string {
   return listAnd([...shown, shown.length > 0 ? `${rest} more` : `${rest} ${rest === 1 ? "item" : "items"}`]);
 }
 
-export function describeLeft({ name, reason }: GearLeft): string {
-  return name ? `${name} — ${reason}` : reason;
+export function describeLeft({ name, reason, slotIndex }: GearLeft): string {
+  const why = slotIndex === undefined ? reason : `Slot ${slotIndex + 1} — ${reason}`;
+  return name ? `${name} — ${why}` : why;
 }
 
 /** Name the requested items first, even if Bungie refused a different item. */
 export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory): string[] {
-  return left.map(({ instanceId, name, reason }) => {
+  return left.map(({ instanceId, name, reason, slotIndex }) => {
     const place = instanceId ? locate(inventory, instanceId)?.place : undefined;
     let where = "";
     if (place?.kind === "vault") where = "In the vault";
@@ -186,7 +185,7 @@ export function leftNotes(left: readonly GearLeft[], inventory: ManagerInventory
       where = place.kind === "postmaster" ? `At your ${owner}’s Postmaster`
         : `${place.equipped ? "Equipped on" : "On"} your ${owner}`;
     }
-    return describeLeft({ name: name ?? "1 item", reason: where ? `${where} — ${reason}` : reason });
+    return describeLeft({ name: name ?? "1 item", reason: where ? `${where} — ${reason}` : reason, slotIndex });
   });
 }
 

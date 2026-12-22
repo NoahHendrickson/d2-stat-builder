@@ -4,8 +4,10 @@ import {
   planEquipBatches,
   planSpares,
   planTransfers,
+  stateFromItem,
   type EquipItemState,
 } from "./equip-plan";
+import type { DestinyItemResponse } from "bungie-api-ts/destiny2";
 
 const TARGET = "char-A";
 
@@ -192,5 +194,26 @@ describe("pickLiveSpares", () => {
     expect(pickLiveSpares(items, HELMET_BUCKET, TARGET, new Set(["tried"]), 1)).toEqual([
       { itemInstanceId: "a", itemHash: 1, location: "inventory", characterId: TARGET },
     ]);
+  });
+});
+
+describe("stateFromItem", () => {
+  const before = item({ location: "inventory", characterId: "char-B", slot: "helmet" });
+  const answer = (location: number, characterId?: string, isEquipped = false) =>
+    ({ characterId, item: { data: { location } }, instance: { data: { isEquipped } } }) as unknown as DestinyItemResponse;
+
+  test.each([
+    ["the vault", answer(2), { location: "vault", characterId: undefined, postmaster: false }],
+    ["a character", answer(1, TARGET), { location: "inventory", characterId: TARGET, postmaster: false }],
+    ["worn", answer(1, TARGET, true), { location: "equipped", characterId: TARGET, postmaster: false }],
+    ["the postmaster", answer(4, TARGET), { location: "inventory", characterId: TARGET, postmaster: true }],
+  ])("reads an item in %s, keeping the rest", (_, response, where) => {
+    expect(stateFromItem(response, before)).toEqual({ ...before, ...where });
+  });
+
+  test("says nothing when Bungie doesn't", () => {
+    expect(stateFromItem(undefined, before)).toBeUndefined();
+    expect(stateFromItem(answer(1), before)).toBeUndefined();
+    expect(stateFromItem(answer(0, TARGET), before)).toBeUndefined();
   });
 });

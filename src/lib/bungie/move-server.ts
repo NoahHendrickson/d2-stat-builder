@@ -25,7 +25,7 @@ export type MoveResult =
 
 function stepFailure(step: MoveStep, err: unknown): { message: string; blocked?: true } {
   const { message, blocked } = step.kind === "equip" ? equipFailure(err) : transferFailure(err, step.kind === "toVault");
-  return { message: isThrottled(err) ? THROTTLED_MESSAGE : message, ...(blocked ? { blocked } : {}) };
+  return { message: isThrottled(err) ? THROTTLED_MESSAGE : message, blocked };
 }
 
 /**
@@ -76,7 +76,7 @@ export async function runMove({
     } catch (err) {
       if (err instanceof BungieHttpError && err.status === 401) throw err;
       const { message, blocked } = stepFailure(step, err);
-      return { ok: false, error: message, landed, ...(blocked ? { blocked } : {}) };
+      return { ok: false, error: message, landed, blocked };
     }
     landed = landingAfter(step);
   }
