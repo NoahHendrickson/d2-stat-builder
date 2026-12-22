@@ -7,6 +7,7 @@ import type { HttpClient } from "bungie-api-ts/http";
 import {
   equipItems,
   getCharacter,
+  getItem,
   insertSocketPlugFree,
   pullFromPostmaster,
   transferItem,
@@ -68,6 +69,12 @@ const receiptError = (status: number) => new BungieHttpError(200, `Equip failed 
 const NO_ROOM = 1642;
 /** DestinyItemNotFound — it isn't where we said it was. */
 const ITEM_NOT_FOUND = 1623;
+/** DestinyItemNotTransferrable. */
+const NOT_TRANSFERRABLE_CODE = 1660;
+/** ItemLocation values on DestinyItemComponent.location. */
+const IN_INVENTORY = 1;
+const IN_VAULT = 2;
+const IN_POSTMASTER = 4;
 
 /** Friendly text for the PlatformErrorCodes a vault↔character transfer realistically returns. */
 const TRANSFER_MESSAGES: Record<number, string> = {
@@ -311,7 +318,42 @@ export async function stageAndEquip({
     characterId,
   );
   /** Each transferred item's last hop. */
-  const lastHop = new Map(actions.map((a) => [a.itemId, a]));
+  const lastHop = new Map<string, TransferAction>();
+  /** Where each item is, as far as this run knows: the client's word until Bungie's `relocate` read. */
+  const states = new Map(items.map((i) => [i.itemInstanceId, i]));
+  const relocated = new Set<string>();
+  /**
+   * The page that sent a single apply can be minutes old, and the player may have moved an
+   * item in-game since. Once Bungie says one isn't where we thought, read where it is now
+   * (one GetItem) and go from there. A set stages its gear from a fresh read, so it doesn't.
+   */
+  const relocate = async (id: string): Promise<EquipItemState | undefined> => {
+    const before = states.get(id);
+    if (policy.intent || !before || relocated.has(id)) return undefined;
+    relocated.add(id);
+    let res;
+    try {
+      res = await withThrottleRetry(() => getItem(http, {
+        destinyMembershipId: membershipId,
+        membershipType,
+        itemInstanceId: id,
+        components: [300, 307] as DestinyComponentType[], // ItemInstances, ItemCommonData
+      }));
+    } catch (err) {
+      if (err instanceof BungieHttpError && err.status === 401) throw err;
+      return undefined;
+    }
+    const { characterId: owner, item, instance } = res.Response ?? {};
+    const location = item?.data?.location;
+    let now: EquipItemState | undefined;
+    if (location === IN_VAULT) now = { ...before, location: "vault", characterId: undefined, postmaster: false };
+    else if (owner && location === IN_POSTMASTER) now = { ...before, location: "inventory", characterId: owner, postmaster: true };
+    else if (owner && location === IN_INVENTORY) {
+      now = { ...before, location: instance?.data?.isEquipped ? "equipped" : "inventory", characterId: owner, postmaster: false };
+    }
+    if (now) states.set(id, now);
+    return now;
+  };
   const pacer = createPacer(ACTION_SPACING_MS);
   const transfer = (action: TransferAction) =>
     pacer.run(async () => {
@@ -373,75 +415,107 @@ export async function stageAndEquip({
     return ids ? { ...result, vaulted: ids } : result;
   };
 
-  for (const action of actions) {
-    if (policy.allOrNothing && failed.size) break;
-    if (failed.has(action.itemId)) continue; // earlier hop failed
-    if (!started.has(action.itemId)) await checkpoint(shouldStop);
-    start(action.itemId);
-    // A hop onto the target can hit a full bucket (9 unequipped per slot). Vault a
-    // same-slot spare (see spareSource) and retry, until the spares run out. A spare
-    // Bungie won't move (e.g. it turned out to be untransferable) is skipped for the next
-    // one; a full vault (or any other error on the piece itself) ends the attempt. Hops
-    // into the vault never make room. The client's spares sit on the target, so a pull
-    // onto another character makes room from that character's live inventory alone.
-    const source = action.transferToVault
-      ? undefined
-      : spareSource(
-          action.characterId === characterId ? (spares?.[action.itemId] ?? []) : [],
-          (limit) => liveSpares(action.itemId, action.characterId, limit),
-          tried,
-        );
-    let failure: WriteFailure | undefined;
-    for (;;) {
-      try {
-        await transfer(action);
-        landings.set(action.itemId, spotFor(action.transferToVault
-          ? { kind: "vault" } : { kind: "character", characterId: action.characterId }));
-        failure = undefined;
-        break;
-      } catch (err) {
-        if (err instanceof BungieHttpError && err.status === 401) throw err;
-        if (ambiguous(err)) throw err;
-        failure = itemFailure(transferFailure(err, action.transferToVault));
-        if (!source || !isNoRoom(err)) break;
-      }
-      let madeRoom = false;
-      while (!madeRoom) {
-        const spare = await source.next();
-        if (!spare) break;
+  /** The hops to reach the target, from where an item is now; undefined with why when it can't go. */
+  const hopsFrom = (now: EquipItemState): TransferAction[] | string =>
+    transferBlockReason(now, characterId) ?? planTransfers([now], characterId);
+  const staged = (id: string) => {
+    if (mode !== "equip") return;
+    started.delete(id); // It starts again when it's equipped.
+    onProgress?.({ type: "item-staged", itemInstanceId: id });
+  };
+
+  const runHops = async (queue: TransferAction[]) => {
+    for (const a of queue) lastHop.set(a.itemId, a);
+    for (let i = 0; i < queue.length; i++) {
+      const action = queue[i];
+      if (policy.allOrNothing && failed.size) break;
+      if (failed.has(action.itemId)) continue; // earlier hop failed
+      if (!started.has(action.itemId)) await checkpoint(shouldStop);
+      start(action.itemId);
+      // A hop onto the target can hit a full bucket (9 unequipped per slot). Vault a
+      // same-slot spare (see spareSource) and retry, until the spares run out. A spare
+      // Bungie won't move (e.g. it turned out to be untransferable) is skipped for the next
+      // one; a full vault (or any other error on the piece itself) ends the attempt. Hops
+      // into the vault never make room. The client's spares sit on the target, so a pull
+      // onto another character makes room from that character's live inventory alone.
+      const source = action.transferToVault
+        ? undefined
+        : spareSource(
+            action.characterId === characterId ? (spares?.[action.itemId] ?? []) : [],
+            (limit) => liveSpares(action.itemId, action.characterId, limit),
+            tried,
+          );
+      let failure: WriteFailure | undefined;
+      let missing = false;
+      for (;;) {
         try {
-          await transfer({
-            itemId: spare.itemInstanceId,
-            itemReferenceHash: spare.itemHash,
-            transferToVault: true,
-            characterId: action.characterId,
-          });
-          madeRoom = true;
-          vaulted.set(action.itemId, [...(vaulted.get(action.itemId) ?? []), spare.itemInstanceId]);
+          await transfer(action);
+          landings.set(action.itemId, spotFor(action.transferToVault
+            ? { kind: "vault" } : { kind: "character", characterId: action.characterId }));
+          failure = undefined;
+          break;
         } catch (err) {
           if (err instanceof BungieHttpError && err.status === 401) throw err;
           if (ambiguous(err)) throw err;
-          failure = itemFailure(transferFailure(err, true));
-          if (isNoRoom(err)) {
-            source.close();
-          } else {
-            failure.message = `Couldn't make room: ${failure.message}`;
-            // A stale entry in the client's list; it mustn't use up the live ones.
-            if (err instanceof BungieHttpError && err.code === ITEM_NOT_FOUND) source.refund();
+          failure = itemFailure(transferFailure(err, action.transferToVault));
+          missing = err instanceof BungieHttpError && err.code === ITEM_NOT_FOUND;
+          if (!source || !isNoRoom(err)) break;
+        }
+        let madeRoom = false;
+        while (!madeRoom) {
+          const spare = await source.next();
+          if (!spare) break;
+          try {
+            await transfer({
+              itemId: spare.itemInstanceId,
+              itemReferenceHash: spare.itemHash,
+              transferToVault: true,
+              characterId: action.characterId,
+            });
+            madeRoom = true;
+            vaulted.set(action.itemId, [...(vaulted.get(action.itemId) ?? []), spare.itemInstanceId]);
+          } catch (err) {
+            if (err instanceof BungieHttpError && err.status === 401) throw err;
+            if (ambiguous(err)) throw err;
+            failure = itemFailure(transferFailure(err, true));
+            if (isNoRoom(err)) {
+              source.close();
+            } else {
+              failure.message = `Couldn't make room: ${failure.message}`;
+              // A stale entry in the client's list, or one that can't move after all; it
+              // mustn't use up the tries.
+              if (err instanceof BungieHttpError && (err.code === ITEM_NOT_FOUND || err.code === NOT_TRANSFERRABLE_CODE)) {
+                source.refund();
+              }
+            }
           }
         }
+        if (!madeRoom) break;
       }
-      if (!madeRoom) break;
+      const now = failure && missing ? await relocate(action.itemId) : undefined;
+      if (now) {
+        // Replace what's left of its route with one from where it is.
+        const hops = hopsFrom(now);
+        if (typeof hops === "string") {
+          failure = { message: hops };
+        } else {
+          for (let j = queue.length - 1; j > i; j--) if (queue[j].itemId === action.itemId) queue.splice(j, 1);
+          queue.splice(i + 1, 0, ...hops);
+          if (hops.length) lastHop.set(action.itemId, hops.at(-1)!);
+          else staged(action.itemId);
+          continue;
+        }
+      }
+      if (failure) {
+        if (action.pull) failure.message = pullMessage(failure.message);
+        failed.set(action.itemId, failure);
+        emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, ...failure }));
+      } else if (lastHop.get(action.itemId) === action) {
+        staged(action.itemId);
+      }
     }
-    if (failure) {
-      if (action.pull) failure.message = pullMessage(failure.message);
-      failed.set(action.itemId, failure);
-      emitResult(withVaulted({ itemInstanceId: action.itemId, ok: false, ...failure }));
-    } else if (mode === "equip" && lastHop.get(action.itemId) === action) {
-      started.delete(action.itemId); // It starts again when it's equipped.
-      onProgress?.({ type: "item-staged", itemInstanceId: action.itemId });
-    }
-  }
+  };
+  await runHops(actions);
 
   const stagedIds = items.map((i) => i.itemInstanceId).filter((id) => !failed.has(id));
   const results: ItemResult[] = [];
@@ -455,6 +529,8 @@ export async function stageAndEquip({
       emitResult(result);
     }
   } else if (stagedIds.length > 0) {
+    /** Equips Bungie couldn't find on the character, held back until `relocate` says where they went. */
+    const misplaced = new Map<string, ItemResult>();
     const collect = async (ids: string[]) => {
       if (ids.length === 0) return;
       await checkpoint(confirmStop ?? shouldStop);
@@ -493,6 +569,10 @@ export async function stageAndEquip({
           ok,
           ...(ok ? {} : { ...itemFailure(equipFailure(receiptError(r.equipStatus))), staged: true as const }),
         });
+        if (r.equipStatus === ITEM_NOT_FOUND && !policy.intent && !relocated.has(id)) {
+          misplaced.set(id, result);
+          continue;
+        }
         results.push(result);
         emitResult(result);
       }
@@ -526,6 +606,21 @@ export async function stageAndEquip({
     } else {
       await collect(left(second));
     }
+    // Bring each one over from where it is now, then equip them together.
+    const found: string[] = [];
+    for (const [id, result] of misplaced) {
+      const now = await relocate(id);
+      const hops = now && hopsFrom(now);
+      if (!hops || typeof hops === "string") {
+        const reported = typeof hops === "string" ? { ...result, message: hops } : result;
+        results.push(reported);
+        emitResult(reported);
+        continue;
+      }
+      await runHops(hops);
+      found.push(id);
+    }
+    await collect(found.filter((id) => !failed.has(id)));
   }
   for (const [itemInstanceId, failure] of failed) {
     const result = withVaulted({ itemInstanceId, ok: false, ...failure });
