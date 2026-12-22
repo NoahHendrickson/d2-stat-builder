@@ -256,7 +256,7 @@ function RunConfirmDialog({
             Updates overwrite in-game slots and save current weapons where unspecified. Gear may
             move through the vault. Your {className} equips the last available loadout.
             {room.some(step => step.replaces) &&
-              " Other characters will equip spare weapons so yours can transfer."}
+              " Other characters will equip spares so the gear they’re wearing can transfer."}
             {rotating && " Gear moves one slot at a time. Pieces from saved slots may stay in the vault."}
           </DialogDescription>
         </DialogHeader>
@@ -307,7 +307,7 @@ function RunConfirmDialog({
                 {room.map((move, i) => (
                   <div key={i} className="text-muted-foreground">
                     {move.beforeSlot !== undefined && `Before slot ${move.beforeSlot + 1} · `}
-                    {move.item.name}{rotating && ` (#${move.item.key.slice(-6)})`} → {move.to.kind === "vault" ? "Vault" : move.to.equipped ? "Equipped" : "Another character"}
+                    {move.item.name}{rotating && ` (#${move.item.key.slice(-6)})`} → {move.to.kind === "vault" ? "Vault" : move.replaces ? `Equipped in place of ${move.replaces.name}` : move.to.equipped ? "Equipped" : "Another character"}
                   </div>
                 ))}
               </details>

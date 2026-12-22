@@ -26,9 +26,9 @@ import type {
 import { resolveLoadout, type ResolvedLoadout } from "./resolve";
 import type { SavedLoadout, SavedLoadoutData } from "./types";
 import type { ApplyPlan } from "./apply-plan";
-import { stageWeapons } from "./set-staging";
+import { stageWornGear } from "./set-staging";
 import { compileLoadout } from "./compile-loadout";
-import { knownFor, withKnownSpots } from "./known-moves";
+import { knownFor, withKnownSpots, type KnownSpots } from "./known-moves";
 import { planFashionApply } from "./fashion-apply";
 import {
   NO_PROTECTED_PLUGS,
@@ -148,32 +148,25 @@ export async function applySavedLoadout({
   });
 
   let compiled = compile();
-  if (!compiled.problem && !policy.intent && compiled.equipWeapons.some(w => w.characterId && w.characterId !== character.id)) {
-    let stopped = false;
-    beginApplyProgress({
-      name: saved.loadout.name, action: "move", notes: [],
-      steps: [{ id: "weapons", name: "Moving weapons", status: "active" }],
-    }, async () => { stopped = true; });
-    const { error, spots } = await stageWeapons(compiled.equipWeapons, compiled.equipArmor, character.id, queryClient,
-      () => stopped).finally(dismissApplyProgress);
-    if (stopped) return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], cancelled: true, cancelRequested: true };
-    if (error) {
-      if (!snapshot) toast.error("Couldn't equip loadout", error);
-      return { plan: compiled.plan, equip: [], plugs: [], inPlace: [], verificationError: error };
-    }
-    if (spots?.size) {
-      const current = withKnownSpots({ pieces: owned, weapons: [...ownedWeapons], characters: [character] }, spots);
-      owned = current.pieces;
-      ownedWeapons = current.weapons ?? [];
-      resolved = resolveLoadout(saved.loadout, new Map(owned.map(p => [p.instanceId, p])), manifest,
-        new Map(ownedWeapons.map(w => [w.instanceId, w])));
-      compiled = compile();
-    }
+  let moveNotes: string[] = [];
+  const wanted = [...compiled.equipArmor, ...compiled.equipWeapons];
+  if (!compiled.problem && !policy.intent && wanted.some(i => i.characterId && i.characterId !== character.id)) {
+    const gathered = await gatherWornGear({ name: saved.loadout.name, wanted, characterId: character.id, queryClient, saving: !!snapshot });
+    const nothing = { plan: compiled.plan, equip: [], plugs: [], inPlace: [] };
+    if (gathered.kind === "stopped") return { ...nothing, cancelled: true, cancelRequested: true };
+    if (gathered.kind === "failed") return { ...nothing, verificationError: gathered.error };
+    moveNotes = gathered.notes;
+    const current = withKnownSpots({ pieces: owned, weapons: [...ownedWeapons], characters: [character] }, gathered.spots);
+    owned = current.pieces;
+    ownedWeapons = current.weapons ?? [];
+    resolved = resolveLoadout(saved.loadout, new Map(owned.map(p => [p.instanceId, p])), manifest,
+      new Map(ownedWeapons.map(w => [w.instanceId, w])));
+    compiled = compile();
   }
   const { equipArmor, equipWeapons, subclassItem, artifactPlan, items, plan, targets } = compiled;
-  const problem = compiled.problem ?? (policy.intent && equipWeapons.some(w => w.location === "equipped" && w.characterId !== character.id)
-    ? "A weapon is still equipped on another character. Check the set again." : undefined);
-  if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: problem };
+  const stuck = policy.intent && [...equipArmor, ...equipWeapons].find(i => i.location === "equipped" && i.characterId !== character.id);
+  const problem = compiled.problem ?? (stuck ? `${stuck.name} is still equipped on another character. Check the set again.` : undefined);
+  if (problem) return { plan, equip: [], plugs: [], inPlace: [], verificationError: [problem, ...moveNotes].join(". ") };
   if (stagedGear && (planTransfers(items, character.id).length ||
       [...equipArmor, ...equipWeapons].some(item => !stagedGear.includes(item.instanceId)))) {
     return { plan, equip: [], plugs: [], inPlace: [], verificationError: "Gear changed. Check the set again." };
@@ -247,7 +240,7 @@ export async function applySavedLoadout({
   const run = await streamApply({
     name: saved.loadout.name,
     steps,
-    skipped: plan.skipped,
+    notes: [...plan.skipped, ...moveNotes],
     characterId: character.id,
     items,
     targets,
@@ -279,6 +272,31 @@ export async function applySavedLoadout({
     toastOutcome(outcome, [...equipArmor, ...equipWeapons], character, pieceName, run.labelFor);
   }
   return outcome;
+}
+
+/**
+ * Bring over what other characters wear before an Equip or Save, under its own progress
+ * card. A stop or failure is reported here, with whatever had already changed; a failed
+ * save is left to the caller, which shows its outcome's error.
+ */
+async function gatherWornGear({ name, wanted, characterId, queryClient, saving }: {
+  name: string; wanted: readonly (ArmorPiece | LoadoutWeapon)[]; characterId: string; queryClient: QueryClient; saving: boolean;
+}): Promise<{ kind: "ready"; spots: KnownSpots; notes: string[] } | { kind: "stopped" } | { kind: "failed"; error: string }> {
+  let stopped = false;
+  beginApplyProgress({
+    name, action: "move", notes: [],
+    steps: [{ id: "gear", name: "Moving gear from another character", status: "active" }],
+  }, async () => { stopped = true; });
+  const { error, spots, notes } = await stageWornGear(wanted, characterId, queryClient, { needAll: saving, stop: () => stopped })
+    .finally(dismissApplyProgress);
+  if (stopped) {
+    if (notes.length) toast.info(`Stopped ${saving ? "saving" : "equipping"} ${name}`, notes.join(". "));
+    return { kind: "stopped" };
+  }
+  if (!error) return { kind: "ready", spots, notes };
+  const why = [error, ...notes].join(". ");
+  if (!saving) toast.error("Couldn't equip loadout", why);
+  return { kind: "failed", error: why };
 }
 
 /**
@@ -328,7 +346,7 @@ export async function applyOutfit({
   const run = await streamApply({
     name: outfit.loadout.name,
     steps: [],
-    skipped: fashion.skipped,
+    notes: fashion.skipped,
     characterId,
     items: [],
     targets: { items: fashion.targets, costs: {} },
@@ -369,7 +387,7 @@ interface StreamedApply {
 async function streamApply({
   name,
   steps,
-  skipped,
+  notes,
   characterId,
   items,
   targets,
@@ -385,7 +403,8 @@ async function streamApply({
 }: {
   name: string;
   steps: ApplyStep[];
-  skipped: string[];
+  /** Shown under the finished card: what was skipped, and what had to move. */
+  notes: string[];
   characterId: string;
   items: EquipItemState[];
   targets: ApplyTargets;
@@ -439,7 +458,7 @@ async function streamApply({
           planned: targets.items.length === 0,
           hasSnapshot: !!snapshot,
           steps,
-          notes: skipped,
+          notes,
         },
         requestCancel,
       )

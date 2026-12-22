@@ -75,7 +75,7 @@ interface Checked {
   kind: "checked";
   plans: SetSlotPlan[];
   staging: SetStaging;
-  resaveStaging?: SetStaging;
+  resave?: StagedPlans;
   forced: boolean;
   inGame: SlotsRead;
   startedAt: number;
@@ -104,9 +104,9 @@ export async function checkForRun(
     if (preview?.kind === "unsure") return withCheckDeadline(checkActivitySet(request, "update-unsure"));
     return withCheckDeadline(checkActivitySet(request, forceAll ? "resave" : "compare"));
   }
-  const check = forceAll ? { ...preview, forced: true, plans: forceApply(preview.plans) } : preview;
+  const check = forceAll ? { ...preview, forced: true, plans: preview.resave?.plans ?? forceApply(preview.plans) } : preview;
   // The inventory queue may have settled since the preview, even with no new gear job.
-  return { ...check, staging: planSetStaging(check.plans, set.characterId, request.queryClient, armory.weapons) };
+  return { ...check, ...stagePlans(check.plans, set.characterId, request.queryClient, armory.weapons) };
 }
 
 interface CheckRequest {
@@ -166,18 +166,38 @@ export async function checkActivitySet(
   if (fresh.inventory && read.mintedAt !== undefined) acceptedInventoryMint.set(set.characterId, read.mintedAt);
   const current = fresh.inventory && fresh.slots && revision === gearRevision();
   const forceAll = mode !== "compare" || !current;
-  const plans = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
-  const staging = planSetStaging(plans, set.characterId, queryClient, armory.weapons);
+  const slots = planSetSlots({ set, loadouts, inGame, armory, character, manifest, forceAll });
+  const { plans, staging } = stagePlans(slots, set.characterId, queryClient, armory.weapons);
   if (!current && mode !== "update-unsure") {
     // A stale read can warn about space, but can't settle the decision.
     return { kind: "unsure", reason: fresh.inventory ? "slots" : "inventory", ...input,
       room: staging.room, rotation: staging.rotation, left: staging.left };
   }
-  const resaveStaging = !forceAll && (staging.rotation || staging.left.length || staging.restoreWeapons?.length || staging.warning) &&
-    plans.some(p => p.kind === "exact" || p.kind === "relabel-only")
-    ? planSetStaging(forceApply(plans), set.characterId, queryClient, armory.weapons) : undefined;
-  return { kind: "checked", ...input, startedAt, revision, manifest, staging, resaveStaging, plans, forced: forceAll,
+  const resave = !forceAll && (plans !== slots || staging.rotation || staging.left.length || staging.restoreWeapons?.length || staging.warning) &&
+    slots.some(p => p.kind === "exact" || p.kind === "relabel-only")
+    ? stagePlans(forceApply(slots), set.characterId, queryClient, armory.weapons) : undefined;
+  return { kind: "checked", ...input, startedAt, revision, manifest, staging, resave, plans, forced: forceAll,
     profile: read, inventoryOffset: reads.inventoryOffset, character };
+}
+
+interface StagedPlans {
+  plans: SetSlotPlan[];
+  staging: SetStaging;
+}
+
+/** Stage the set's gear. What another character wears and can't swap out blocks only the slots that use it. */
+function stagePlans(
+  plans: SetSlotPlan[], characterId: string, queryClient: QueryClient, weapons: Armory["weapons"],
+): StagedPlans {
+  const staging = planSetStaging(plans, characterId, queryClient, weapons);
+  const left = new Set(staging.left.map(l => l.instanceId));
+  const rest = plans.map((plan): SetSlotPlan => {
+    const stuck = plan.kind === "blocked" ? undefined
+      : plan.gear.find(i => left.has(i.instanceId) && i.location === "equipped" && i.characterId !== characterId);
+    return stuck && plan.kind !== "blocked" ? { kind: "blocked", index: plan.index, name: plan.saved.loadout.name,
+      reason: `${stuck.name} is equipped on another character, and they can’t swap it out` } : plan;
+  });
+  return rest.some((plan, i) => plan !== plans[i]) ? stagePlans(rest, characterId, queryClient, weapons) : { plans, staging };
 }
 
 function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {
@@ -195,14 +215,15 @@ function moveSignature({ rotation, room, restoreWeapons }: Pick<SetStaging, "rot
 export function previewStillHolds(preview: SetCheck | undefined, check: Checked): boolean {
   if (!preview) return !check.staging.rotation;
   if (preview.kind === "error") return false;
-  const shown = preview.kind === "unsure" ? preview
-    : check.forced && preview.resaveStaging ? preview.resaveStaging : preview.staging;
-  if (moveSignature(check.staging) !== moveSignature(shown)) return false;
-  if (preview.kind === "unsure") return check.forced && preview.fingerprint === check.fingerprint;
+  if (preview.kind === "unsure") {
+    return moveSignature(check.staging) === moveSignature(preview) && check.forced && preview.fingerprint === check.fingerprint;
+  }
+  const shown = check.forced && preview.resave ? preview.resave : preview;
+  if (moveSignature(check.staging) !== moveSignature(shown.staging)) return false;
   if (preview.forced && !check.forced) return false;
   return check.plans.every(plan => {
     if (plan.kind === "blocked") return true;
-    const old = preview.plans.find(p => p.index === plan.index);
+    const old = shown.plans.find(p => p.index === plan.index);
     return old && old.kind !== "blocked" && (check.forced || work[plan.kind] <= work[old.kind])
       && JSON.stringify(old.saved) === JSON.stringify(plan.saved)
       && JSON.stringify(old.identifiers) === JSON.stringify(plan.identifiers);
@@ -242,7 +263,7 @@ export function setCheckView({ checking, again, result, failed }: SetCheckState,
     return { ...result, checkAgain: true, applyBlocker: result.left.map(describeLeft).join("\n") };
   }
   if (result.kind === "checked") {
-    if (forceAll && result.resaveStaging) result = { ...result, staging: result.resaveStaging };
+    if (forceAll && result.resave) result = { ...result, ...result.resave };
     const { left } = result.staging;
     if (left.length) return { ...result, checkAgain: true, applyBlocker: left.map(describeLeft).join("\n") };
     if (!result.plans.some(p => p.kind !== "blocked")) {

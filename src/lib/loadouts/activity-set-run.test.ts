@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { BUCKETS } from "../inventory/buckets";
 import type { ManagerInventory } from "../inventory/build";
+import { applySteps } from "../inventory/moves";
 import type { Armory } from "../armory/fetch";
 import { ARMOR_SLOTS } from "../armory/stats";
 import type { Manifest } from "../manifest/load";
@@ -535,6 +536,61 @@ describe("runActivitySet", () => {
       expect(toastMock.success).toHaveBeenCalledWith(expect.any(String), expect.stringContaining("Sent to vault: first"));
     });
 
+    test("worn armor nothing can replace blocks only its own slot", async () => {
+      const { args, moves, inventory } = crowded(["apply", "apply", "apply"]);
+      Object.assign(args.armory.pieces[2], { location: "equipped", characterId: "other" });
+      inventory.characters[0].inventory[BUCKETS.legs].splice(1);
+      inventory.characters.push({ ...inventory.characters[0], id: "other", inventory: {},
+        equipped: { [BUCKETS.legs]: inventory.vault[BUCKETS.legs][0] } });
+      inventory.vault = {};
+      const preview = await checkActivitySet(args);
+      if (preview.kind !== "checked") throw Error();
+      expect(setCheckView({ result: preview, checking: false, again: false, failed: false }).applyBlocker).toBeUndefined();
+      expect(preview.plans[2]).toMatchObject({ kind: "blocked", index: 2, reason: expect.stringMatching(/^final is equipped on another character/) });
+      applySavedLoadout.mockResolvedValue({ equip: [], plugs: [], snapshot: { ok: true } });
+      await runActivitySet({ ...args, preview });
+      expect(moves).not.toHaveBeenCalled();
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);
+    });
+
+    test("Re-save all can free a slot Apply skips, but only as previewed", async () => {
+      const { args, inventory } = crowded(["exact", "exact", "exact"]);
+      Object.assign(args.armory.pieces[2], { location: "equipped", characterId: "other" });
+      const [final] = inventory.vault[BUCKETS.legs];
+      inventory.characters.push({ ...inventory.characters[0], id: "other", equipped: { [BUCKETS.legs]: final },
+        inventory: { [BUCKETS.legs]: [{ ...final, key: "spare", instanceId: "spare" }] } });
+      inventory.vault = {};
+      inventory.vaultCount = 0;
+      const preview = await checkActivitySet(args);
+      if (preview.kind !== "checked") throw Error();
+      expect(preview.plans.map(p => p.kind)).toEqual(["exact", "exact", "blocked"]);
+      expect(preview.resave?.plans.map(p => p.kind)).toEqual(["apply", "apply", "apply"]);
+      const forced = { ...preview, ...preview.resave!, forced: true };
+      expect(previewStillHolds(preview, forced)).toBe(true);
+      expect(previewStillHolds({ ...preview, resave: { ...preview.resave!, plans: preview.plans } }, forced)).toBe(false);
+      await runActivitySet({ ...args, preview, forceAll: true });
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1, 2]);
+    });
+
+    test("frees worn armor with a locked spare from the vault, just before the slot that needs it", async () => {
+      const { args, moves, inventory } = crowded();
+      const legs = { ...inventory.characters[0].equipped[BUCKETS.legs], locked: true };
+      inventory.characters.push({ ...inventory.characters[0], id: "other", inventory: {},
+        equipped: { [BUCKETS.legs]: inventory.vault[BUCKETS.legs][0] } });
+      inventory.vault[BUCKETS.legs] = [{ ...legs, key: "spare", instanceId: "spare", name: "spare" }];
+      moves.mockImplementation(async steps => {
+        const before = manager.peekInventory(args.queryClient)!;
+        vi.mocked(manager.peekInventory).mockReturnValue({ ...before, inventory: applySteps(before.inventory, steps) });
+        return { ok: true };
+      });
+      await runActivitySet({ ...args, preview: await checkActivitySet(args) });
+      const sent = moves.mock.calls.map(([[{ item, to }]]) => [item.key, to.kind === "vault" ? "vault" : to.characterId, "equipped" in to && !!to.equipped]);
+      expect(sent).toHaveLength(4);
+      expect(sent).toEqual(expect.arrayContaining([["first", "vault", false]]));
+      expect(sent.filter(([key]) => key !== "first")).toEqual([["spare", "other", false], ["spare", "other", true], ["final", CHAR, false]]);
+      expect(equipInGameSlot).toHaveBeenCalledWith(CHAR, 2);
+    });
+
     test.each([{ snapshot: { ok: false, error: "failed" } }, { cancelled: true }, { unknown: true }, {}])(
       "stops before any release after an unconfirmed save %j", async result => {
         const { args, moves } = crowded();
@@ -576,7 +632,7 @@ describe("runActivitySet", () => {
       const state = { result, checking: false, again: false, failed: false };
       expect(setCheckView(state).applyBlocker).toContain("Slot 3");
       expect(setCheckView(state, true).applyBlocker).toBeUndefined();
-      const staging = result.resaveStaging!;
+      const staging = result.resave!.staging;
       expect(staging.room[0].beforeSlot).toBe(2);
       expect(previewStillHolds(result, { ...result, forced: true, staging: {
         ...staging, rotation: staging.rotation!.slice(1),
