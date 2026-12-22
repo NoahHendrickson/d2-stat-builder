@@ -12,6 +12,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-21",
+    changes: [
+      "An activity set saves every slot it can when one item can't be moved, instead of stopping.",
+      "Equip and Save in-game make room in a full vault and find gear you moved since the page loaded.",
+    ],
+  },
+  {
     date: "2026-12-20",
     changes: [
       "Loadouts, activity sets and Move gear can pull any weapon or armor another character is wearing.",
