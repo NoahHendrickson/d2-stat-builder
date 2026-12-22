@@ -121,7 +121,10 @@ function planForApply(
  * the client's; the server does the rest.
  */
 function clientMoves(plan: GearMovePlan, inventory: ManagerInventory, characterId: string): GearMovePlan["moves"] {
-  const deposits = plan.moves.flatMap(m => m.steps).filter(step => step.to.kind === "vault").length;
+  const steps = plan.moves.flatMap(m => m.steps);
+  // A move between characters is one step, but it passes through the vault.
+  const crosses = steps.some(({ place, to }) => to.kind === "character" && "characterId" in place && place.characterId !== to.characterId);
+  const deposits = steps.filter(step => step.to.kind === "vault").length + (crosses ? 1 : 0);
   const tight = deposits > (inventory.vaultCapacity ?? Infinity) - inventory.vaultCount;
   const last = plan.moves.findLastIndex(({ item, steps }) => steps.some(step => step.replaces ||
     (tight && step.to.kind === "vault") ||
