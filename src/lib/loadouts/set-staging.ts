@@ -69,11 +69,18 @@ export function planSetStaging(
   if (!account) return { reserved, room: [], moves: [],
     left: [{ reason: "Refresh your inventory before moving gear" }] };
   const { inventory, context } = account;
-  const plan = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true });
+  let plan = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true });
   if (plan.left.length) {
     const rotation = planRotation(plans, inventory, characterId, weapons, context);
-    if (rotation.left.length && restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
-    return { ...rotation, membershipId: account.membershipId };
+    if (!rotation.left.length) return { ...rotation, membershipId: account.membershipId };
+    // Saving slots in turn keeps locked gear where it is. When that can't work either,
+    // a locked item may leave a full slot (it stays locked).
+    const unlocking = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true, moveLocked: true });
+    if (unlocking.left.length) {
+      if (restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
+      return { ...rotation, membershipId: account.membershipId };
+    }
+    plan = unlocking;
   }
   const room = roomMoves(plan.moves);
   return { ...plan, reserved, restoreWeapons, room, membershipId: account.membershipId };
@@ -129,12 +136,20 @@ export async function stageWornGear(
     notes: [result.error, ...leftNotes(plan.left, inventory), ...roomMade] };
 }
 
+/**
+ * Run the staging moves, or one rotation slot's. A failed move stops the run, unless
+ * `keepGoing` (never with a slot): then it lands in `stuck`, with why, and the next move
+ * goes ahead. Only a move Bungie would refuse again (`blocked`) or a lost sign-in stops it.
+ */
 export async function stageSet(
   plan: Pick<SetStaging, "moves" | "reserved" | "membershipId">,
   queryClient: QueryClient, stop: () => boolean, slot?: RotationSlot, receipts?: KnownSpots,
-): Promise<{ spots: Map<string, GearSpot>; done: MoveStep[]; error?: string; reauth?: boolean }> {
+  { keepGoing = false }: { keepGoing?: boolean } = {},
+): Promise<{ spots: Map<string, GearSpot>; done: MoveStep[]; error?: string; reauth?: boolean; stuck: Map<string, string> }> {
   const spots = new Map<string, GearSpot>();
   const done: MoveStep[] = [];
+  const stuck = new Map<string, string>();
+  const skip = !slot && keepGoing;
   for (const op of slot ? [] : moveOps.get()) {
     if (op.status !== "done" || !plan.reserved.includes(op.itemKey)) continue;
     spots.set(op.itemKey, spotFor(op.to));
@@ -153,26 +168,38 @@ export async function stageSet(
       if (!live || account?.membershipId !== plan.membershipId || lockedSince(item, live.item) ||
           (!equips(to) && live.item.transferStatus & NOT_TRANSFERRABLE) ||
           !source || !expected || source.location !== expected.location || source.characterId !== expected.characterId) {
-        return { spots, done, error: `Check the set again before moving ${item.name}` };
+        return { spots, done, stuck, error: `Check the set again before moving ${item.name}` };
       }
       sources.set(item.key, spotFor(to));
     }
   }
   // Check each displacement immediately before sending it, including after vault relief.
   const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
-  for (const steps of batches) {
-    if (stop()) return { spots, done, error: "Stopped while moving gear" };
+  for (const [n, steps] of batches.entries()) {
+    if (stop()) return { spots, done, stuck, error: "Stopped while moving gear" };
+    // Without a slot, each batch is one requested item's move.
+    const wanted = plan.moves[n]?.item.key;
     const error = checkDisplacements(steps, queryClient, plan.membershipId, room);
-    if (error) return { spots, done, error };
+    if (error && skip && wanted) {
+      stuck.set(wanted, error);
+      continue;
+    }
+    if (error) return { spots, done, stuck, error };
     const result = await requestMoves(steps, { queryClient, membershipId: plan.membershipId }, { notify: false });
     const ran = steps.slice(0, result.ok ? steps.length : result.done);
     done.push(...ran);
     for (const { item, to } of ran) if (item.instanceId) spots.set(item.instanceId, spotFor(to));
-    // A partial hop is journalled by move-queue. Later moves depend on it,
-    // so stop the run and let the next check reconcile the queue with the profile.
-    if (!result.ok) return { spots, done, reauth: result.reauth, error: `${result.title} — ${result.message}` };
+    if (result.ok) continue;
+    // A partial hop is journalled by move-queue, and the plan's later moves were checked
+    // against the inventory as if this one went. Each is checked again before it's sent.
+    if (skip && wanted && !result.reauth && !result.blocked) {
+      stuck.set(wanted, result.message);
+      continue;
+    }
+    // Otherwise stop the run and let the next check reconcile the queue with the profile.
+    return { spots, done, stuck, reauth: result.reauth, error: `${result.title} — ${result.message}` };
   }
-  return { spots, done };
+  return { spots, done, stuck };
 }
 
 /** Equipping an item where it is: the one step that doesn't need it to be transferable. */

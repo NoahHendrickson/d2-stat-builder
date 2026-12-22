@@ -34,7 +34,7 @@ import {
   type KnownSpots,
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
-import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
+import { blockSlotsUsing, checkForRun, previewStillHolds, type SetCheck } from "./set-check";
 import { describeLeft } from "./gear-move-plan";
 import { stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
@@ -196,7 +196,8 @@ async function run(
     return false;
   }
   if (state.ended) return false;
-  const { plans, character: initialCharacter, staging } = check;
+  const { character: initialCharacter, staging } = check;
+  let { plans } = check;
   const { reserved, rotation } = staging;
   if (staging.left.length) {
     toast.warning("Stopped before saving slots", staging.left.map(describeLeft).join(". "));
@@ -206,7 +207,7 @@ async function run(
   if (staging.moves.length) update({ phase: "Moving gear and making room…" });
   const stageStart = Date.now();
   const stage = async (slot?: RotationSlot, receipts?: KnownSpots) => {
-    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts);
+    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts, { keepGoing: true });
     if (!result.error || result.reauth || state.ended || !staging.restoreWeapons?.length) return result;
     // Never continue across a missing dependency. Only optional final weapons may be left.
     const missing = (slot ?? staging).moves.map(m => m.item.key).filter(id => result.spots.get(id)?.characterId !== set.characterId);
@@ -222,6 +223,20 @@ async function run(
     toast.warning("Stopped before saving slots", staged.error);
     void refreshArmory();
     return false;
+  }
+  if (staged.stuck.size) {
+    // What couldn't come over blocks only the slots that use it. An optional final weapon
+    // is left out instead.
+    const used = (id: string) => plans.some(p => p.kind !== "blocked" && p.gear.some(i => i.instanceId === id));
+    const optional = [...staged.stuck].filter(([id]) => !used(id) && staging.restoreWeapons?.some(w => w.id === id));
+    if (optional.length) {
+      staging.restoreWeapons = staging.restoreWeapons?.filter(w => !optional.some(([id]) => id === w.id));
+      staging.warning = `Couldn't move optional weapons for the final slot. ${optional.map(([, why]) => why).join(". ")}`;
+    }
+    const last = plans.findLast(p => p.kind !== "blocked");
+    plans = check.plans = blockSlotsUsing(plans, staged.stuck);
+    // The inherited weapons belong to the old final slot.
+    if (plans.findLast(p => p.kind !== "blocked") !== last) staging.restoreWeapons = [];
   }
   let known: KnownSpots = staged.spots;
   const worn = () => [...known].flatMap(([id, spot]) => spot.location === "equipped" && spot.characterId === set.characterId ? [id] : []);

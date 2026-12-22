@@ -185,19 +185,43 @@ interface StagedPlans {
   staging: SetStaging;
 }
 
-/** Stage the set's gear. What another character wears and can't swap out blocks only the slots that use it. */
-function stagePlans(
+/**
+ * Stage the set's gear. An item that can't be brought over, or that `stuck` names with
+ * why, blocks only the slots that use it, and the rest are staged again.
+ */
+export function stagePlans(
   plans: SetSlotPlan[], characterId: string, queryClient: QueryClient, weapons: Armory["weapons"],
+  stuck: ReadonlyMap<string, string> = new Map(),
 ): StagedPlans {
   const staging = planSetStaging(plans, characterId, queryClient, weapons);
-  const left = new Set(staging.left.map(l => l.instanceId));
+  // A rotation names the slot it was planning; the blocked slot says that already.
+  const left = new Map([...stuck, ...staging.left.flatMap(({ instanceId, reason }) =>
+    instanceId ? [[instanceId, reason.replace(/^Slot \d+ — /, "")] as const] : [])]);
+  const rest = blockSlotsUsing(plans, left, (item, reason) =>
+    item.location === "equipped" && item.characterId !== characterId && !stuck.has(item.instanceId)
+      ? `${item.name} is equipped on another character, and they can’t swap it out` : undefined);
+  return rest !== plans ? stagePlans(rest, characterId, queryClient, weapons, stuck) : { plans, staging };
+}
+
+type SlotGear = Exclude<SetSlotPlan, { kind: "blocked" }>["gear"][number];
+
+/**
+ * Block each runnable slot that uses an item in `reasons`, saying "name — why" unless
+ * `describe` words it. The same array when nothing changes.
+ */
+export function blockSlotsUsing(
+  plans: SetSlotPlan[], reasons: ReadonlyMap<string, string>,
+  describe: (item: SlotGear, reason: string) => string | undefined = () => undefined,
+): SetSlotPlan[] {
   const rest = plans.map((plan): SetSlotPlan => {
-    const stuck = plan.kind === "blocked" ? undefined
-      : plan.gear.find(i => left.has(i.instanceId) && i.location === "equipped" && i.characterId !== characterId);
-    return stuck && plan.kind !== "blocked" ? { kind: "blocked", index: plan.index, name: plan.saved.loadout.name,
-      reason: `${stuck.name} is equipped on another character, and they can’t swap it out` } : plan;
+    if (plan.kind === "blocked") return plan;
+    const item = plan.gear.find(i => reasons.has(i.instanceId));
+    if (!item) return plan;
+    const why = reasons.get(item.instanceId)!;
+    const reason = describe(item, why) ?? describeLeft({ name: item.name, reason: why });
+    return { kind: "blocked", index: plan.index, name: plan.saved.loadout.name, reason };
   });
-  return rest.some((plan, i) => plan !== plans[i]) ? stagePlans(rest, characterId, queryClient, weapons) : { plans, staging };
+  return rest.some((plan, i) => plan !== plans[i]) ? rest : plans;
 }
 
 function forceApply(plans: SetSlotPlan[]): SetSlotPlan[] {

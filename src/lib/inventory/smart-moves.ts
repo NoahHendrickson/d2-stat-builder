@@ -197,8 +197,10 @@ export function planSmartMove(
     if (candidates.length === 0) {
       throw new PlanError(`No room on your ${characterName(c)} and nothing there can be moved out`);
     }
+    // Unlocked spares go first, then locked ones (they stay locked), then finished set pieces.
     const ordinary = candidates.filter(i => !ctx.finished?.has(i.key));
-    const evict = (ordinary.length ? ordinary : candidates).reduce((a, b) => (keepScore(b, c, ctx) < keepScore(a, c, ctx) ? b : a));
+    const pool = [ordinary.filter(i => !i.locked), ordinary, candidates].find(list => list.length)!;
+    const evict = pool.reduce((a, b) => (keepScore(b, c, ctx) < keepScore(a, c, ctx) ? b : a));
     makeVaultSpace(1, [{ characterId: c.id, bucket }]);
     push({ item: evict, place: where(evict), to: { kind: "vault" } });
   };

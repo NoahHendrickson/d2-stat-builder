@@ -59,24 +59,29 @@ export function roomMoves(moves: readonly PlannedMove[]): MoveStep[] {
  * there are skipped. A full slot sends its least wanted item to the vault, but never one of
  * `gear`. One another character wears is freed by equipping something else there, never
  * one of `gear` or `needs` (what the whole loadout or set uses, when that's more). Only
- * Apply can equip a set item to make room on the target character.
+ * Apply can equip a set item to make room on the target character. Apply leaves carried
+ * locked items alone, unless `moveLocked`: then they leave a full slot when nothing else can.
  */
 export function planGearMoves(
   inventory: ManagerInventory,
   gear: readonly WantedGear[],
   characterId: string,
   ctx: Pick<SmartContext, "annotations" | "recent" | "pinned" | "finished">,
-  { applying = false, needs = [] }: { applying?: boolean; needs?: Iterable<string> } = {},
+  { applying = false, needs = [], moveLocked = false }: { applying?: boolean; needs?: Iterable<string>; moveLocked?: boolean } = {},
 ): GearMovePlan {
   const target = inventory.characters.find((c) => c.id === characterId);
   if (!target) return { moves: [], left: gear.map(({ instanceId, name }) => ({ instanceId, name, reason: "Their character is gone" })) };
   const setIds = new Set(gear.flatMap((g) => g.instanceId ?? []));
   const protectedIds = new Set([...setIds, ...(ctx.pinned ?? [])]);
+  const lockedIds = new Set<string>();
   if (applying) {
     for (const c of inventory.characters) {
-      for (const items of Object.values(c.inventory)) for (const i of items) if (i.locked) protectedIds.add(i.key);
+      for (const items of Object.values(c.inventory)) {
+        for (const i of items) if (i.locked && !protectedIds.has(i.key)) lockedIds.add(i.key);
+      }
     }
   }
+  for (const id of lockedIds) protectedIds.add(id);
   const left: GearLeft[] = [];
   const queue: InventoryItem[] = [];
   for (const { instanceId, name } of gear) {
@@ -117,7 +122,8 @@ export function planGearMoves(
     const slot = owner.inventory[item.bucketHash] ?? [];
     const crowdedOut = slot.length >= CHARACTER_SLOTS && slot.every(i => protectedIds.has(i.key));
     const retry = planOne(plan.after, item, characterId, context) ??
-      (applying && crowdedOut ? freePocket(plan.after, owner, slot, setIds, item, context) : undefined);
+      (applying && crowdedOut ? freePocket(plan.after, owner, slot, setIds, item, context) : undefined) ??
+      (moveLocked && lockedIds.size ? planOne(plan.after, item, characterId, { ...context, pinned: unlocked(protectedIds, lockedIds) }) : undefined);
     if (retry) {
       plan.moves.push(retry.move);
       plan.after = retry.after;
@@ -126,6 +132,11 @@ export function planGearMoves(
     }
   }
   return { moves: plan.moves, left };
+}
+
+/** `ids` without the locked items Apply protects. */
+function unlocked(ids: ReadonlySet<string>, locked: ReadonlySet<string>): Set<string> {
+  return new Set([...ids].filter(id => !locked.has(id)));
 }
 
 /** `item`'s move onto `characterId` and the inventory after it, when it can go. */

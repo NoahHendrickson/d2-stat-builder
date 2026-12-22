@@ -73,8 +73,15 @@ test("a throttled call waits and retries", async () => {
 test("persistent throttling gives up with a clear message", async () => {
   transferItem.mockRejectedValue(bungieError(37, 1));
   const result = await run({ ...acrossCharacters, to: { kind: "vault" } });
-  expect(result).toMatchObject({ ok: false, landed: null });
+  expect(result).toMatchObject({ ok: false, landed: null, blocked: true });
   expect(transferItem).toHaveBeenCalledTimes(3);
+});
+
+test("a refusal the next move would also get is marked blocked; an ordinary one isn't", async () => {
+  transferItem.mockRejectedValueOnce(bungieError(1671));
+  expect(await run({ ...acrossCharacters, to: { kind: "vault" } })).toMatchObject({ ok: false, blocked: true });
+  transferItem.mockRejectedValueOnce(bungieError(1660));
+  expect(await run({ ...acrossCharacters, to: { kind: "vault" } })).not.toHaveProperty("blocked");
 });
 
 test("a 401 is re-thrown for the route to clear the session", async () => {

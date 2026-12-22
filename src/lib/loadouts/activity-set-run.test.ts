@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { NOT_TRANSFERRABLE } from "../bungie/item-state";
 import { BUCKETS } from "../inventory/buckets";
 import type { ManagerInventory } from "../inventory/build";
 import { applySteps } from "../inventory/moves";
@@ -491,7 +492,8 @@ describe("runActivitySet", () => {
   describe("vault rotation", () => {
     afterEach(() => { vi.restoreAllMocks(); });
 
-    function crowded(kinds: SlotMatchKind[] = ["apply", "apply", "exact"]) {
+    /** Eight fillers crowd the legs slot: locked ones leave only when rotating can't help, stuck ones never. */
+    function crowded(kinds: SlotMatchKind[] = ["apply", "apply", "exact"], fillers: "locked" | "stuck" = "locked") {
       const pieces = ["first", "next", "final"].map((instanceId, i) => ({
         ...lagging.pieces[0], instanceId, name: instanceId, characterId: i < 2 ? CHAR : undefined,
         location: (["equipped", "inventory", "vault"] as const)[i],
@@ -505,8 +507,9 @@ describe("runActivitySet", () => {
         plan.compiled.equipArmor = [pieces[i]];
       });
       planSetSlots.mockReturnValue(plans);
-      const item = (key: string, locked = false) => ({
-        key, instanceId: key, name: key, locked, bucketHash: BUCKETS.legs, classType: 0, tierType: 5, transferStatus: 0,
+      const item = (key: string, filler = false) => ({
+        key, instanceId: key, name: key, locked: filler && fillers === "locked", bucketHash: BUCKETS.legs, classType: 0,
+        tierType: 5, transferStatus: filler && fillers === "stuck" ? NOT_TRANSFERRABLE : 0,
       });
       const first = item("first");
       const inventory = {
@@ -553,8 +556,24 @@ describe("runActivitySet", () => {
       expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);
     });
 
+    test.each([false, true])("a move that fails stops the set only when Bungie would refuse the next (blocked %s)", async blocked => {
+      const { args, moves, inventory } = crowded(["apply", "apply", "apply"]);
+      inventory.characters[0].inventory[BUCKETS.legs].splice(1);
+      moves.mockResolvedValue({ ok: false, title: "Couldn't move final", message: "Bungie said no", done: 0, ...(blocked ? { blocked } : {}) });
+      applySavedLoadout.mockResolvedValue({ equip: [], plugs: [], snapshot: { ok: true } });
+      await runActivitySet({ ...args, preview: await checkActivitySet(args) });
+      expect(moves).toHaveBeenCalledTimes(1);
+      if (blocked) {
+        expect(applySavedLoadout).not.toHaveBeenCalled();
+        expect(toastMock.warning).toHaveBeenCalledWith("Stopped before saving slots", expect.stringContaining("Bungie said no"));
+        return;
+      }
+      expect(applySavedLoadout.mock.calls.map(([r]) => r.snapshot.loadoutIndex)).toEqual([0, 1]);
+      expect(toastMock.warning).toHaveBeenCalledWith(expect.stringContaining("2 of 3"), expect.stringContaining("Slot 3: final — Bungie said no"));
+    });
+
     test("Re-save all can free a slot Apply skips, but only as previewed", async () => {
-      const { args, inventory } = crowded(["exact", "exact", "exact"]);
+      const { args, inventory } = crowded(["exact", "exact", "exact"], "stuck");
       Object.assign(args.armory.pieces[2], { location: "equipped", characterId: "other" });
       const [final] = inventory.vault[BUCKETS.legs];
       inventory.characters.push({ ...inventory.characters[0], id: "other", equipped: { [BUCKETS.legs]: final },
@@ -626,11 +645,12 @@ describe("runActivitySet", () => {
     });
 
     test("Re-save all previews a different plan and rejects a changed schedule", async () => {
-      const { args, moves } = crowded(["exact", "exact", "exact"]);
+      const { args, moves } = crowded(["exact", "exact", "exact"], "stuck");
       const result = await checkActivitySet(args);
       if (result.kind !== "checked") throw Error();
       const state = { result, checking: false, again: false, failed: false };
-      expect(setCheckView(state).applyBlocker).toContain("Slot 3");
+      expect(result.plans[2]).toMatchObject({ kind: "blocked", reason: expect.stringMatching(/^final — No room/) });
+      expect(setCheckView(state).applyBlocker).toBeUndefined();
       expect(setCheckView(state, true).applyBlocker).toBeUndefined();
       const staging = result.resave!.staging;
       expect(staging.room[0].beforeSlot).toBe(2);
