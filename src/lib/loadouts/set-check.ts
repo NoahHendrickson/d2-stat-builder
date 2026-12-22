@@ -197,7 +197,7 @@ export function stagePlans(
   // A rotation names the slot it was planning; the blocked slot says that already.
   const left = new Map([...stuck, ...staging.left.flatMap(({ instanceId, reason }) =>
     instanceId ? [[instanceId, reason.replace(/^Slot \d+ — /, "")] as const] : [])]);
-  const rest = blockSlotsUsing(plans, left, (item, reason) =>
+  const rest = blockSlotsUsing(plans, left, item =>
     item.location === "equipped" && item.characterId !== characterId && !stuck.has(item.instanceId)
       ? `${item.name} is equipped on another character, and they can’t swap it out` : undefined);
   return rest !== plans ? stagePlans(rest, characterId, queryClient, weapons, stuck) : { plans, staging };
