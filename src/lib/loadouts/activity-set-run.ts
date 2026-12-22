@@ -34,9 +34,9 @@ import {
   type KnownSpots,
 } from "./known-moves";
 import { resolveLoadout } from "./resolve";
-import { checkForRun, previewStillHolds, type SetCheck } from "./set-check";
+import { applyStuck, checkForRun, isOptionalWeapon, previewStillHolds, type SetCheck } from "./set-check";
 import { describeLeft } from "./gear-move-plan";
-import { stageSet, type RotationSlot } from "./set-staging";
+import { stageRotationSlot, stageSet, type RotationSlot } from "./set-staging";
 import { safeWholeSlot, verifySet, wearing } from "./set-verification";
 import { offCharacterItem, type SetSlotPlan } from "./slot-match";
 import { initialSlotState, orderSlots, reorderPolicy } from "./slot-order";
@@ -196,7 +196,9 @@ async function run(
     return false;
   }
   if (state.ended) return false;
-  const { plans, character: initialCharacter, staging } = check;
+  const { character: initialCharacter } = check;
+  // Settling stuck gear replaces these; `check` keeps what was previewed.
+  let { plans, staging } = check;
   const { reserved, rotation } = staging;
   if (staging.left.length) {
     toast.warning("Stopped before saving slots", staging.left.map(describeLeft).join(". "));
@@ -205,18 +207,19 @@ async function run(
   }
   if (staging.moves.length) update({ phase: "Moving gear and making room…" });
   const stageStart = Date.now();
-  const stage = async (slot?: RotationSlot, receipts?: KnownSpots) => {
-    const result = await stageSet(staging, queryClient, () => !!state.ended, slot, receipts);
+  const stopped = () => !!state.ended;
+  // A move that fails is `stuck`; only a refusal of everything is an error.
+  const staged = await stageSet(staging, queryClient, stopped, { keepGoing: true });
+  const stageRotation = async (slot: RotationSlot, receipts?: KnownSpots) => {
+    const result = await stageRotationSlot(staging, slot, queryClient, stopped, receipts);
     if (!result.error || result.reauth || state.ended || !staging.restoreWeapons?.length) return result;
     // Never continue across a missing dependency. Only optional final weapons may be left.
-    const missing = (slot ?? staging).moves.map(m => m.item.key).filter(id => result.spots.get(id)?.characterId !== set.characterId);
-    if (!missing.length || missing.some(id => !staging.restoreWeapons?.some(w => w.id === id) ||
-        plans.some(p => p.kind !== "blocked" && p.gear.some(i => i.instanceId === id)))) return result;
-    staging.restoreWeapons = staging.restoreWeapons.filter(w => !missing.includes(w.id));
-    staging.warning = `Couldn't move optional weapons for the final slot. ${result.error}`;
+    const missing = slot.moves.map(m => m.item.key).filter(id => result.spots.get(id)?.characterId !== set.characterId);
+    if (!missing.length || !missing.every(id => isOptionalWeapon({ plans, staging }, id))) return result;
+    const why = new Map(missing.map(id => [id, result.error!]));
+    ({ staging } = applyStuck({ plans, staging }, why, current.weapons ?? [], set.characterId));
     return { ...result, error: undefined };
   };
-  const staged = await stage();
   timing.stageMs = Date.now() - stageStart;
   if (staged.error) {
     toast.warning("Stopped before saving slots", staged.error);
@@ -228,6 +231,8 @@ async function run(
   if (staging.moves.length) state.equippedAt = Date.now();
   let baseArmory = check.profile.data;
   let current = withKnownSpots(baseArmory, known);
+  // What couldn't come over blocks only the slots that use it.
+  if (staged.stuck.size) ({ plans, staging } = applyStuck({ plans, staging }, staged.stuck, current.weapons ?? [], set.characterId));
 
   const rotationFor = (index: number) => rotation?.find(s => s.index === index);
   const vaulted = new Map<string, string>();
@@ -249,7 +254,7 @@ async function run(
       if (!mintedAfterWrite(read.mintedAt, state.equippedAt, check.inventoryOffset, 1)) receipts = known;
     }
     const rotationStart = Date.now();
-    const result = await stage(slot, receipts)
+    const result = await stageRotation(slot, receipts)
       .finally(() => { timing.stageMs += Date.now() - rotationStart; });
     for (const { item, to } of room) {
       if (to.kind === "vault" && result.spots.get(item.key)?.location === "vault") vaulted.set(item.key, item.name);
@@ -480,7 +485,7 @@ async function run(
       }
     }
     const result = await finishSet({
-      state, timing, last: lastRunnable, check, current, slots, manifest, queryClient, refreshArmory, update,
+      state, timing, last: lastRunnable, check: { ...check, plans, staging }, current, slots, manifest, queryClient, refreshArmory, update,
       attemptedWrite, started, actionGap, policy: setSlotPolicy(finalStage?.gearIds ?? reserved, worn()), knownSockets,
       stagedGear: finalStage?.gearIds,
     });

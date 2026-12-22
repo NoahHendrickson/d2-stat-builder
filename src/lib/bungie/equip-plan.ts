@@ -1,4 +1,11 @@
-import { ITEM_STATE_LOCKED, NOT_TRANSFERRABLE } from "./item-state";
+import type { DestinyItemResponse } from "bungie-api-ts/destiny2";
+import {
+  ITEM_LOCATION_INVENTORY,
+  ITEM_LOCATION_POSTMASTER,
+  ITEM_LOCATION_VAULT,
+  ITEM_STATE_LOCKED,
+  NOT_TRANSFERRABLE,
+} from "./item-state";
 import type { ArmorLocation } from "@/lib/armory/normalize";
 import { ARMOR_SLOTS, SLOT_BUCKETS, type ArmorSlot } from "@/lib/armory/stats";
 import { WEAPON_SLOTS, WEAPON_SLOT_BUCKETS, type WeaponSlot } from "@/lib/armory/weapons";
@@ -77,6 +84,24 @@ export function planTransfers(
     actions.push({ ...base, transferToVault: false, characterId: targetCharacterId });
   }
   return actions;
+}
+
+/**
+ * Where a GetItem answer (ItemInstances + ItemCommonData) says an item is now, as the
+ * state `before` would have been; undefined when it doesn't say.
+ */
+export function stateFromItem(
+  response: DestinyItemResponse | undefined,
+  before: EquipItemState,
+): EquipItemState | undefined {
+  const owner = response?.characterId;
+  const location = response?.item?.data?.location;
+  if (location === ITEM_LOCATION_VAULT) return { ...before, location: "vault", characterId: undefined, postmaster: false };
+  if (!owner) return undefined;
+  if (location === ITEM_LOCATION_POSTMASTER) return { ...before, location: "inventory", characterId: owner, postmaster: true };
+  if (location !== ITEM_LOCATION_INVENTORY) return undefined;
+  const equipped = response?.instance?.data?.isEquipped;
+  return { ...before, location: equipped ? "equipped" : "inventory", characterId: owner, postmaster: false };
 }
 
 /**

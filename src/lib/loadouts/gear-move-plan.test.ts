@@ -5,7 +5,7 @@ import type { SetSlotPlan } from "./slot-match";
 import { TIER_EXOTIC } from "../armory/stats";
 import { BUCKETS } from "../inventory/buckets";
 import type { InventoryItem, ManagerCharacter, ManagerInventory } from "../inventory/build";
-import { leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
+import { describeLeft, leftNotes, planGearMoves, roomMoves, roomNotes, wantedGear } from "./gear-move-plan";
 
 const gun = (key: string, extra: Partial<InventoryItem> = {}): InventoryItem => ({
   key,
@@ -270,6 +270,36 @@ describe("planGearMoves", () => {
     expect(result.left).toMatchObject([{ name: "last", reason: expect.stringContaining("Locked gear") }]);
   });
 
+  test("Move gear sends an unlocked spare to the vault before a locked one it wants less", () => {
+    const carried = [gun("locked", { locked: true, power: 100 }), ...guns("h", 8)];
+    const i = inv([character("H", 1, { inventory: kinetic(carried) })], [gun("new")]);
+    const result = planGearMoves(i, [gun("new")], "H", { annotations: {} });
+    expect(roomMoves(result.moves).map(s => s.item.key)).toEqual(["h0"]);
+  });
+
+  test("with moveLocked, a locked spare leaves a full slot only when nothing else can", () => {
+    const exotics = guns("h", 8).map(item => ({ ...item, tierType: TIER_EXOTIC }));
+    const stuck = inv([character("H", 1, {
+      inventory: kinetic([gun("spare", { locked: true }), ...exotics]),
+      equipped: { [BUCKETS.kinetic]: gun("old") },
+    })], [gun("last")]);
+    const result = planGearMoves(stuck, [...exotics, gun("last")], "H", { annotations: {} }, { applying: true, moveLocked: true });
+    expect(result.left).toEqual([]);
+    expect(result.moves.flatMap(m => m.steps).map(s => [s.item.key, s.to.kind])).toEqual([["spare", "vault"], ["last", "character"]]);
+
+    // An unlocked spare, or equipping a set item, still comes first.
+    const carried = Array.from({ length: 7 }, (_, n) => helm(`h${n}`));
+    const roomy = inv([character("H", 1, {
+      inventory: { [BUCKETS.helmet]: [{ ...helm("locked"), locked: true }, helm("free"), ...carried] },
+      equipped: { [BUCKETS.helmet]: helm("old") },
+    })], [helm("last")]);
+    const first = planGearMoves(roomy, [...carried, helm("last")], "H", { annotations: {} }, { applying: true, moveLocked: true });
+    expect(roomMoves(first.moves).map(s => s.item.key)).toEqual(["free"]);
+    roomy.characters[0].inventory[BUCKETS.helmet][1].locked = true;
+    const pocket = planGearMoves(roomy, [...carried, helm("last")], "H", { annotations: {} }, { applying: true, moveLocked: true });
+    expect(roomMoves(pocket.moves).map(s => s.item.key)).toEqual(["h0", "old"]);
+  });
+
   test("Apply cannot equip a set helmet for another class to free a pocket", () => {
     const titan = helm("titan", 0);
     const last = helm("last");
@@ -392,7 +422,8 @@ describe("staging large sets in slot order", () => {
     const ids = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     for (const result of [rotate(hunter(), ids, []), rotate(hunter(["0"]), ids, [0, 1]),
       rotate(hunter([], 3), ids, [0, 1])]) {
-      expect(result.left[0].reason).toContain("Slot 11");
+      expect(describeLeft(result.left[0])).toContain("Slot 11");
+      expect(result.left[0].slotIndex).toBe(10);
       expect(result.moves).toEqual([]);
       expect(result.rotation).toBeUndefined();
     }

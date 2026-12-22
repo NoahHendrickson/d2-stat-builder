@@ -4,9 +4,9 @@ import type { ArmorPiece } from "../armory/normalize";
 import type { LoadoutWeapon } from "../armory/weapons";
 import { applyLocks, lockOps } from "../inventory/lock-queue";
 import { NOT_TRANSFERRABLE } from "../bungie/item-state";
-import { applySteps, locate, moveProblem } from "../inventory/moves";
+import { applySteps, locate } from "../inventory/moves";
 import { slotWeapons, planRotation } from "./set-rotation";
-import type { MoveStep } from "../inventory/smart-moves";
+import type { MoveStep, SmartContext } from "../inventory/smart-moves";
 import type { InventoryItem, ManagerInventory } from "../inventory/build";
 import type { QueryClient } from "@tanstack/react-query";
 import { annotationsStore } from "../inventory/annotations";
@@ -69,22 +69,81 @@ export function planSetStaging(
   if (!account) return { reserved, room: [], moves: [],
     left: [{ reason: "Refresh your inventory before moving gear" }] };
   const { inventory, context } = account;
-  const plan = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true });
+  let plan = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true });
   if (plan.left.length) {
     const rotation = planRotation(plans, inventory, characterId, weapons, context);
-    if (rotation.left.length && restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
-    return { ...rotation, membershipId: account.membershipId };
+    if (!rotation.left.length) return { ...rotation, membershipId: account.membershipId };
+    // Saving slots in turn keeps locked gear where it is. When that can't work either,
+    // a locked item may leave a full slot (it stays locked).
+    const unlocking = planGearMoves(inventory, [...gear.values()], characterId, context, { applying: true, moveLocked: true });
+    if (unlocking.left.length) {
+      if (restoreWeapons.length) return withoutOptional(rotation.left.map(describeLeft).join(". "), plan.moves);
+      // What can't come either way: its slots are blocked and the rest planned again, where
+      // rotating may work once it's gone.
+      const both = rotation.left.filter(l => unlocking.left.some(u => u.instanceId && u.instanceId === l.instanceId));
+      return { ...rotation, left: both.length ? both : unlocking.left, membershipId: account.membershipId };
+    }
+    plan = unlocking;
   }
   const room = roomMoves(plan.moves);
   return { ...plan, reserved, restoreWeapons, room, membershipId: account.membershipId };
 }
 
-/** Direct Equip and Save normally transfer on the server. Gear another character wears
- * first needs a replacement there, so bring that over inside the same gear job. `notes`
- * say what stayed behind, what the other character now wears and what else moved. A slot
- * save `needAll`s: nothing moves unless all of it can, and a failure is an `error`. Equip
- * goes on with `spots`, where things are now, and the server reports what's still worn. */
-export async function stageWornGear(
+/**
+ * Whether Equip or Save has to move some of `gear` itself before the server can do the
+ * rest, judged from the page's inventory (see `clientMoves`). Gear on another character
+ * counts too: the page may not know it's worn there now.
+ */
+export function needsClientMoves(
+  gear: readonly (ArmorPiece | LoadoutWeapon)[], characterId: string, queryClient: QueryClient,
+): boolean {
+  if (gear.some(g => g.characterId && g.characterId !== characterId)) return true;
+  const account = gearInventory(queryClient);
+  if (!account) return false;
+  return clientMoves(planForApply(account.inventory, gear, characterId, account.context), account.inventory, characterId).length > 0;
+}
+
+/** Everything `gear` needs to reach `characterId`, as Apply plans it. */
+function planForApply(
+  inventory: ManagerInventory, gear: readonly (ArmorPiece | LoadoutWeapon)[], characterId: string,
+  context: Pick<SmartContext, "annotations" | "recent">,
+) {
+  const ids = gear.map(g => g.instanceId);
+  return planGearMoves(inventory, gear, characterId, { ...context, pinned: new Set(ids) },
+    { applying: true, needs: ids, moveLocked: true });
+}
+
+/**
+ * The server stages gear itself, vaulting spares when a slot is full. It can't free gear
+ * another character wears, or take something out of a full vault for room, and when the
+ * plan puts more in the vault than it has room for, its own order can matter. The plan's
+ * moves up to the last one that frees, relieves, or (then) puts anything in the vault are
+ * the client's; the server does the rest.
+ */
+function clientMoves(plan: GearMovePlan, inventory: ManagerInventory, characterId: string): GearMovePlan["moves"] {
+  const steps = plan.moves.flatMap(m => m.steps);
+  // A move between characters is one step, but it passes through the vault.
+  const crosses = steps.some(({ place, to }) => to.kind === "character" && "characterId" in place && place.characterId !== to.characterId);
+  const deposits = steps.filter(step => step.to.kind === "vault").length + (crosses ? 1 : 0);
+  const tight = deposits > (inventory.vaultCapacity ?? Infinity) - inventory.vaultCount;
+  /** A step only the client can take: freeing worn gear, vault relief, or (when tight) a deposit. */
+  const clientOnly = (step: MoveStep, moved: string) => !!step.replaces ||
+    (tight && step.to.kind === "vault") ||
+    (step.item.key !== moved && !step.standIn && step.place.kind === "vault" &&
+      step.to.kind === "character" && step.to.characterId !== characterId);
+  const last = plan.moves.findLastIndex(({ item, steps }) => steps.some(step => clientOnly(step, item.key)));
+  return plan.moves.slice(0, last + 1);
+}
+
+/**
+ * Direct Equip and Save transfer on the server, but some moves must come first (see
+ * `clientMoves`). Plan from a fresh read and run those inside the same gear job. `notes`
+ * say what stayed worn elsewhere, what other characters now wear and what else moved. A
+ * slot save `needAll`s: nothing moves unless all of it can, and a failure is an `error`.
+ * Equip goes on past a move that fails, with `spots`, where things are now, and the server
+ * reports what didn't come.
+ */
+export async function stageGearForApply(
   gear: readonly (ArmorPiece | LoadoutWeapon)[], characterId: string, queryClient: QueryClient,
   { needAll, stop }: { needAll: boolean; stop: () => boolean },
 ): Promise<{ error?: string; spots: KnownSpots; notes: string[] }> {
@@ -103,45 +162,84 @@ export async function stageWornGear(
     return place?.kind === "character" || place?.kind === "vault" ? [[instanceId, spotFor(place)] as const] : [];
   }));
   const spots = spotsIn(inventory);
-  const worn = gear.filter(({ instanceId }) => {
-    const spot = spots.get(instanceId);
+  const plan = planForApply(inventory, gear, characterId, context);
+  const moves = clientMoves(plan, inventory, characterId);
+  // The server explains the rest of what stays behind itself.
+  const wornLeft = plan.left.filter(({ instanceId }) => {
+    const spot = instanceId ? spots.get(instanceId) : undefined;
     return spot?.location === "equipped" && spot.characterId !== characterId;
   });
-  if (!worn.length) return { spots, notes: [] };
-  // With a full vault, an easy withdrawal of requested gear can open the transit space.
-  const withdrawals = inventory.vaultCount === inventory.vaultCapacity ? gear.filter(({ instanceId }) => {
-    const at = locate(inventory, instanceId);
-    return at?.place.kind === "vault" && !moveProblem(inventory, at.item, at.place, { kind: "character", characterId });
-  }) : [];
-  const ids = gear.map(g => g.instanceId);
-  const pinned = new Set([...ids, ...Object.values(inventory.vault).flat().map(item => item.key)]);
-  const plan = planGearMoves(inventory, [...withdrawals, ...worn], characterId,
-    { ...context, pinned }, { applying: true, needs: ids });
+  // A direct save lands only if every equip does (isFullyApplied), so one the plan already
+  // knows can't come refuses it now, before anything moves.
   if (needAll && plan.left.length) return { error: plan.left.map(describeLeft).join(". "), spots, notes: [] };
-  const result = await stageSet({ moves: plan.moves, membershipId, reserved: ids }, queryClient, stop);
-  const wanted = new Set(plan.moves.map(m => m.item.key));
+  if (!moves.length && !wornLeft.length) return { spots, notes: [] };
+  const ids = gear.map(g => g.instanceId);
+  const result = await stageSet({ moves, membershipId, reserved: ids }, queryClient, stop, { keepGoing: !needAll });
+  const wanted = new Set(moves.map(m => m.item.key));
   const roomMade = roomNotes(result.done.filter(s => !wanted.has(s.item.key)), inventory);
-  if (!result.error) return { spots: new Map([...spots, ...result.spots]), notes: [...leftNotes(plan.left, inventory), ...roomMade] };
-  if (needAll || result.reauth || stop()) return { error: result.error, spots, notes: roomMade };
-  // The move that failed may have left its item partway, such as in the vault.
+  const stuck = moves.flatMap(({ item }) => {
+    const why = result.stuck.get(item.key);
+    return why ? [describeLeft({ name: item.name, reason: why })] : [];
+  });
+  if (result.error && (needAll || result.reauth || stop())) return { error: result.error, spots, notes: roomMade };
+  // A move that failed may have left its item partway, such as in the vault.
   const current = peekInventory(queryClient)?.inventory ?? inventory;
-  return { spots: new Map([...spots, ...result.spots, ...spotsIn(current)]),
-    notes: [result.error, ...leftNotes(plan.left, inventory), ...roomMade] };
+  return { spots: new Map([...spots, ...spotsIn(current), ...result.spots]),
+    notes: [...(result.error ? [result.error] : []), ...stuck, ...leftNotes(wornLeft, inventory), ...roomMade] };
 }
 
+interface StageResult {
+  /** Where each moved item is now. */
+  spots: Map<string, GearSpot>;
+  done: MoveStep[];
+  error?: string;
+  reauth?: boolean;
+}
+
+/**
+ * Run the staging moves, one requested item at a time. A failed move stops the run, unless
+ * `keepGoing`: then it lands in `stuck`, with why, and the next one goes ahead. Only a
+ * move Bungie would refuse again (`blocked`), one whose answer was lost (`unknown`, so the
+ * inventory is no longer known) or a lost sign-in stops it then.
+ */
 export async function stageSet(
   plan: Pick<SetStaging, "moves" | "reserved" | "membershipId">,
-  queryClient: QueryClient, stop: () => boolean, slot?: RotationSlot, receipts?: KnownSpots,
-): Promise<{ spots: Map<string, GearSpot>; done: MoveStep[]; error?: string; reauth?: boolean }> {
-  const spots = new Map<string, GearSpot>();
-  const done: MoveStep[] = [];
-  for (const op of slot ? [] : moveOps.get()) {
+  queryClient: QueryClient, stop: () => boolean, { keepGoing = false }: { keepGoing?: boolean } = {},
+): Promise<StageResult & { stuck: Map<string, string> }> {
+  const out: StageResult = { spots: new Map(), done: [] };
+  const stuck = new Map<string, string>();
+  for (const op of moveOps.get()) {
     if (op.status !== "done" || !plan.reserved.includes(op.itemKey)) continue;
-    spots.set(op.itemKey, spotFor(op.to));
+    out.spots.set(op.itemKey, spotFor(op.to));
   }
+  for (const { item, steps } of plan.moves) {
+    if (stop()) return { ...out, stuck, error: "Stopped while moving gear" };
+    const failure = await sendSteps(steps, queryClient, plan.membershipId, [], out);
+    if (!failure) continue;
+    // The plan's later moves were planned as if this one went: Bungie refuses any that
+    // can't go now, and those are stuck too.
+    if (keepGoing && failure.skippable) {
+      stuck.set(item.key, failure.reason);
+      continue;
+    }
+    // Otherwise stop the run and let the next check reconcile the queue with the profile.
+    return { ...out, stuck, reauth: failure.reauth, error: failure.error };
+  }
+  return { ...out, stuck };
+}
+
+/**
+ * Run one rotation slot's moves a step at a time, once the whole chain checks out. The
+ * first failure stops it: later slots depend on every one.
+ */
+export async function stageRotationSlot(
+  plan: Pick<SetStaging, "membershipId">, slot: RotationSlot,
+  queryClient: QueryClient, stop: () => boolean, receipts?: KnownSpots,
+): Promise<StageResult> {
+  const out: StageResult = { spots: new Map(), done: [] };
   // Check the whole chain before moving even a vault spare. A later step can use
   // a spare the same slot just displaced, so replay the sources in order.
-  const room = slot ? roomMoves(slot.moves) : [];
+  const room = roomMoves(slot.moves);
   if (room.length) {
     const account = peekInventory(queryClient);
     const sources = new Map(receipts);
@@ -153,26 +251,38 @@ export async function stageSet(
       if (!live || account?.membershipId !== plan.membershipId || lockedSince(item, live.item) ||
           (!equips(to) && live.item.transferStatus & NOT_TRANSFERRABLE) ||
           !source || !expected || source.location !== expected.location || source.characterId !== expected.characterId) {
-        return { spots, done, error: `Check the set again before moving ${item.name}` };
+        return { ...out, error: `Check the set again before moving ${item.name}` };
       }
       sources.set(item.key, spotFor(to));
     }
   }
-  // Check each displacement immediately before sending it, including after vault relief.
-  const batches = slot ? slot.moves.flatMap(move => move.steps.map(step => [step])) : plan.moves.map(m => m.steps);
-  for (const steps of batches) {
-    if (stop()) return { spots, done, error: "Stopped while moving gear" };
-    const error = checkDisplacements(steps, queryClient, plan.membershipId, room);
-    if (error) return { spots, done, error };
-    const result = await requestMoves(steps, { queryClient, membershipId: plan.membershipId }, { notify: false });
-    const ran = steps.slice(0, result.ok ? steps.length : result.done);
-    done.push(...ran);
-    for (const { item, to } of ran) if (item.instanceId) spots.set(item.instanceId, spotFor(to));
-    // A partial hop is journalled by move-queue. Later moves depend on it,
-    // so stop the run and let the next check reconcile the queue with the profile.
-    if (!result.ok) return { spots, done, reauth: result.reauth, error: `${result.title} — ${result.message}` };
+  for (const step of slot.moves.flatMap(move => move.steps)) {
+    if (stop()) return { ...out, error: "Stopped while moving gear" };
+    const failure = await sendSteps([step], queryClient, plan.membershipId, room, out);
+    if (failure) return { ...out, reauth: failure.reauth, error: failure.error };
   }
-  return { spots, done };
+  return out;
+}
+
+/**
+ * Check each displacement in `steps` immediately before sending them (vault relief
+ * included), then send them, adding what ran to `out`. A partial hop is journalled by
+ * move-queue. On failure: `reason` for a list of stuck items, `error` to stop on, and
+ * whether the next move may still go.
+ */
+async function sendSteps(
+  steps: readonly MoveStep[], queryClient: QueryClient, membershipId: string | undefined,
+  room: readonly MoveStep[], out: StageResult,
+): Promise<{ reason: string; error: string; reauth?: boolean; skippable: boolean } | undefined> {
+  const error = checkDisplacements(steps, queryClient, membershipId, room);
+  if (error) return { reason: error, error, skippable: true };
+  const result = await requestMoves(steps, { queryClient, membershipId }, { notify: false });
+  const ran = steps.slice(0, result.ok ? steps.length : result.done);
+  out.done.push(...ran);
+  for (const { item, to } of ran) if (item.instanceId) out.spots.set(item.instanceId, spotFor(to));
+  if (result.ok) return undefined;
+  return { reason: result.message, error: `${result.title} — ${result.message}`, reauth: result.reauth,
+    skippable: !result.reauth && !result.blocked && !result.unknown };
 }
 
 /** Equipping an item where it is: the one step that doesn't need it to be transferable. */

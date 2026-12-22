@@ -73,6 +73,10 @@ export type MoveOutcome =
       done: number;
       /** The session has ended, so no later move can work either. */
       reauth?: boolean;
+      /** Bungie would refuse the next move too: in an activity, throttled, or down. */
+      blocked?: true;
+      /** The answer was lost (a dropped connection, a timeout), so the move may have gone through. */
+      unknown?: true;
     };
 
 export interface MoveToastOptions {
@@ -138,7 +142,7 @@ export function requestMoves(
           : `Couldn't make room for ${main.name}`;
         const message = isMain ? sent.message : `${step.item.name}: ${sent.message}`;
         if (pending) pending.error(title, message);
-        return { ok: false, title, message, done: i, reauth: sent.reauth };
+        return { ok: false, title, message, done: i, reauth: sent.reauth, blocked: sent.blocked, unknown: sent.unknown };
       }
     }
     if (pending) pending.success(`${equip ? "Equipped" : "Moved"} ${main.name}`, heading);
@@ -166,19 +170,20 @@ async function send(
   id: number,
   body: object,
   ctx: MoveContext,
-): Promise<{ ok: true } | { ok: false; message: string; reauth?: boolean }> {
+): Promise<{ ok: true } | { ok: false; message: string; reauth?: boolean; blocked?: true; unknown?: true }> {
   try {
     const res = await fetch("/api/bungie/move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = (await res.json()) as Partial<MoveResult> & { error?: string; reauth?: boolean };
+    const data = (await res.json()) as Partial<MoveResult> & { error?: string; reauth?: boolean; blocked?: true; unknown?: true };
 
     if (!res.ok) {
       updateOp(id, null);
       if (data.reauth) void handleSessionExpired(ctx.queryClient);
-      return { ok: false, message: data.error ?? "Move failed", reauth: data.reauth };
+      // A server error may have come after Bungie moved it; a 4xx never reached Bungie.
+      return { ok: false, message: data.error ?? "Move failed", reauth: data.reauth, ...(res.status >= 500 ? { unknown: true as const } : {}) };
     }
     if (data.ok) {
       updateOp(id, { status: "done", at: Date.now() });
@@ -188,10 +193,11 @@ async function send(
     // show it where it actually is.
     if (data.landed) updateOp(id, { status: "done", to: data.landed, at: Date.now() });
     else updateOp(id, null);
-    return { ok: false, message: data.error ?? "Move failed" };
+    return { ok: false, message: data.error ?? "Move failed", blocked: data.blocked, unknown: data.unknown };
   } catch {
     updateOp(id, null);
-    return { ok: false, message: "Network error — check your connection" };
+    // No readable answer (offline, or a timeout after the move went out).
+    return { ok: false, message: "Network error — check your connection", unknown: true };
   }
 }
 

@@ -8,6 +8,7 @@ import {
   type BungieMembershipType,
 } from "bungie-api-ts/destiny2";
 import { BungieHttpError } from "./http";
+import type { WriteFailure } from "./refusals";
 import { ACTION_SPACING_MS, equipFailure, transferFailure } from "./equip-server";
 import { THROTTLED_MESSAGE, createPacer, isThrottled } from "./throttle";
 import { landingAfter, planMove, type Landing, type MoveRequest, type MoveStep } from "./move-plan";
@@ -19,11 +20,15 @@ export type MoveResult =
       error: string;
       /** Where the item was left when a later step failed; null when it never moved. */
       landed: Landing | null;
+      /** The next move would be refused too: in an activity, throttled, or Bungie is down. */
+      blocked?: true;
+      /** Bungie's answer was lost, so the move may have gone through. */
+      unknown?: true;
     };
 
-function stepMessage(step: MoveStep, err: unknown): string {
-  if (isThrottled(err)) return THROTTLED_MESSAGE;
-  return (step.kind === "equip" ? equipFailure(err) : transferFailure(err, step.kind === "toVault")).message;
+function stepFailure(step: MoveStep, err: unknown): Pick<WriteFailure, "message" | "blocked" | "unknown"> {
+  const { message, blocked, unknown } = step.kind === "equip" ? equipFailure(err) : transferFailure(err, step.kind === "toVault");
+  return { message: isThrottled(err) ? THROTTLED_MESSAGE : message, blocked, unknown };
 }
 
 /**
@@ -73,7 +78,8 @@ export async function runMove({
       await pacer.run(() => call(step));
     } catch (err) {
       if (err instanceof BungieHttpError && err.status === 401) throw err;
-      return { ok: false, error: stepMessage(step, err), landed };
+      const { message, blocked, unknown } = stepFailure(step, err);
+      return { ok: false, error: message, landed, blocked, unknown };
     }
     landed = landingAfter(step);
   }

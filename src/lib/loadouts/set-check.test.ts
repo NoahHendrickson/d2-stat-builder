@@ -4,6 +4,9 @@ import type { Armory } from "../armory/fetch";
 import type { Manifest } from "../manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import type { SetCheck, SetCheckState } from "./set-check";
+import type { SetSlotPlan } from "./slot-match";
+import type { SetStaging } from "./set-staging";
+import type { LoadoutWeapon } from "../armory/weapons";
 
 const fetchInGameLoadouts = vi.fn();
 const planSetSlots = vi.fn();
@@ -27,7 +30,7 @@ vi.mock("./slot-match", () => ({ planSetSlots: (...args: unknown[]) => planSetSl
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 
 const { holdSlotsSettling, inGameLoadoutsKey, recordSlotWrite, rememberRead, storeSlotsRead } = await import("./ingame-save");
-const { checkActivitySet, checkForRun, setCheckView, withCheckDeadline, previewStillHolds, reusableCheck } = await import("./set-check");
+const { applyStuck, checkActivitySet, checkForRun, setCheckView, withCheckDeadline, previewStillHolds, reusableCheck } = await import("./set-check");
 
 let set: ActivitySet;
 let liveArmory: Armory;
@@ -414,4 +417,47 @@ test("two identical item names cannot conceal a different room-making move", () 
   const confirmed = { ...withSpare("a"), fingerprint: "set", forced: true };
   expect(previewStillHolds(unsure, confirmed)).toBe(true);
   expect(previewStillHolds(unsure, { ...confirmed, staging: withSpare("b").staging })).toBe(false);
+});
+
+describe("applyStuck", () => {
+  const CHAR = "me";
+  /** A runnable slot that equips `gear`, and whose in-game slot also holds `inGame`. */
+  const slot = (index: number, kind: "apply" | "exact", gear: string[], inGame: string[] = []) => ({
+    kind, index, differences: [],
+    saved: { loadout: { name: `s${index}`, classType: 0, equipped: [] } },
+    gear: gear.map(id => ({ instanceId: id, name: id })),
+    resolved: { weapons: [] },
+    slot: { items: [...gear, ...inGame].map(id => ({ itemInstanceId: id })) },
+  }) as unknown as SetSlotPlan;
+  const gun = (id: string, where: Partial<LoadoutWeapon> = {}) =>
+    ({ instanceId: id, itemHash: 7, name: id, slot: "kinetic", isExotic: false, location: "inventory", characterId: CHAR, ...where }) as LoadoutWeapon;
+  const staging = (over: Partial<SetStaging> = {}): SetStaging => ({ moves: [], room: [], reserved: [], left: [], ...over });
+
+  test("a stuck weapon an earlier slot used, once that slot is blocked, is left out of the final restore", () => {
+    const plans = [slot(0, "apply", ["W"]), slot(1, "exact", [], ["W"])];
+    const out = applyStuck({ plans, staging: staging({ restoreWeapons: [{ id: "W", hash: 7 }] }) },
+      new Map([["W", "No room"]]), [gun("W", { location: "vault", characterId: undefined })], CHAR);
+    expect(out.plans[0]).toMatchObject({ kind: "blocked", reason: "W — No room" });
+    expect(out.plans[1]).toBe(plans[1]);
+    expect(out.staging.restoreWeapons).toEqual([]);
+    expect(out.staging.warning).toBe("Couldn\x27t move optional weapons for the final slot. No room");
+  });
+
+  test.each([
+    ["here", { characterId: CHAR }, [{ id: "G", hash: 7 }], undefined],
+    ["in the vault", { location: "vault" as const, characterId: undefined }, [], "Couldn\x27t move optional weapons for the final slot. They aren\x27t on this character."],
+  ])("when the final slot is blocked, the new final keeps its own inherited weapons that are %s", (_, where, restore, warning) => {
+    const plans = [slot(0, "exact", [], ["G"]), slot(1, "apply", ["A"])];
+    const out = applyStuck({ plans, staging: staging({ restoreWeapons: [], warning: "old final" }) },
+      new Map([["A", "Cannot transfer"]]), [gun("G", where)], CHAR);
+    expect(out.plans.map(p => p.kind)).toEqual(["exact", "blocked"]);
+    expect(out.staging.restoreWeapons).toEqual(restore);
+    expect(out.staging.warning).toBe(warning);
+  });
+
+  test("an item no runnable slot uses changes nothing", () => {
+    const plans = [slot(0, "apply", ["A"])];
+    const before = staging();
+    expect(applyStuck({ plans, staging: before }, new Map([["Z", "No room"]]), [], CHAR)).toEqual({ plans, staging: before });
+  });
 });

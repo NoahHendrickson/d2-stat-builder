@@ -8,7 +8,9 @@ const equipItems = vi.fn();
 const getCharacter = vi.fn();
 const pullFromPostmaster = vi.fn();
 const insertSocketPlugFree = vi.fn();
+const getItem = vi.fn();
 vi.mock("bungie-api-ts/destiny2", () => ({
+  getItem: (...args: unknown[]) => getItem(...args),
   transferItem: (...args: unknown[]) => transferItem(...args),
   pullFromPostmaster: (...args: unknown[]) => pullFromPostmaster(...args),
   equipItems: (...args: unknown[]) => equipItems(...args),
@@ -46,6 +48,8 @@ beforeEach(() => {
   getCharacter.mockReset();
   pullFromPostmaster.mockReset();
   insertSocketPlugFree.mockReset();
+  getItem.mockReset();
+  getItem.mockRejectedValue(new BungieHttpError(200, "raw", 1623));
   insertSocketPlugFree.mockResolvedValue({});
   pullFromPostmaster.mockResolvedValue({});
   getCharacter.mockResolvedValue({ Response: { inventory: { data: { items: [] } } } });
@@ -65,6 +69,88 @@ const moved = () =>
     const body = call[1] as { itemId: string; transferToVault: boolean };
     return [body.itemId, body.transferToVault];
   });
+
+describe("stageAndEquip finds an item that moved since the page loaded", () => {
+  const notFound = () => new BungieHttpError(200, "raw", 1623);
+  const at = (where: "vault" | "char-B" | "char-B worn" | typeof TARGET) => ({ Response: {
+    ...(where === "vault" ? {} : { characterId: where.split(" ")[0] }),
+    item: { data: { location: where === "vault" ? 2 : 1 } },
+    instance: { data: { isEquipped: where.endsWith("worn") } },
+  } });
+  const equipped = () => equipItems.mock.calls.map((c) => (c[1] as { itemIds: string[] }).itemIds);
+
+  test("goes the rest of the way from another character", async () => {
+    transferItem.mockRejectedValueOnce(notFound()).mockResolvedValue({});
+    getItem.mockResolvedValueOnce(at("char-B"));
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm] });
+    expect(moved()).toEqual([["helm", false], ["helm", true], ["helm", false]]);
+    expect(transferItem.mock.calls[1][1]).toMatchObject({ characterId: "char-B" });
+    expect(results).toEqual([{ itemInstanceId: "helm", ok: true }]);
+  });
+
+  test("equips it where it is when it's on the character already", async () => {
+    transferItem.mockRejectedValueOnce(notFound());
+    getItem.mockResolvedValueOnce(at(TARGET));
+    const events: string[] = [];
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm],
+      onProgress: (e) => events.push(e.type) });
+    expect(moved()).toEqual([["helm", false]]);
+    expect(equipped()).toEqual([["helm"]]);
+    expect(events).toEqual(["item-start", "item-staged", "item-start", "item"]);
+    expect(results).toEqual([{ itemInstanceId: "helm", ok: true }]);
+  });
+
+  test("says so when another character wears it now, and when Bungie can't say", async () => {
+    transferItem.mockRejectedValue(notFound());
+    getItem.mockResolvedValueOnce(at("char-B worn"));
+    expect(await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm] }))
+      .toEqual([{ itemInstanceId: "helm", ok: false, message: "Equipped on another character — equip something else on them first" }]);
+    expect(await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm] }))
+      .toMatchObject([{ itemInstanceId: "helm", ok: false, code: 1623 }]);
+    expect(getItem).toHaveBeenCalledTimes(2);
+  });
+
+  test("fetches one the character no longer has, then equips it", async () => {
+    const carried = { ...helm, location: "inventory" as const, characterId: TARGET };
+    equipItems
+      .mockResolvedValueOnce({ Response: { equipResults: [{ itemInstanceId: "helm", equipStatus: 1623 }] } });
+    transferItem.mockResolvedValue({});
+    getItem.mockResolvedValueOnce(at("vault"));
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [carried] });
+    expect(moved()).toEqual([["helm", false]]);
+    expect(equipped()).toEqual([["helm"], ["helm"]]);
+    expect(results).toEqual([{ itemInstanceId: "helm", ok: true }]);
+  });
+
+  test("one Bungie can't find on the character, and can't say where it went, isn't reported as staged there", async () => {
+    const carried = { ...helm, location: "inventory" as const, characterId: TARGET };
+    equipItems.mockResolvedValueOnce({ Response: { equipResults: [{ itemInstanceId: "helm", equipStatus: 1623 }] } });
+    const [result] = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [carried] });
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ itemInstanceId: "helm", ok: false, code: 1623 });
+    expect(result.staged).toBeUndefined();
+  });
+
+  test("a misplaced legendary goes on before the exotic it makes room for", async () => {
+    const carried = (itemInstanceId: string, isExotic: boolean) => ({ itemInstanceId, itemHash: 1, isExotic,
+      location: "inventory" as const, characterId: TARGET });
+    equipItems.mockResolvedValueOnce({ Response: { equipResults: [{ itemInstanceId: "leg", equipStatus: 1623 }] } });
+    transferItem.mockResolvedValue({});
+    getItem.mockResolvedValueOnce(at("vault"));
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET,
+      items: [carried("leg", false), carried("exo", true)] });
+    expect(equipped()).toEqual([["leg"], ["leg"], ["exo"]]);
+    expect(results.every((r) => r.ok)).toBe(true);
+  });
+
+  test("a set's slot doesn't look: its gear was staged from a fresh read", async () => {
+    transferItem.mockRejectedValue(notFound());
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [helm],
+      policy: setSlotPolicy(["helm"]) });
+    expect(getItem).not.toHaveBeenCalled();
+    expect(results).toMatchObject([{ itemInstanceId: "helm", ok: false, code: 1623 }]);
+  });
+});
 
 describe("stageAndEquip make-room", () => {
   test("vaults a spare and retries when the character's slot is full", async () => {
@@ -285,15 +371,25 @@ describe("stageAndEquip make-room from the live inventory", () => {
 
   test("the per-item cap spans the client's spares and the live ones", async () => {
     liveInventory(live("live-1"), live("live-2"));
-    const cantMove = () => new BungieHttpError(200, "raw", 1660);
+    const refused = () => new BungieHttpError(200, "raw", 1663);
     transferItem
       .mockRejectedValueOnce(noRoom())
-      .mockRejectedValueOnce(cantMove()) // spare-1
-      .mockRejectedValueOnce(cantMove()) // spare-2
-      .mockRejectedValueOnce(cantMove()); // live-1 — the third try; live-2 is never attempted
+      .mockRejectedValueOnce(refused()) // spare-1
+      .mockRejectedValueOnce(refused()) // spare-2
+      .mockRejectedValueOnce(refused()); // live-1 — the third try; live-2 is never attempted
     const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [slottedHelm], spares });
     expect(moved()).toEqual([["helm", false], ["spare-1", true], ["spare-2", true], ["live-1", true]]);
-    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: false, code: 1660, message: "Couldn't make room: That item can't be transferred" });
+    expect(results[0]).toMatchObject({ itemInstanceId: "helm", ok: false, code: 1663 });
+  });
+
+  test("a spare that turns out untransferable doesn't use up a try", async () => {
+    liveInventory(live("live-1"), live("live-2"), live("live-3"), live("live-4"));
+    const cantMove = () => new BungieHttpError(200, "raw", 1660);
+    transferItem.mockRejectedValueOnce(noRoom());
+    for (let n = 0; n < 5; n++) transferItem.mockRejectedValueOnce(cantMove()); // both spares, live-1 to live-3
+    const results = await run({ http, membershipType: 3, membershipId: "m", characterId: TARGET, items: [slottedHelm], spares });
+    expect(moved().slice(-2)).toEqual([["live-4", true], ["helm", false]]);
+    expect(results[0]).toEqual({ itemInstanceId: "helm", ok: true, vaulted: ["live-4"] });
   });
 });
 

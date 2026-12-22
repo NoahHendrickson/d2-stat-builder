@@ -39,7 +39,7 @@ export function planRotation(
       continue;
     }
     const { swap, inherited } = slotWeapons(plan, owned, character);
-    if (swap.blocked) return blocked([{ reason: `Slot ${plan.index + 1} — ${swap.blocked}` }]);
+    if (swap.blocked) return blocked([{ reason: swap.blocked, slotIndex: plan.index }]);
     const gear = [...plan.compiled.equipArmor, ...swap.equip];
     for (const item of gear) lastUse.set(item.instanceId, position);
     schedule.push({ index: plan.index, position, gear, inherited });
@@ -65,7 +65,7 @@ export function planRotation(
     const pinned = new Set(locked);
     for (const [id, last] of lastUse) if (!finished.has(id) || last >= position) pinned.add(id);
     const { moves, left } = planGearMoves(simulated, gear, characterId, { ...context, pinned, finished }, { needs: reserved });
-    if (left.length) return blocked(left.map(item => ({ ...item, reason: `Slot ${index + 1} — ${item.reason}` })));
+    if (left.length) return blocked(left.map(item => ({ ...item, slotIndex: index })));
     const gearIds = gear.map(item => item.instanceId);
     rotation.push({ index, gearIds, moves });
     room.push(...roomMoves(moves).map(step => ({ ...step, beforeSlot: index })));
