@@ -25,8 +25,6 @@ import { decodeSigned, encodeSigned, readUnverified } from "./signed-cookie";
 const REFRESH_COOKIE = "__Host-d2_refresh";
 const ACCESS_COOKIE = "__Host-d2_access";
 const USER_COOKIE = "__Host-d2_user";
-/** Single-use CSRF `state` for the OAuth round trip (set by /api/auth/login). */
-export const OAUTH_STATE_COOKIE = "__Host-d2_oauth_state";
 
 const OLD_NAMES: Record<string, string> = {
   [REFRESH_COOKIE]: "d2_refresh",
@@ -90,7 +88,7 @@ function readCookie(jar: CookieJar, name: string): string | undefined {
  * fall back to the client secret; cookies signed under the old key are re-confirmed
  * with Bungie by /api/auth/session rather than signing anyone out.
  */
-function signingSecret(): string {
+export function signingSecret(): string {
   const secret = process.env.SESSION_SECRET || process.env.BUNGIE_CLIENT_SECRET;
   if (!secret) throw new Error("Missing required env var SESSION_SECRET. See .env.example.");
   return secret;

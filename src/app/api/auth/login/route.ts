@@ -1,18 +1,16 @@
-import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { NextResponse, type NextRequest } from "next/server";
+import { isChallenge } from "@/lib/bungie/app-sign-in";
 import { buildAuthorizeUrl } from "@/lib/bungie/oauth";
-import { OAUTH_STATE_COOKIE } from "@/lib/bungie/session";
+import { beginSignIn } from "@/lib/bungie/oauth-state";
 
-/** Start the OAuth flow: set a CSRF `state` cookie and redirect to Bungie. */
-export async function GET() {
-  const state = crypto.randomUUID();
-  const jar = await cookies();
-  jar.set(OAUTH_STATE_COOKIE, state, {
-    httpOnly: true,
-    secure: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 600, // 10 minutes to complete the round trip
-  });
-  return NextResponse.redirect(buildAuthorizeUrl(state));
+/**
+ * Start the OAuth flow: set a CSRF `state` cookie and redirect to Bungie. The iPhone app
+ * adds `app_challenge` (see app-sign-in.ts).
+ */
+export async function GET(req: NextRequest) {
+  const challenge = req.nextUrl.searchParams.get("app_challenge");
+  if (challenge !== null && !isChallenge(challenge)) {
+    return NextResponse.json({ error: "Bad app_challenge" }, { status: 400 });
+  }
+  return NextResponse.redirect(buildAuthorizeUrl(await beginSignIn(challenge)));
 }

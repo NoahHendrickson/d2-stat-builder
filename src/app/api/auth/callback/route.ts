@@ -1,68 +1,32 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { cookies } from "next/headers";
-import { getMembershipDataForCurrentUser } from "bungie-api-ts/user";
-import { exchangeCode } from "@/lib/bungie/oauth";
-import {
-  deleteCookie,
-  OAUTH_STATE_COOKIE,
-  writeSession,
-  type SessionUser,
-} from "@/lib/bungie/session";
-import { createBungieHttp } from "@/lib/bungie/http";
-import { resolveDestinyAccount } from "@/lib/bungie/destiny-account";
+import { APP_REFUSED_URL, confirmAppSignIn } from "@/lib/bungie/app-sign-in";
 import { APP_URL } from "@/lib/bungie/constants";
+import { isAppState, takeSignIn } from "@/lib/bungie/oauth-state";
+import { startSession } from "@/lib/bungie/sign-in";
 
-/** Bungie redirects here with `code` + `state`. Exchange tokens server-side. */
+/**
+ * Bungie redirects here with `code` + `state`. For the website, exchange the code
+ * server-side and start a session. For the iPhone app, seal the code and offer it to the
+ * app (see app-sign-in.ts), leaving this browser's own session alone.
+ */
 export async function GET(req: NextRequest) {
   const params = new URL(req.url).searchParams;
   const code = params.get("code");
   const state = params.get("state");
+  const signIn = await takeSignIn(state);
 
-  const jar = await cookies();
-  // The old name covers a sign-in started before the `__Host-` rename deployed.
-  const expectedState = (jar.get(OAUTH_STATE_COOKIE) ?? jar.get("d2_oauth_state"))?.value;
-  // Deliberate delete-before-validate: the state is single-use and burns whether or not
-  // validation passes (expectedState was already captured above).
-  deleteCookie(jar, OAUTH_STATE_COOKIE);
-  if (jar.has("d2_oauth_state")) deleteCookie(jar, "d2_oauth_state");
+  if (isAppState(state)) {
+    return code && signIn?.challenge
+      ? confirmAppSignIn(code, signIn.challenge)
+      : NextResponse.redirect(APP_REFUSED_URL);
+  }
 
-  if (!code || !state || !expectedState || state !== expectedState) {
+  if (!code || !signIn) {
     return NextResponse.redirect(`${APP_URL}/?auth=error`);
   }
 
   try {
-    const tokens = await exchangeCode(code);
-
-    // Resolve the user's Destiny memberships for display + later GetProfile calls in parallel.
-    const http = createBungieHttp(tokens.accessToken);
-    const [membership, resolvedAccount] = await Promise.all([
-      getMembershipDataForCurrentUser(http),
-      resolveDestinyAccount(http, tokens.membershipId).catch(() => undefined),
-    ]);
-    const data = membership.Response;
-    const memberships = data?.destinyMemberships ?? [];
-    const primary =
-      memberships.find((m) => m.membershipId === data?.primaryMembershipId) ??
-      memberships[0];
-    // The membership list can lead with an account that has no D2 profile; fall back to
-    // the list pick only if Bungie can't answer LinkedProfiles.
-    const account =
-      resolvedAccount ??
-      (primary ? { membershipId: primary.membershipId, membershipType: primary.membershipType } : undefined);
-
-    const user: SessionUser = {
-      membershipId: tokens.membershipId,
-      destinyMembershipId: account?.membershipId,
-      destinyMembershipType: account?.membershipType,
-      displayName:
-        data?.bungieNetUser?.uniqueName ??
-        (primary
-          ? `${primary.bungieGlobalDisplayName}#${primary.bungieGlobalDisplayNameCode}`
-          : undefined),
-      iconPath: data?.bungieNetUser?.profilePicturePath || undefined,
-    };
-
-    await writeSession(tokens, user);
+    await startSession(code);
     return NextResponse.redirect(`${APP_URL}/?auth=success`);
   } catch (err) {
     // Message only — the full error can carry Bungie response bodies.
