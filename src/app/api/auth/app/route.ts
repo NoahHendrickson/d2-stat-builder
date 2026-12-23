@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { openCode } from "@/lib/bungie/app-sign-in";
-import { signingSecret } from "@/lib/bungie/session";
 import { startSession } from "@/lib/bungie/sign-in";
 import { rejectCrossSite } from "@/lib/http/same-origin";
 
@@ -15,7 +14,7 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as { code?: unknown; verifier?: unknown } | null;
   const code =
     typeof body?.code === "string" && typeof body.verifier === "string"
-      ? openCode(body.code, body.verifier, signingSecret())
+      ? openCode(body.code, body.verifier)
       : null;
   if (!code) {
     return NextResponse.json({ error: "This sign-in expired. Try again." }, { status: 400 });

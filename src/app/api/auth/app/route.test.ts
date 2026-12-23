@@ -20,7 +20,9 @@ vi.mock("@/lib/bungie/constants", async (original) => ({ ...(await original<obje
 
 const verifier = "a-long-random-verifier-from-the-app";
 const challenge = createHash("sha256").update(verifier).digest("base64url");
-const STATE = "__Host-d2_oauth_state";
+const WEB_STATE = "__Host-d2_oauth_state";
+const APP_STATE = "__Host-d2_app_oauth_state";
+const REFUSED = "com.d2conflux.app:/auth?error=refused";
 let usedCodes: string[] = [];
 
 beforeEach(() => {
@@ -65,7 +67,10 @@ async function signInToBungie(query = `?app_challenge=${challenge}`) {
 async function sealedCode(bungieCode = "bungie-code") {
   const state = await signInToBungie();
   const back = await callback(get(`/api/auth/callback?code=${bungieCode}&state=${state}`));
-  return new URL(back.headers.get("location")!);
+  // Nothing leaves for the app until someone taps the page's button.
+  expect(back.status).toBe(200);
+  expect(back.headers.get("location")).toBeNull();
+  return new URL((await back.text()).match(/<a href="([^"]+)"/)![1]);
 }
 
 test("the app gets a session and the browser it signed in through doesn't", async () => {
@@ -106,18 +111,43 @@ test("a code works once, unaltered, for two minutes", async () => {
 
 test("a wrong state or a refusal at Bungie returns to the app with an error, once", async () => {
   await signInToBungie();
-  const wrong = await callback(get("/api/auth/callback?code=x&state=other"));
-  expect(wrong.headers.get("location")).toBe("com.d2conflux.app:/auth?error=refused");
-  expect(jar.has(STATE)).toBe(false);
+  const wrong = await callback(get("/api/auth/callback?code=x&state=app-other"));
+  expect(wrong.headers.get("location")).toBe(REFUSED);
+  expect(jar.has(APP_STATE)).toBe(false);
 
   const state = await signInToBungie();
   const denied = await callback(get(`/api/auth/callback?error=access_denied&state=${state}`));
-  expect(denied.headers.get("location")).toBe("com.d2conflux.app:/auth?error=refused");
+  expect(denied.headers.get("location")).toBe(REFUSED);
+});
+
+test("an app sign-in whose cookie is gone still returns to the app", async () => {
+  const state = await signInToBungie();
+  jar.clear();
+  const late = await callback(get(`/api/auth/callback?code=x&state=${state}`));
+  expect(late.headers.get("location")).toBe(REFUSED);
+});
+
+test("app and website sign-ins started together both finish where they began", async () => {
+  const web = await signInToBungie("");
+  const app = await signInToBungie();
+  expect((await callback(get(`/api/auth/callback?code=web&state=${web}`))).headers.get("location")).toMatch(/auth=success$/);
+  expect((await callback(get(`/api/auth/callback?code=app&state=${app}`))).status).toBe(200);
+});
+
+test("only a `__Host-` cookie can say where a code goes", async () => {
+  // Any sibling subdomain can set the name from before the rename.
+  jar.set("d2_oauth_state", `app-planted.${challenge}`);
+  const planted = await callback(get("/api/auth/callback?code=x&state=app-planted"));
+  expect(planted.headers.get("location")).toBe(REFUSED);
+  // Nor can the website's own cookie send one to the app.
+  jar.set(WEB_STATE, `app-planted.${challenge}`);
+  const crossed = await callback(get("/api/auth/callback?code=x&state=app-planted"));
+  expect(crossed.headers.get("location")).toBe(REFUSED);
 });
 
 test("signing in on the website is unchanged", async () => {
   const state = await signInToBungie("");
-  expect(jar.get(STATE)).toBe(state);
+  expect(jar.get(WEB_STATE)).toBe(state);
   const back = await callback(get(`/api/auth/callback?code=web&state=${state}`));
   expect(back.headers.get("location")).toMatch(/\/\?auth=success$/);
   expect(jar.has("__Host-d2_access")).toBe(true);

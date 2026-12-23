@@ -25,8 +25,6 @@ import { decodeSigned, encodeSigned, readUnverified } from "./signed-cookie";
 const REFRESH_COOKIE = "__Host-d2_refresh";
 const ACCESS_COOKIE = "__Host-d2_access";
 const USER_COOKIE = "__Host-d2_user";
-/** Single-use CSRF `state` for the OAuth round trip (set by /api/auth/login). */
-export const OAUTH_STATE_COOKIE = "__Host-d2_oauth_state";
 
 const OLD_NAMES: Record<string, string> = {
   [REFRESH_COOKIE]: "d2_refresh",
