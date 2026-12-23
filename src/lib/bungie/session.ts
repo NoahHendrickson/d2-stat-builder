@@ -90,7 +90,7 @@ function readCookie(jar: CookieJar, name: string): string | undefined {
  * fall back to the client secret; cookies signed under the old key are re-confirmed
  * with Bungie by /api/auth/session rather than signing anyone out.
  */
-function signingSecret(): string {
+export function signingSecret(): string {
   const secret = process.env.SESSION_SECRET || process.env.BUNGIE_CLIENT_SECRET;
   if (!secret) throw new Error("Missing required env var SESSION_SECRET. See .env.example.");
   return secret;
