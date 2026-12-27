@@ -1,7 +1,7 @@
 "use client";
 
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Add01Icon, MinusSignIcon } from "@hugeicons/core-free-icons";
+import { Add01Icon, MinusSignIcon, UnavailableIcon } from "@hugeicons/core-free-icons";
 import {
   slotAppearanceInSet,
   type InGameLoadoutIdentifiers,
@@ -23,7 +23,8 @@ export const inGameSlotName = (slot: InGameLoadoutSlot, identifiers: InGameLoado
  * five rows when every slot is unlocked. Names are on hover. Clicking one selects it. With
  * `assignments` the grid shows an activity set: slots it fills have an emblem and the rest
  * are empty placeholders, so it's plain what applying it won't touch. A slot whose loadout
- * has been deleted (null) has a warning-coloured number. `peek` shows what the game holds
+ * has been deleted (null) has a warning-coloured number, and one in `keptEmpty`, which
+ * applying the set empties, has a crossed-out circle. `peek` shows what the game holds
  * in the slots the set leaves alone, dimmed so they still read as outside the set. With
  * `onToggleSlot`, hovering a slot offers a minus to take it out of the set, or a plus to
  * put what the game holds there into it. With `onMoveSlot`, a slot in the set can be
@@ -37,6 +38,7 @@ export function InGameSlotGrid({
   selectedIndex,
   onSelect,
   assignments,
+  keptEmpty,
   labelsFor,
   peek = false,
   onToggleSlot,
@@ -52,6 +54,8 @@ export function InGameSlotGrid({
   onSelect: (index: number) => void;
   /** Slot index → assigned loadout's name. Absent when showing the game's own slots. */
   assignments?: ReadonlyMap<number, string | null>;
+  /** Slots the set keeps empty. */
+  keptEmpty?: readonly number[];
   /** The name, icon and colour the set chose for a slot, if any. */
   labelsFor?: (index: number) => SlotIdentifiers | undefined;
   peek?: boolean;
@@ -77,17 +81,21 @@ export function InGameSlotGrid({
         const name = inGameSlotName(slot, identifiers);
         const assigned = assignments?.get(slot.index);
         const inSet = assigned !== undefined;
+        const emptied = !!keptEmpty?.includes(slot.index);
         const shown = assignments
           ? slotAppearanceInSet(slot, inSet, identifiers, labelsFor?.(slot.index))
           : slot;
-        const peeking = !!assignments && peek && !inSet && !slot.empty;
+        const peeking = !!assignments && peek && !inSet && !emptied && !slot.empty;
         const notInSet = peeking ? `${name} is in-game. ${outsideHint}` : outsideHint;
-        const tooltip = assignments ? assigned ?? (inSet ? "Deleted loadout" : notInSet) : name;
+        const emptiedHint = slot.empty ? "Kept empty" : `Kept empty. Applying this set deletes ${name}`;
+        const tooltip = assignments
+          ? assigned ?? (inSet ? "Deleted loadout" : emptied ? emptiedHint : notInSet)
+          : name;
         const description = assignments
-          ? `: ${assigned ?? (inSet ? "a deleted loadout" : "not assigned")}`
+          ? `: ${assigned ?? (inSet ? "a deleted loadout" : emptied ? "kept empty" : "not assigned")}`
           : "";
         // Nothing to add from a slot that's empty in the game; clicking it picks a loadout.
-        const canToggle = !!onToggleSlot && (inSet || (!copyDisabled?.(slot.index) && !slot.empty));
+        const canToggle = !!onToggleSlot && (inSet || emptied || (!copyDisabled?.(slot.index) && !slot.empty));
         const dropTarget = drag?.over === slot.index;
         return (
           <div key={slot.index} data-slot-index={slot.index} className="group/tile relative min-w-0">
@@ -122,6 +130,9 @@ export function InGameSlotGrid({
                     />
                   </span>
                 )}
+                {emptied && (
+                  <HugeiconsIcon icon={UnavailableIcon} className="text-muted-foreground size-6" aria-hidden />
+                )}
                 {peeking && (
                   <>
                     <span data-slot-peek className="absolute inset-0 opacity-40">
@@ -148,15 +159,15 @@ export function InGameSlotGrid({
             </button>
           </TooltipLabel>
           {canToggle && (
-            <TooltipLabel label={inSet ? "Leave out of this set" : "Add what's in this slot"}>
+            <TooltipLabel label={inSet ? "Leave out of this set" : emptied ? "Leave this slot alone" : "Add what's in this slot"}>
               <button
                 type="button"
-                aria-label={`${inSet ? "Exclude" : "Include"} slot ${slot.index + 1}`}
+                aria-label={`${inSet || emptied ? "Exclude" : "Include"} slot ${slot.index + 1}`}
                 onClick={() => onToggleSlot(slot)}
                 // Always showing on touch screens, which have no hover.
                 className="focus-visible:ring-outline-strong absolute top-1 right-1 z-20 flex size-5 cursor-pointer items-center justify-center border border-white/24 bg-black/70 text-white opacity-0 outline-none transition-opacity group-hover/tile:opacity-100 hover:bg-black/90 focus-visible:opacity-100 focus-visible:ring-1 [@media(pointer:coarse)]:opacity-100"
               >
-                <HugeiconsIcon icon={inSet ? MinusSignIcon : Add01Icon} strokeWidth={2} className="size-3" aria-hidden />
+                <HugeiconsIcon icon={inSet || emptied ? MinusSignIcon : Add01Icon} strokeWidth={2} className="size-3" aria-hidden />
               </button>
             </TooltipLabel>
           )}

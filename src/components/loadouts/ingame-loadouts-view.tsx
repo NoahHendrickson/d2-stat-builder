@@ -163,6 +163,7 @@ export function InGameLoadoutsView({
     identifiers: inGame.identifiers,
     selectedIndex: selectedSlot?.index,
     assignments,
+    keptEmpty: activeSet?.emptySlots,
     labelsFor: (index) => activeSet?.slots.find((s) => s.index === index)?.labels,
     peek,
   };
@@ -297,6 +298,7 @@ export function InGameLoadoutsView({
                   slot={selectedSlot}
                   identifiers={inGame.identifiers}
                   loadoutId={assignment?.loadoutId}
+                  keptEmpty={!!activeSet.emptySlots?.includes(selectedSlot.index)}
                   labels={assignment?.labels}
                   classType={activeSet.classType}
                   peek={peek}
@@ -311,6 +313,7 @@ export function InGameLoadoutsView({
                   disabled={setLocked}
                   copyDisabled={copyLocked(selectedSlot.index)}
                   onAssign={(loadoutId) => sets.assignSlot(selectedSlot.index, loadoutId)}
+                  onKeepEmpty={() => sets.keepSlotEmpty(selectedSlot.index)}
                   moveAction={
                     <MoveSlotPopover
                       grid={gridProps}

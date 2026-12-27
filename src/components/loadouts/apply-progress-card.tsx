@@ -142,6 +142,7 @@ const SLOT_STATUS_LABEL: Record<SetSlotProgress["status"], string> = {
   active: "applying",
   updated: "saved",
   relabeled: "relabeled",
+  emptied: "emptied",
   matched: "already matched",
   failed: "failed",
 };
@@ -165,7 +166,10 @@ function SetRunHeader({ setRun }: { setRun: SetRunJob }) {
               slot.status === "failed" ? `failed · ${slot.reason}` : SLOT_STATUS_LABEL[slot.status];
             const label = `Slot ${slot.index + 1} · ${slot.name} · ${detail}`;
             const done =
-              slot.status === "updated" || slot.status === "relabeled" || slot.status === "matched";
+              slot.status === "updated" ||
+              slot.status === "relabeled" ||
+              slot.status === "emptied" ||
+              slot.status === "matched";
             return (
               <TooltipLabel key={slot.index} label={label}>
                 <span

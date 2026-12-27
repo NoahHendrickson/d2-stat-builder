@@ -5,6 +5,7 @@ import type { SlotIdentifiers } from "../bungie/ingame-loadouts";
 import type { SetRunJob } from "./gear-job";
 import {
   withSlotAssignment,
+  withSlotKeptEmpty,
   withSlotLabels,
   withSlotMoved,
   type ActivitySet,
@@ -52,6 +53,11 @@ export function withSlotLoadout(
     set: withSlotAssignment(draft.set, index, loadoutId),
     copies: copiesWithoutSlot(draft, index),
   };
+}
+
+/** Keep a slot empty: applying the set deletes what's in it. */
+export function withDraftSlotKeptEmpty(draft: SetDraft, index: number): SetDraft {
+  return { set: withSlotKeptEmpty(draft.set, index), copies: copiesWithoutSlot(draft, index) };
 }
 
 /** Give a slot its own copy of some gear. It's stored when the set is saved. */
@@ -129,7 +135,7 @@ export function savedSetFromDraft(
 
 /** What the bottom of an open set's card shows. */
 export type SetFooterStatus =
-  | { kind: "running"; stopping: boolean; position: number; total: number }
+  | { kind: "running"; stopping: boolean; canStop: boolean; position: number; total: number }
   | { kind: "unsaved"; isNew: boolean; saving: boolean; canSave: boolean; message: string }
   | { kind: "saved"; canApply: boolean }
   /** Its character has left the account, so there's nothing to do with it. */
@@ -158,7 +164,7 @@ export function setFooterStatus({
   canRun: boolean;
 }): SetFooterStatus {
   if (run?.setId === set.id) {
-    return { kind: "running", stopping: run.stopping, position: run.position, total: run.total };
+    return { kind: "running", stopping: run.stopping, canStop: !!run.stop, position: run.position, total: run.total };
   }
   const count = set.slots.length;
   if (isNew || dirty) {

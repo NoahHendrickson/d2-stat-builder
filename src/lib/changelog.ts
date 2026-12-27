@@ -12,6 +12,12 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
+    date: "2026-12-27",
+    changes: [
+      "An activity set can keep in-game slots empty: open the set, pick a slot and choose Keep this slot empty.",
+    ],
+  },
+  {
     date: "2026-12-21",
     changes: [
       "An activity set saves every slot it can when one item can't be moved, instead of stopping.",

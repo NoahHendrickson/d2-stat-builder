@@ -36,6 +36,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input, SearchClearButton } from "@/components/ui/input";
+import { inGameSlotName } from "@/components/loadouts/ingame-slot-grid";
 import { cn } from "@/lib/utils";
 
 /** A saved loadout's icon in the picker: its subclass, else its exotic armor. */
@@ -134,6 +135,25 @@ function slotBadge(view: SetCheckView, plan: SetSlotPlan | undefined, forceAll: 
     case "checking":
       return;
   }
+}
+
+/** A slot the set keeps empty, in the Apply dialog: the loadout applying it deletes, if any. */
+function KeptEmptyRow({ index, view }: { index: number; view: SetCheckView }) {
+  const read = view.kind === "checked" || view.kind === "unsure" ? view : undefined;
+  const slot = read?.emptying.find((s) => s.index === index);
+  return (
+    <li className="flex min-w-0 items-baseline gap-3">
+      <span className="d2-label w-12 shrink-0 text-[10px]">Slot {index + 1}</span>
+      <span className={cn("min-w-0 flex-1 truncate", !slot && "text-muted-foreground")}>
+        {read && slot ? inGameSlotName(slot, read.inGame.identifiers) : "Kept empty"}
+      </span>
+      {slot ? (
+        <span className="text-destructive shrink-0 text-xs">Delete</span>
+      ) : (
+        view.kind === "checked" && <span className="text-positive shrink-0 text-xs">Matches</span>
+      )}
+    </li>
+  );
 }
 
 /** One line of what differs in a slot, for the Apply dialog. */
@@ -242,6 +262,11 @@ function RunConfirmDialog({
   const unsure = view.kind === "unsure";
   const rotating = unsure ? view.rotation : checked?.staging.rotation;
   const room = unsure ? view.room : checked?.staging.room ?? [];
+  const emptying = unsure ? view.emptying : checked?.emptying ?? [];
+  const rows = [
+    ...set.slots,
+    ...(set.emptySlots ?? []).map((index) => ({ index, loadoutId: undefined })),
+  ].sort((a, b) => a.index - b.index);
   const canApply = unsure
     ? set.slots.some(s => loadouts.some(l => l.id === s.loadoutId))
     : checked && !checked.applyBlocker;
@@ -257,13 +282,15 @@ function RunConfirmDialog({
             move through the vault. Your {className} equips the last available loadout.
             {room.some(step => step.replaces) &&
               " Other characters will equip spares so the gear they’re wearing can transfer."}
+            {emptying.length > 0 && " Loadouts in slots this set keeps empty are deleted, which can’t be undone."}
             {rotating && " Gear moves one slot at a time. Pieces from saved slots may stay in the vault."}
           </DialogDescription>
         </DialogHeader>
         {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
             screen's height and only this list gives way, scrolling, so the buttons stay. */}
         <ol className="d2-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
-          {set.slots.map((s) => {
+          {rows.map((s) => {
+            if (!s.loadoutId) return <KeptEmptyRow key={s.index} index={s.index} view={view} />;
             const saved = loadouts.find((l) => l.id === s.loadoutId);
             const plan = checked?.plans.find((p) => p.index === s.index);
             const blocked = plan?.kind === "blocked";
@@ -397,7 +424,7 @@ export function ActivitySetFooter({
   return (
     <div className="flex flex-col gap-2">
       {status.kind === "running" && (
-        <Button variant="outline" className="w-full gap-1.5" onClick={onStop} disabled={status.stopping}>
+        <Button variant="outline" className="w-full gap-1.5" onClick={onStop} disabled={status.stopping || !status.canStop}>
           <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
           Stop
         </Button>

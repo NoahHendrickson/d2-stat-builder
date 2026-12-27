@@ -9,7 +9,7 @@ import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { sleep } from "@/lib/sleep";
 import { readProfileOnce, rereadProfileResult, type ProfileRead } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
-import { slotLabelsInSet } from "@/lib/bungie/ingame-loadouts";
+import { slotLabelsInSet, type InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
 import type { ActivitySet } from "./activity-sets";
 import {
@@ -47,6 +47,11 @@ function assignedSlotsAgree(set: ActivitySet, page: SlotsRead, first: SlotsRead,
   return [first, retry].every(reply => JSON.stringify(assignedSlotView(set, reply)) === expected);
 }
 
+/** What applying the set deletes: the loadouts in slots it keeps empty. */
+function slotsToEmpty({ emptySlots = [] }: ActivitySet, inGame: SlotsRead) {
+  return inGame.slots.filter(slot => !slot.empty && emptySlots.includes(slot.index));
+}
+
 function inventoryFresh(characterId: string, profile: ProfileRead | undefined, offset: number) {
   return !!profile && !profile.data.incomplete && profile.mintedAt !== undefined
     && profile.mintedAt >= (acceptedInventoryMint.get(characterId) ?? -Infinity)
@@ -80,6 +85,7 @@ interface Checked {
   resave?: StagedPlans;
   forced: boolean;
   inGame: SlotsRead;
+  emptying: InGameLoadoutSlot[];
   startedAt: number;
   revision: number;
   fingerprint: string;
@@ -92,7 +98,7 @@ interface Checked {
 
 export type SetCheck =
   | { kind: "error"; error: string; reauth: boolean }
-  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; fingerprint: string;
+  | { kind: "unsure"; reason: "slots" | "inventory"; inGame: SlotsRead; emptying: InGameLoadoutSlot[]; fingerprint: string;
       room: SetStaging["room"]; rotation?: SetStaging["rotation"]; left?: SetStaging["left"] }
   | Checked;
 
@@ -153,7 +159,7 @@ export async function checkActivitySet(
     };
   }
   const { slots: inGame, profile: read, fresh } = reads;
-  const input = { inGame, fingerprint: fingerprint(set, loadouts, inGame) };
+  const input = { inGame, emptying: slotsToEmpty(set, inGame), fingerprint: fingerprint(set, loadouts, inGame) };
   if (!read || read.data.incomplete) {
     // Apply can retry a missing profile, but cannot resolve gear without one.
     if (mode === "update-unsure") return { kind: "error", error: "Couldn't load your full inventory from Bungie", reauth: false };
@@ -272,8 +278,11 @@ function moveSignature({ rotation, room, restoreWeapons }: Pick<SetStaging, "rot
 
 /** A recheck can narrow the work. Extra writes or different displacements need a new preview. */
 export function previewStillHolds(preview: SetCheck | undefined, check: Checked): boolean {
-  if (!preview) return !check.staging.rotation;
+  if (!preview) return !check.staging.rotation && !check.emptying.length;
   if (preview.kind === "error") return false;
+  // Only the loadouts the preview named may be deleted.
+  const shownEmptying = preview.emptying.map(slot => JSON.stringify(slot));
+  if (!check.emptying.every(slot => shownEmptying.includes(JSON.stringify(slot)))) return false;
   if (preview.kind === "unsure") {
     return moveSignature(check.staging) === moveSignature(preview) && check.forced && preview.fingerprint === check.fingerprint;
   }

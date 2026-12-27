@@ -15,14 +15,18 @@ import { dismissApplyProgress } from "./apply-progress";
 import { settleMoves } from "../inventory/use-inventory";
 import { runGearJob, type SetRunJob, type SetSlotProgress } from "./gear-job";
 import {
+  clearInGameSlots,
   createLoadoutActionGap,
   equipInGameSlot,
+  fetchInGameLoadouts,
   fullyApplied,
   holdSlotsSettling,
+  isReadNewerThanWrite,
   mintedAfterWrite,
   recordSlotWrite,
   relabelInGameSlot,
   slotSnapshotLanded,
+  type SlotsRead,
 } from "./ingame-save";
 import {
   confirmedSockets,
@@ -46,7 +50,8 @@ import type { SavedLoadout } from "./types";
 // (unless `forceAll` is set), relabel slots whose gear/mods match via PATCH, and reorder
 // remaining applies when all loadouts are fully specified. Always ends with the character
 // wearing the last runnable slot's loadout (run last, equipped in one call if still on the
-// character, or applied without snapshotting if an earlier slot vaulted a piece).
+// character, or applied without snapshotting if an earlier slot vaulted a piece). Then
+// deletes what's in the slots the set keeps empty, unless the run stopped early.
 // Lives in this module so it carries on if the player leaves the page.
 
 interface SetRunRequest {
@@ -65,7 +70,7 @@ interface SetRunRequest {
 type RunnableSlot = Exclude<SetSlotPlan, { kind: "blocked" }>;
 type RunSlot = SetSlotProgress & { warnings?: string[] };
 type SlotOutcome =
-  | { status: "pending" | "active" }
+  | { status: "pending" | "active" | "emptied" }
   | { status: "updated" | "relabeled" | "matched"; warnings: string[] }
   | { status: "failed"; reason: string };
 
@@ -78,15 +83,17 @@ export function summarizeRun(
   const total = slots.length;
   const updated = slots.filter((s) => s.status === "updated").length;
   const relabeled = slots.filter((s) => s.status === "relabeled").length;
+  const emptied = slots.filter((s) => s.status === "emptied").length;
   const matched = slots.filter((s) => s.status === "matched").length;
   const failed = slots.filter(
     (s): s is Extract<SetSlotProgress, { status: "failed" }> => s.status === "failed",
   );
   const notRun = slots.filter((s) => s.status === "pending" || s.status === "active").length;
-  const succeeded = updated + relabeled + matched;
+  const succeeded = updated + relabeled + emptied + matched;
   const summaryParts = [
     updated > 0 ? `${updated} ${updated === 1 ? "slot" : "slots"} updated` : null,
     relabeled > 0 ? `${relabeled} relabeled` : null,
+    emptied > 0 ? `${emptied} emptied` : null,
     matched > 0 ? `${matched} already matched` : null,
   ].filter(Boolean);
   const notes = slots.flatMap(s => s.warnings?.map(w => `Slot ${s.index + 1}: ${w}`) ?? []);
@@ -99,7 +106,7 @@ export function summarizeRun(
   ].join("; ");
 
   if (failed.length === 0 && notRun === 0 && !lastEquipFailure) {
-    const allMatched = updated === 0 && relabeled === 0 && matched > 0;
+    const allMatched = matched > 0 && matched === succeeded;
     const summary = allMatched ? `${matched} ${matched === 1 ? "slot" : "slots"} matched` : summaryParts.join(", ");
     return {
       level: warning ? "warning" : "success",
@@ -129,17 +136,20 @@ export function summarizeRun(
 export async function runActivitySet(request: SetRunRequest): Promise<boolean> {
   const { set, loadouts } = request;
   if (set.slots.length === 0) return false;
-  const slots: SetSlotProgress[] = set.slots.map((s) => ({
-    index: s.index,
-    name: loadouts.find((l) => l.id === s.loadoutId)?.loadout.name ?? `Slot ${s.index + 1}`,
-    status: "pending",
-  }));
+  const slots: SetSlotProgress[] = [
+    ...set.slots.map((s) => ({
+      index: s.index,
+      name: loadouts.find((l) => l.id === s.loadoutId)?.loadout.name ?? `Slot ${s.index + 1}`,
+      status: "pending" as const,
+    })),
+    ...(set.emptySlots ?? []).map((index) => ({ index, name: "Kept empty", status: "pending" as const })),
+  ].sort((a, b) => a.index - b.index);
   const job: SetRunJob = {
     kind: "set-run",
     setId: set.id,
     setName: set.name,
     position: 0,
-    total: set.slots.length,
+    total: slots.length,
     phase: "Checking in-game slots…",
     slots,
     stopping: false,
@@ -196,7 +206,7 @@ async function run(
     return false;
   }
   if (state.ended) return false;
-  const { character: initialCharacter } = check;
+  const { character: initialCharacter, emptying } = check;
   // Settling stuck gear replaces these; `check` keeps what was previewed.
   let { plans, staging } = check;
   const { reserved, rotation } = staging;
@@ -288,6 +298,10 @@ async function run(
     }
   }
 
+  for (const index of set.emptySlots ?? []) {
+    if (!emptying.some((s) => s.index === index)) settle(index, { status: "matched", warnings: [] });
+  }
+
   const orderStart = Date.now();
   const entries = toApply.map(item => ({
     item, targets: item.compiled.targets, gearIds: item.compiled.gearIds,
@@ -302,7 +316,7 @@ async function run(
 
   timing.orderMs = Date.now() - orderStart;
   const workTotal = toRelabel.length + orderedApply.length;
-  update({ total: Math.max(workTotal, 1), position: 0, phase: undefined });
+  update({ total: Math.max(workTotal + emptying.length, 1), position: 0, phase: undefined });
   const actionGap = createLoadoutActionGap();
   let stepPos = 0;
   let lastEquipFailure: string | undefined;
@@ -492,6 +506,44 @@ async function run(
     verified = result.verified;
     lastEquipFailure ??= result.lastEquipFailure;
     for (const { index, reason } of result.differences) settle(index, { status: "failed", reason });
+
+    // The run can take minutes, so delete only what was confirmed and is still there.
+    let now: SlotsRead | undefined;
+    if (!state.ended && emptying.length > 0) {
+      now = await fetchInGameLoadouts(set.characterId).catch(() => undefined);
+      // An older copy can still show the confirmed loadout after it was replaced.
+      if (now && !(now.mintedAt! >= check.inGame.mintedAt! && isReadNewerThanWrite(set.characterId, now))) now = undefined;
+      await actionGap.wait();
+    }
+    if (!state.ended && emptying.length > 0) {
+      const doomed = emptying.filter((slot) => {
+        const held = now?.slots.find((s) => s.index === slot.index);
+        if (held && JSON.stringify(held) === JSON.stringify(slot)) return true;
+        settle(slot.index, held?.empty ? { status: "matched", warnings: [] }
+          : { status: "failed", reason: held ? "Its loadout changed, so it wasn't deleted" : "Couldn't confirm what's in it, so it wasn't deleted" });
+        return false;
+      });
+      const next = (done: number) => {
+        const slot = doomed[done];
+        if (!slot) return;
+        settle(slot.index, { status: "active" });
+        update({ position: workTotal + done + 1, total: workTotal + doomed.length, phase: `Emptying slot ${slot.index + 1}…`, stop: undefined });
+      };
+      next(0);
+      if (doomed.length) attemptedWrite = true;
+      const { failure } = !doomed.length ? {} : await clearInGameSlots({
+        characterId: set.characterId,
+        indexes: doomed.map((s) => s.index),
+        queryClient,
+        onProgress: (done) => {
+          settle(doomed[done - 1].index, { status: "emptied" });
+          next(done);
+        },
+      });
+      if (failure) settle(failure.index, { status: "failed", reason: failure.error });
+      // clearInGameSlots has already signed out.
+      if (failure?.reauth) state.ended = "signed-out";
+    }
   } finally {
     releaseSettling?.();
     // Browser-only aggregate. No player, item, set or slot identifiers.
@@ -500,6 +552,7 @@ async function run(
       updated: slots.filter(s => s.status === "updated").length,
       matched: slots.filter(s => s.status === "matched").length,
       relabeled: slots.filter(s => s.status === "relabeled").length,
+      emptied: slots.filter(s => s.status === "emptied").length,
       ...timing,
     })}`);
     if (state.ended !== "signed-out" && state.equippedAt !== undefined && !verified) void refreshArmory();
@@ -556,14 +609,17 @@ async function restoreLast(
     update({ phase: `Equipping slot ${last.index + 1}…` });
     await actionGap.wait();
     if (state.ended) return;
-    update({ stop: undefined });
+    if (!check.emptying.length) update({ stop: undefined });
     const equipped = await equipInGameSlot(characterId, last.index);
     actionGap.mark();
     if (equipped.ok) state.equippedAt = Date.now();
     else if (equipped.reauth) {
       state.ended = "signed-out";
       void handleSessionExpired(queryClient);
-    } else return `Couldn't equip slot ${last.index + 1}: ${equipped.error}`;
+    } else {
+      state.ended ??= endsRun(equipped);
+      return `Couldn't equip slot ${last.index + 1}: ${equipped.error}`;
+    }
     return;
   }
   const character = current.characters.find(c => c.id === characterId);
@@ -575,6 +631,9 @@ async function restoreLast(
     manifest, queryClient, quiet: true, policy, known: knownSockets, stagedGear,
   });
   state.equippedAt = Date.now();
+  if (!outcome || outcome.unknown) state.ended ??= "interrupted";
+  else if (outcome.cancelled || outcome.cancelRequested) state.ended ??= "stopped";
+  else state.ended ??= [...outcome.equip, ...outcome.plugs].filter(r => !r.ok).map(endsRun).find(Boolean);
   if (!outcome || outcome.unknown || outcome.cancelled || !fullyApplied(outcome)) {
     return `Couldn't equip slot ${last.index + 1}`;
   }
@@ -588,12 +647,13 @@ async function finishSet(request: FinishRequest) {
     lastEquipFailure = await restoreLast(request, last).finally(() => { timing.restoreMs = Date.now() - before; });
   }
   if (state.ended && last && !slots.some(s => s.index === last.index && s.status === "updated")) {
-    lastEquipFailure = "Stopped before confirming the final loadout";
+    lastEquipFailure ??= "Stopped before confirming the final loadout";
   }
   if (state.ended === "signed-out" || (!attemptedWrite && state.equippedAt === undefined)) {
     return { lastEquipFailure, verified: false, differences: [] };
   }
-  update({ phase: "Verifying with Bungie…", stop: undefined });
+  // Stop still works while there are slots left to empty.
+  update({ phase: "Verifying with Bungie…", ...(!check.emptying.length && { stop: undefined }) });
   const expected = check.plans.filter((p): p is RunnableSlot => p.kind !== "blocked" &&
     slots.some(s => s.index === p.index && (s.status === "updated" || s.status === "relabeled")));
   const final = !state.ended && !lastEquipFailure && state.equippedAt !== undefined && last

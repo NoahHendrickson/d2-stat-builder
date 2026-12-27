@@ -14,7 +14,7 @@ export type GearMoveTarget =
   | { kind: "slot"; characterId: string; index: number };
 
 export type SetSlotProgress =
-  | { index: number; name: string; status: "pending" | "active" | "updated" | "relabeled" | "matched" }
+  | { index: number; name: string; status: "pending" | "active" | "updated" | "relabeled" | "emptied" | "matched" }
   | { index: number; name: string; status: "failed"; reason: string };
 
 export interface SetRunJob {

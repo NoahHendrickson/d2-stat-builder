@@ -267,7 +267,7 @@ describe("checkActivitySet", () => {
     const old = { ...inGame, mintedAt: undefined };
     fetchInGameLoadouts.mockResolvedValueOnce(old).mockResolvedValueOnce(old);
     const stale = await check();
-    expect(stale).toMatchObject({ kind: "unsure", reason: "slots", inGame: old, room: [] });
+    expect(stale).toMatchObject({ kind: "unsure", reason: "slots", inGame: old, emptying: [], room: [] });
     expect(stale).not.toHaveProperty("plans");
     expect(await check()).toMatchObject({ kind: "checked", plans });
     expect(planSetSlots.mock.calls.map(([arg]) => arg.forceAll)).toEqual([false, true, false]);
@@ -316,7 +316,7 @@ describe("checkActivitySet", () => {
 });
 
 describe("setCheckView: the Apply dialog's check", () => {
-  const stale: SetCheck = { kind: "unsure", reason: "slots", inGame, fingerprint: "preview", room: [] };
+  const stale: SetCheck = { kind: "unsure", reason: "slots", inGame, emptying: [], fingerprint: "preview", room: [] };
   const view = (state: Partial<SetCheckState>) =>
     setCheckView({ checking: false, again: false, failed: false, ...state });
 
@@ -409,11 +409,11 @@ describe("withCheckDeadline", () => {
 
 test("two identical item names cannot conceal a different room-making move", () => {
   const withSpare = (key: string) => ({
-    kind: "checked", forced: false, plans: [], staging: { room: [{ item: { key, name: "Helmet" }, to: { kind: "vault" } }] },
+    kind: "checked", forced: false, plans: [], emptying: [], staging: { room: [{ item: { key, name: "Helmet" }, to: { kind: "vault" } }] },
   }) as unknown as Extract<SetCheck, { kind: "checked" }>;
   expect(previewStillHolds(withSpare("a"), withSpare("a"))).toBe(true);
   expect(previewStillHolds(withSpare("a"), { ...withSpare("b"), forced: true })).toBe(false);
-  const unsure: SetCheck = { kind: "unsure", reason: "slots", inGame, fingerprint: "set", room: withSpare("a").staging.room };
+  const unsure: SetCheck = { kind: "unsure", reason: "slots", inGame, emptying: [], fingerprint: "set", room: withSpare("a").staging.room };
   const confirmed = { ...withSpare("a"), fingerprint: "set", forced: true };
   expect(previewStillHolds(unsure, confirmed)).toBe(true);
   expect(previewStillHolds(unsure, { ...confirmed, staging: withSpare("b").staging })).toBe(false);
