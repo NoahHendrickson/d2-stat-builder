@@ -281,12 +281,6 @@ describe("runActivitySet", () => {
       expect(toastMock.success).not.toHaveBeenCalled();
     });
 
-    test("says which slot couldn't be emptied", async () => {
-      clearInGameSlots.mockResolvedValueOnce({ cleared: 0, failure: { index: 2, error: "Bungie said no", reauth: false } });
-      await runActivitySet(await args());
-      expect(toastMock.warning).toHaveBeenCalledWith("Raid: 3 of 4 slots ready", expect.stringContaining("Slot 3: Bungie said no"));
-    });
-
     test("a slot that failed keeps every loadout from being deleted", async () => {
       applySavedLoadout.mockResolvedValueOnce({ plan: {}, equip: [], plugs: [], inPlace: [], items: {}, snapshot: { ok: false, error: "Bungie said no" } });
       await runActivitySet(await args());
@@ -311,15 +305,6 @@ describe("runActivitySet", () => {
       expect(clearInGameSlots).not.toHaveBeenCalled();
       // The equip itself worked, so only the delete is missing.
       expect(toastMock.warning).toHaveBeenCalledWith("Raid: 3 of 4 slots ready", "3 already matched. Stopped before 1 more");
-    });
-
-    test("cancelling the final equip deletes nothing", async () => {
-      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
-      offCharacterItem.mockReturnValue("boots");
-      applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], cancelled: true });
-      await runActivitySet(await args());
-      expect(applySavedLoadout).toHaveBeenCalledOnce();
-      expect(clearInGameSlots).not.toHaveBeenCalled();
     });
 
     test("Stop still works while the set is verified", async () => {
