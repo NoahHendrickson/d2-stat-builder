@@ -346,7 +346,7 @@ export function ApplyProgressSection() {
         {activeSetRun.stopping && (
           <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
         )}
-        {activeSetRun.stopping ? "Stopping" : "Stop"}
+        {activeSetRun.stopping ? "Stopping" : activeSetRun.stopLabel ?? "Stop"}
       </Button>
     ) : undefined;
 

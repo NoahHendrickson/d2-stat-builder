@@ -14,6 +14,7 @@ import {
   activitySetsForCharacter,
   loadoutClassType,
   sameActivitySet,
+  slotInSet,
   type ActivitySet,
 } from "@/lib/loadouts/activity-sets";
 import { inGameSlotAsLoadout } from "@/lib/loadouts/ingame-import";
@@ -341,10 +342,7 @@ export function useSetEditor({
 
     /** Take a slot out of the open set, or put what the game holds there into it. */
     toggleSlot: (slot: InGameLoadoutSlot) => {
-      if (
-        activeSet?.slots.some((s) => s.index === slot.index) ||
-        activeSet?.emptySlots?.includes(slot.index)
-      ) {
+      if (activeSet && slotInSet(activeSet, slot.index)) {
         editSet((d) => withSlotLoadout(d, slot.index, undefined));
       } else {
         copySlotIntoSet(slot);

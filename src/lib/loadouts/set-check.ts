@@ -9,9 +9,9 @@ import type { Armory, ArmoryCharacter } from "@/lib/armory/fetch";
 import { sleep } from "@/lib/sleep";
 import { readProfileOnce, rereadProfileResult, type ProfileRead } from "@/lib/armory/fresh-armory";
 import type { RefreshResult } from "@/lib/armory/use-armory";
-import { slotLabelsInSet, type InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
+import { sameInGameSlot, slotLabelsInSet, type InGameLoadoutSlot } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
-import type { ActivitySet } from "./activity-sets";
+import { keptEmptySlots, type ActivitySet } from "./activity-sets";
 import {
   clockOffsetFor, fetchInGameLoadouts, InGameLoadoutsError, isProfileFreshForSkip,
   isSlotsFreshForSkip, newerVerifiedSlots, type SlotsRead,
@@ -48,8 +48,8 @@ function assignedSlotsAgree(set: ActivitySet, page: SlotsRead, first: SlotsRead,
 }
 
 /** What applying the set deletes: the loadouts in slots it keeps empty. */
-function slotsToEmpty({ emptySlots = [] }: ActivitySet, inGame: SlotsRead) {
-  return inGame.slots.filter(slot => !slot.empty && emptySlots.includes(slot.index));
+function slotsToEmpty(set: ActivitySet, inGame: SlotsRead) {
+  return inGame.slots.filter(slot => !slot.empty && keptEmptySlots(set).includes(slot.index));
 }
 
 function inventoryFresh(characterId: string, profile: ProfileRead | undefined, offset: number) {
@@ -281,8 +281,7 @@ export function previewStillHolds(preview: SetCheck | undefined, check: Checked)
   if (!preview) return !check.staging.rotation && !check.emptying.length;
   if (preview.kind === "error") return false;
   // Only the loadouts the preview named may be deleted.
-  const shownEmptying = preview.emptying.map(slot => JSON.stringify(slot));
-  if (!check.emptying.every(slot => shownEmptying.includes(JSON.stringify(slot)))) return false;
+  if (!check.emptying.every(slot => preview.emptying.some(shown => sameInGameSlot(shown, slot)))) return false;
   if (preview.kind === "unsure") {
     return moveSignature(check.staging) === moveSignature(preview) && check.forced && preview.fingerprint === check.fingerprint;
   }

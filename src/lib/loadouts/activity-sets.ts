@@ -28,6 +28,23 @@ export interface ActivitySet {
   emptySlots?: number[];
 }
 
+/** A slot the set does something with: fills with a loadout, or keeps empty. */
+export type SetSlot =
+  | (ActivitySetSlot & { keptEmpty?: undefined })
+  | { index: number; keptEmpty: true; loadoutId?: undefined; labels?: undefined };
+
+export const keptEmptySlots = (set: ActivitySet): readonly number[] => set.emptySlots ?? [];
+
+/** Every slot the set does something with, in slot order. */
+export function slotsInOrder(set: ActivitySet): SetSlot[] {
+  const empty = keptEmptySlots(set).map((index) => ({ index, keptEmpty: true as const }));
+  return [...set.slots, ...empty].sort((a, b) => a.index - b.index);
+}
+
+/** What the set does with one slot; undefined when it leaves the slot alone. */
+export const slotInSet = (set: ActivitySet, index: number): SetSlot | undefined =>
+  slotsInOrder(set).find((s) => s.index === index);
+
 export const MAX_ACTIVITY_SETS = 50;
 export const MAX_ACTIVITY_SET_NAME_LENGTH = 60;
 /** Generous: the game has 10 slots per character today. */
@@ -104,13 +121,13 @@ export function withSlotAssignment(
   const slots = (loadoutId ? [...others, { ...current, index, loadoutId }] : others).sort(
     (a, b) => a.index - b.index,
   );
-  return withEmptySlots({ ...set, slots }, (set.emptySlots ?? []).filter((i) => i !== index));
+  return withEmptySlots({ ...set, slots }, keptEmptySlots(set).filter((i) => i !== index));
 }
 
 /** `set` keeping one slot empty, instead of whatever it had there. */
 export function withSlotKeptEmpty(set: ActivitySet, index: number): ActivitySet {
   const cleared = withSlotAssignment(set, index, undefined);
-  return withEmptySlots(cleared, [...(cleared.emptySlots ?? []), index]);
+  return withEmptySlots(cleared, [...keptEmptySlots(cleared), index]);
 }
 
 /** `set` with the name, icon and colour chosen for one of its slots. */
@@ -139,7 +156,7 @@ export function withSlotMoved(
       return { ...s, index: s.index === from ? to : from, ...(labels && { labels }) };
     })
     .sort((a, b) => a.index - b.index);
-  return withEmptySlots({ ...set, slots }, (set.emptySlots ?? []).map((i) => (i === to ? from : i)));
+  return withEmptySlots({ ...set, slots }, keptEmptySlots(set).map((i) => (i === to ? from : i)));
 }
 
 /**
@@ -160,7 +177,7 @@ export function activitySetsForCharacter(
 export function sameActivitySet(a: ActivitySet, b: ActivitySet): boolean {
   return (
     a.name.trim() === b.name.trim() &&
-    (a.emptySlots ?? []).join() === (b.emptySlots ?? []).join() &&
+    keptEmptySlots(a).join() === keptEmptySlots(b).join() &&
     a.slots.length === b.slots.length &&
     a.slots.every(
       (s, i) =>

@@ -135,7 +135,7 @@ export function savedSetFromDraft(
 
 /** What the bottom of an open set's card shows. */
 export type SetFooterStatus =
-  | { kind: "running"; stopping: boolean; canStop: boolean; position: number; total: number }
+  | { kind: "running"; stopping: boolean; canStop: boolean; stopLabel?: string; position: number; total: number }
   | { kind: "unsaved"; isNew: boolean; saving: boolean; canSave: boolean; message: string }
   | { kind: "saved"; canApply: boolean }
   /** Its character has left the account, so there's nothing to do with it. */
@@ -164,7 +164,7 @@ export function setFooterStatus({
   canRun: boolean;
 }): SetFooterStatus {
   if (run?.setId === set.id) {
-    return { kind: "running", stopping: run.stopping, canStop: !!run.stop, position: run.position, total: run.total };
+    return { kind: "running", stopping: run.stopping, canStop: !!run.stop, stopLabel: run.stopLabel, position: run.position, total: run.total };
   }
   const count = set.slots.length;
   if (isNew || dirty) {

@@ -11,7 +11,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { CLASS_NAMES } from "@/lib/armory/stats";
 import type { Manifest } from "@/lib/manifest/load";
-import type { ActivitySet } from "@/lib/loadouts/activity-sets";
+import { slotsInOrder, type ActivitySet } from "@/lib/loadouts/activity-sets";
 import {
   setCheckView,
   type SetCheck,
@@ -137,8 +137,11 @@ function slotBadge(view: SetCheckView, plan: SetSlotPlan | undefined, forceAll: 
   }
 }
 
-/** A slot the set keeps empty, in the Apply dialog: the loadout applying it deletes, if any. */
-function KeptEmptyRow({ index, view }: { index: number; view: SetCheckView }) {
+/**
+ * A slot the set keeps empty, in the Apply dialog: the loadout applying it deletes, if any.
+ * With `skipped`, another slot can't be applied, so this one won't be emptied either.
+ */
+function KeptEmptyRow({ index, view, skipped }: { index: number; view: SetCheckView; skipped: boolean }) {
   const read = view.kind === "checked" || view.kind === "unsure" ? view : undefined;
   const slot = read?.emptying.find((s) => s.index === index);
   return (
@@ -148,7 +151,9 @@ function KeptEmptyRow({ index, view }: { index: number; view: SetCheckView }) {
         {read && slot ? inGameSlotName(slot, read.inGame.identifiers) : "Kept empty"}
       </span>
       {slot ? (
-        <span className="text-destructive shrink-0 text-xs">Delete</span>
+        <span className={cn("shrink-0 text-xs", skipped ? "text-warning" : "text-destructive")}>
+          {skipped ? "Skipped" : "Delete"}
+        </span>
       ) : (
         view.kind === "checked" && <span className="text-positive shrink-0 text-xs">Matches</span>
       )}
@@ -263,10 +268,10 @@ function RunConfirmDialog({
   const rotating = unsure ? view.rotation : checked?.staging.rotation;
   const room = unsure ? view.room : checked?.staging.room ?? [];
   const emptying = unsure ? view.emptying : checked?.emptying ?? [];
-  const rows = [
-    ...set.slots,
-    ...(set.emptySlots ?? []).map((index) => ({ index, loadoutId: undefined })),
-  ].sort((a, b) => a.index - b.index);
+  // Then the run deletes nothing (see set-emptying.ts).
+  const incomplete =
+    set.slots.some((s) => !loadouts.some((l) => l.id === s.loadoutId)) ||
+    !!checked?.plans.some((p) => p.kind === "blocked");
   const canApply = unsure
     ? set.slots.some(s => loadouts.some(l => l.id === s.loadoutId))
     : checked && !checked.applyBlocker;
@@ -282,15 +287,17 @@ function RunConfirmDialog({
             move through the vault. Your {className} equips the last available loadout.
             {room.some(step => step.replaces) &&
               " Other characters will equip spares so the gear they’re wearing can transfer."}
-            {emptying.length > 0 && " Loadouts in slots this set keeps empty are deleted, which can’t be undone."}
+            {emptying.length > 0 && (incomplete
+              ? " Slots this set keeps empty are left alone, because another slot can’t be applied."
+              : " Once every other slot is saved, loadouts in slots this set keeps empty are deleted, which can’t be undone.")}
             {rotating && " Gear moves one slot at a time. Pieces from saved slots may stay in the vault."}
           </DialogDescription>
         </DialogHeader>
         {/* Ten slots with their differences can outgrow the screen: the dialog stops at the
             screen's height and only this list gives way, scrolling, so the buttons stay. */}
         <ol className="d2-scroll flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-sm">
-          {rows.map((s) => {
-            if (!s.loadoutId) return <KeptEmptyRow key={s.index} index={s.index} view={view} />;
+          {slotsInOrder(set).map((s) => {
+            if (s.keptEmpty) return <KeptEmptyRow key={s.index} index={s.index} view={view} skipped={incomplete} />;
             const saved = loadouts.find((l) => l.id === s.loadoutId);
             const plan = checked?.plans.find((p) => p.index === s.index);
             const blocked = plan?.kind === "blocked";
@@ -426,7 +433,7 @@ export function ActivitySetFooter({
       {status.kind === "running" && (
         <Button variant="outline" className="w-full gap-1.5" onClick={onStop} disabled={status.stopping || !status.canStop}>
           <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
-          Stop
+          {status.stopLabel ?? "Stop"}
         </Button>
       )}
       {status.kind === "unsaved" && (

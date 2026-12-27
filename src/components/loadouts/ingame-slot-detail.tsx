@@ -17,9 +17,9 @@ import {
   slotAppearanceInSet,
   type InGameLoadoutIdentifiers,
   type InGameLoadoutSlot,
-  type SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
+import type { SetSlot } from "@/lib/loadouts/activity-sets";
 import type { GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { inGameSlotAsLoadout } from "@/lib/loadouts/ingame-import";
 import { resolveLoadout } from "@/lib/loadouts/resolve";
@@ -299,10 +299,8 @@ function LoadoutPickPopover({
 export function SetSlotDetail({
   slot,
   identifiers,
-  loadoutId,
-  keptEmpty,
+  inSet,
   loadouts,
-  labels,
   classType,
   peek,
   onPeekChange,
@@ -321,11 +319,8 @@ export function SetSlotDetail({
 }: GearLookups & {
   slot: InGameLoadoutSlot;
   identifiers: InGameLoadoutIdentifiers;
-  loadoutId: string | undefined;
-  /** The set keeps this slot empty, so it has no loadout. */
-  keptEmpty: boolean;
-  /** The name, icon and colour the set chose for this slot, if any. */
-  labels: SlotIdentifiers | undefined;
+  /** What the set does with this slot; undefined when it leaves it alone. */
+  inSet: SetSlot | undefined;
   classType: number;
   /** Also show what the game holds in this slot now, if the set leaves it alone. */
   peek: boolean;
@@ -353,6 +348,7 @@ export function SetSlotDetail({
   onEditLoadout: (saved: SavedLoadout) => void;
 }) {
   const { pieceMap, weaponMap, manifest } = lookups;
+  const { loadoutId, labels, keptEmpty = false } = inSet ?? {};
   const name = inGameSlotName(slot, identifiers);
   const shown = slotAppearanceInSet(slot, !!loadoutId, identifiers, labels);
   const subtitle = `Slot ${slot.index + 1}, ${loadoutId ? inGameSlotName(shown, identifiers) : name}`;

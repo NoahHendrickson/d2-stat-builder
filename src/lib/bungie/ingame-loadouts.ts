@@ -30,6 +30,10 @@ export interface InGameLoadoutSlot {
   empty: boolean;
 }
 
+/** Whether two reads show exactly the same slot: its labels, items and their plugs. */
+export const sameInGameSlot = (a: InGameLoadoutSlot, b: InGameLoadoutSlot): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
 /** The labels a slot can carry — Bungie's lists; there are no free-text names. */
 export interface InGameLoadoutIdentifiers {
   names: { hash: number; name: string }[];

@@ -7,7 +7,7 @@ import { Add01Icon, Delete02Icon, FloppyDiskIcon, RefreshIcon } from "@hugeicons
 import type { Armory } from "@/lib/armory/fetch";
 import type { RefreshResult } from "@/lib/armory/use-armory";
 import type { Manifest } from "@/lib/manifest/load";
-import { MAX_ACTIVITY_SETS, type ActivitySet } from "@/lib/loadouts/activity-sets";
+import { MAX_ACTIVITY_SETS, slotInSet, slotsInOrder, type ActivitySet, type SetSlot } from "@/lib/loadouts/activity-sets";
 import { runActivitySet } from "@/lib/loadouts/activity-set-run";
 import { useGearBlocked, useGearJob, type GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { moveGear } from "@/lib/loadouts/gear-move";
@@ -26,7 +26,7 @@ import { ActivitySetCards } from "@/components/loadouts/activity-set-cards";
 import { ConfirmDialog } from "@/components/loadouts/confirm-dialog";
 import { InGameSlotDialogs, type SlotDialog } from "@/components/loadouts/ingame-slot-dialogs";
 import { CurrentSlotDetail, SetSlotDetail } from "@/components/loadouts/ingame-slot-detail";
-import { InGameSlotGrid, inGameSlotName } from "@/components/loadouts/ingame-slot-grid";
+import { InGameSlotGrid, inGameSlotName, type SetSlotState } from "@/components/loadouts/ingame-slot-grid";
 import { LoadoutEditorDrawer } from "@/components/loadouts/loadout-editor-drawer";
 import { MoveSlotPopover } from "@/components/loadouts/move-slot-popover";
 import { SetCard, SetRowAction, SlotsState } from "@/components/loadouts/set-card";
@@ -91,18 +91,14 @@ export function InGameLoadoutsView({
   /** Copying a slot now could store gear it no longer holds, or lose its mods. */
   const copyLocked = (index: number) => provisional || !!savingSlot || settling || !!editing?.has(index);
   const atSetLimit = sets.allSets.length >= MAX_ACTIVITY_SETS;
-  // Which slots the open set fills. A name of null means its loadout has been deleted,
-  // which can only be said once the loadouts are in.
-  const assignments =
-    activeSet &&
-    new Map(
-      activeSet.slots.map((s) => [
-        s.index,
-        sets.setLoadouts.find((l) => l.id === s.loadoutId)?.loadout.name ??
-          (sets.loadoutsLoaded ? null : "Loading your loadouts…"),
-      ]),
-    );
-  const assignment = selectedSlot && activeSet?.slots.find((s) => s.index === selectedSlot.index);
+  const slotState = (s: SetSlot): SetSlotState => {
+    if (s.keptEmpty) return { kind: "kept-empty" };
+    const saved = sets.setLoadouts.find((l) => l.id === s.loadoutId);
+    if (saved) return { kind: "loadout", name: saved.loadout.name };
+    // Only once the loadouts are in can a missing one be called deleted.
+    return sets.loadoutsLoaded ? { kind: "deleted" } : { kind: "loadout", name: "Loading your loadouts…" };
+  };
+  const assignments = activeSet && new Map(slotsInOrder(activeSet).map((s) => [s.index, slotState(s)]));
   const setLocked = !!activeSet && (setRun?.setId === activeSet.id || sets.saving);
 
   const runSet = (set: ActivitySet, forceAll: boolean, preview?: SetCheck) =>
@@ -163,7 +159,6 @@ export function InGameLoadoutsView({
     identifiers: inGame.identifiers,
     selectedIndex: selectedSlot?.index,
     assignments,
-    keptEmpty: activeSet?.emptySlots,
     labelsFor: (index) => activeSet?.slots.find((s) => s.index === index)?.labels,
     peek,
   };
@@ -297,9 +292,7 @@ export function InGameLoadoutsView({
                   key={activeSet.id}
                   slot={selectedSlot}
                   identifiers={inGame.identifiers}
-                  loadoutId={assignment?.loadoutId}
-                  keptEmpty={!!activeSet.emptySlots?.includes(selectedSlot.index)}
-                  labels={assignment?.labels}
+                  inSet={slotInSet(activeSet, selectedSlot.index)}
                   classType={activeSet.classType}
                   peek={peek}
                   onPeekChange={setPeek}

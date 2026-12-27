@@ -18,6 +18,7 @@ const settleSnapshot = vi.fn();
 const relabelInGameSlot = vi.fn();
 const equipInGameSlot = vi.fn();
 const clearInGameSlots = vi.fn();
+const rereadInGameSlots = vi.fn();
 const isSlotsFreshForSkip = vi.fn();
 const recordSlotWrite = vi.fn();
 const slotSnapshotLanded = vi.fn();
@@ -59,6 +60,7 @@ vi.mock("./ingame-save", async (original) => ({
   relabelInGameSlot: (...args: unknown[]) => relabelInGameSlot(...args),
   equipInGameSlot: (...args: unknown[]) => equipInGameSlot(...args),
   clearInGameSlots: (...args: unknown[]) => clearInGameSlots(...args),
+  rereadInGameSlots: (...args: unknown[]) => rereadInGameSlots(...args),
   isSlotsFreshForSkip: (...args: unknown[]) => isSlotsFreshForSkip(...args),
   recordSlotWrite: (...args: unknown[]) => recordSlotWrite(...args),
   slotSnapshotLanded: (...args: unknown[]) => slotSnapshotLanded(...args),
@@ -91,7 +93,6 @@ const manager = await import("../inventory/use-inventory");
 const queue = await import("../inventory/move-queue");
 const { runActivitySet } = await import("./activity-set-run");
 const { checkActivitySet, previewStillHolds, setCheckView } = await import("./set-check");
-const { rememberRead } = await import("./ingame-save");
 const { wearing } = await import("./set-verification");
 
 const CHAR = "c1";
@@ -151,6 +152,7 @@ describe("runActivitySet", () => {
     relabelInGameSlot.mockReset();
     equipInGameSlot.mockReset();
     clearInGameSlots.mockReset();
+    rereadInGameSlots.mockReset();
     isSlotsFreshForSkip.mockReset();
     recordSlotWrite.mockReset();
     slotSnapshotLanded.mockReset();
@@ -243,7 +245,9 @@ describe("runActivitySet", () => {
       refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }),
     });
     beforeEach(() => {
+      live = {};
       fetchInGameLoadouts.mockResolvedValue(inGame());
+      rereadInGameSlots.mockImplementation(async () => inGame());
       clearInGameSlots.mockImplementation(async ({ indexes, onProgress }) => {
         indexes.forEach((_: number, i: number) => onProgress(i + 1));
         return { cleared: indexes.length };
@@ -283,20 +287,30 @@ describe("runActivitySet", () => {
       expect(toastMock.warning).toHaveBeenCalledWith("Raid: 3 of 4 slots ready", expect.stringContaining("Slot 3: Bungie said no"));
     });
 
-    test.each([
-      ["a loadout saved there during the run", () => inGame({ nameHash: 9 }), "Its loadout changed"],
-      ["a slot only an older read confirms", () => ({ ...inGame(), mintedAt: Date.now() - 60_000 }), "Couldn't confirm"],
-      ["a slot read behind one already accepted", () => {
-        rememberRead(CHAR, { ...inGame(), mintedAt: Date.now() + 60_000 });
-        return { ...inGame(), mintedAt: Date.now() + 30_000 };
-      }, "Couldn't confirm"],
-    ])("%s is left alone", async (_, reread, reason) => {
-      const request = await args();
-      fetchInGameLoadouts.mockImplementation(async () => reread());
-      await runActivitySet(request);
-      rememberRead(CHAR, { ...inGame(), mintedAt: undefined });
+    test("a slot that failed keeps every loadout from being deleted", async () => {
+      applySavedLoadout.mockResolvedValueOnce({ plan: {}, equip: [], plugs: [], inPlace: [], items: {}, snapshot: { ok: false, error: "Bungie said no" } });
+      await runActivitySet(await args());
+      expect(applySavedLoadout).toHaveBeenCalledTimes(2);
       expect(clearInGameSlots).not.toHaveBeenCalled();
-      expect(toastMock.warning).toHaveBeenCalledWith("Raid: 3 of 4 slots ready", expect.stringContaining(`Slot 3: ${reason}`));
+      expect(toastMock.warning).toHaveBeenCalledWith("Raid: 2 of 4 slots ready", expect.stringContaining("Slot 3: Not deleted"));
+    });
+
+    test("so does a final equip that failed", async () => {
+      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+      equipInGameSlot.mockResolvedValueOnce({ ok: false, error: "Bungie said no" });
+      await runActivitySet(await args());
+      expect(equipInGameSlot).toHaveBeenCalledOnce();
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+    });
+
+    test("Cancel pressed too late to stop the final equip still stops the deletes", async () => {
+      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+      offCharacterItem.mockReturnValue("boots");
+      applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], cancelRequested: true });
+      await runActivitySet(await args());
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+      // The equip itself worked, so only the delete is missing.
+      expect(toastMock.warning).toHaveBeenCalledWith("Raid: 3 of 4 slots ready", "3 already matched. Stopped before 1 more");
     });
 
     test("cancelling the final equip deletes nothing", async () => {
@@ -312,7 +326,10 @@ describe("runActivitySet", () => {
       const request = await args();
       const refresh = request.refreshArmory;
       await runActivitySet({ ...request, refreshArmory: async () => {
-        if (live.phase?.startsWith("Verifying")) live.stop?.();
+        if (live.phase?.startsWith("Verifying")) {
+          expect(live.stopLabel).toBe("Skip deleting");
+          live.stop?.();
+        }
         return refresh();
       } });
       expect(applySavedLoadout).toHaveBeenCalledTimes(2);
