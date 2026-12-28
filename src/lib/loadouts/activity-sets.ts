@@ -22,9 +22,28 @@ export interface ActivitySet {
   characterId: string;
   /** Kept so a set still reads "Hunter" if its character is deleted. */
   classType: number;
-  /** One entry per assigned slot, in slot order; unassigned slots are left alone. */
+  /** One entry per assigned slot, in slot order; other slots are left alone. */
   slots: ActivitySetSlot[];
+  /** Slots the set keeps empty: applying it deletes what's in them. In order; never also in `slots`. */
+  emptySlots?: number[];
 }
+
+/** A slot the set does something with: fills with a loadout, or keeps empty. */
+export type SetSlot =
+  | (ActivitySetSlot & { keptEmpty?: undefined })
+  | { index: number; keptEmpty: true; loadoutId?: undefined; labels?: undefined };
+
+export const keptEmptySlots = (set: ActivitySet): readonly number[] => set.emptySlots ?? [];
+
+/** Every slot the set does something with, in slot order. */
+export function slotsInOrder(set: ActivitySet): SetSlot[] {
+  const empty = keptEmptySlots(set).map((index) => ({ index, keptEmpty: true as const }));
+  return [...set.slots, ...empty].sort((a, b) => a.index - b.index);
+}
+
+/** What the set does with one slot; undefined when it leaves the slot alone. */
+export const slotInSet = (set: ActivitySet, index: number): SetSlot | undefined =>
+  slotsInOrder(set).find((s) => s.index === index);
 
 export const MAX_ACTIVITY_SETS = 50;
 export const MAX_ACTIVITY_SET_NAME_LENGTH = 60;
@@ -35,17 +54,29 @@ const MAX_ID_LENGTH = 64;
 const isId = (v: unknown): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= MAX_ID_LENGTH;
 
+const isSlotIndex = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_SLOT_INDEX;
+
 function parseSlots(v: unknown): ActivitySetSlot[] | null {
   if (!Array.isArray(v)) return null;
   const byIndex = new Map<number, ActivitySetSlot>();
   for (const s of v) {
-    if (!isObj(s) || !Number.isInteger(s.index) || !isId(s.loadoutId)) continue;
-    const index = s.index as number;
-    if (index < 0 || index > MAX_SLOT_INDEX) continue;
+    if (!isObj(s) || !isSlotIndex(s.index) || !isId(s.loadoutId)) continue;
+    const { index } = s;
     const labels = parseSlotIdentifiers(s.labels);
     byIndex.set(index, { index, loadoutId: s.loadoutId, ...(labels && { labels }) });
   }
   return [...byIndex.values()].sort((a, b) => a.index - b.index);
+}
+
+/** `set` keeping exactly these slots empty, except any it assigns a loadout to. */
+function withEmptySlots(set: ActivitySet, indexes: Iterable<number>): ActivitySet {
+  const next = { ...set };
+  delete next.emptySlots;
+  const emptySlots = [...new Set(indexes)]
+    .filter((index) => !set.slots.some((s) => s.index === index))
+    .sort((a, b) => a - b);
+  return emptySlots.length > 0 ? { ...next, emptySlots } : next;
 }
 
 function parseActivitySet(v: unknown): ActivitySet | null {
@@ -56,13 +87,10 @@ function parseActivitySet(v: unknown): ActivitySet | null {
     return null;
   const slots = parseSlots(v.slots);
   if (!slots) return null;
-  return {
-    id: v.id,
-    name,
-    characterId: String(v.characterId),
-    classType: v.classType as number,
-    slots,
-  };
+  return withEmptySlots(
+    { id: v.id, name, characterId: String(v.characterId), classType: v.classType as number, slots },
+    Array.isArray(v.emptySlots) ? v.emptySlots.filter(isSlotIndex) : [],
+  );
 }
 
 /** Well-formed sets only, deduped by id, capped. */
@@ -80,7 +108,8 @@ export function parseActivitySets(value: unknown[]): ActivitySet[] {
 
 /**
  * `set` with one slot assigned, or left alone when `loadoutId` is undefined; slots stay in
- * order. Swapping the loadout in a slot keeps the labels chosen for it.
+ * order. Swapping the loadout in a slot keeps the labels chosen for it. Either way the
+ * set stops keeping the slot empty.
  */
 export function withSlotAssignment(
   set: ActivitySet,
@@ -89,12 +118,16 @@ export function withSlotAssignment(
 ): ActivitySet {
   const others = set.slots.filter((s) => s.index !== index);
   const current = set.slots.find((s) => s.index === index);
-  return {
-    ...set,
-    slots: (loadoutId ? [...others, { ...current, index, loadoutId }] : others).sort(
-      (a, b) => a.index - b.index,
-    ),
-  };
+  const slots = (loadoutId ? [...others, { ...current, index, loadoutId }] : others).sort(
+    (a, b) => a.index - b.index,
+  );
+  return withEmptySlots({ ...set, slots }, keptEmptySlots(set).filter((i) => i !== index));
+}
+
+/** `set` keeping one slot empty, instead of whatever it had there. */
+export function withSlotKeptEmpty(set: ActivitySet, index: number): ActivitySet {
+  const cleared = withSlotAssignment(set, index, undefined);
+  return withEmptySlots(cleared, [...keptEmptySlots(cleared), index]);
 }
 
 /** `set` with the name, icon and colour chosen for one of its slots. */
@@ -104,9 +137,10 @@ export function withSlotLabels(set: ActivitySet, index: number, labels: SlotIden
 
 /**
  * `set` with the loadout in slot `from` moved to slot `to`. The two swap: whatever the set
- * had in `to` goes to `from`, and if it had nothing there `from` is left alone. No other
- * slot changes, so a move never adds slots to re-apply. Each moved loadout keeps the labels
- * it was showing (`shownLabels`), even if it was only borrowing its old slot's own.
+ * had in `to` goes to `from` (a slot it keeps empty too), and if it had nothing there
+ * `from` is left alone. No other slot changes, so a move never adds slots to re-apply.
+ * Each moved loadout keeps the labels it was showing (`shownLabels`), even if it was only
+ * borrowing its old slot's own.
  */
 export function withSlotMoved(
   set: ActivitySet,
@@ -115,16 +149,14 @@ export function withSlotMoved(
   shownLabels: (slot: ActivitySetSlot) => SlotIdentifiers | undefined,
 ): ActivitySet {
   if (from === to || !set.slots.some((s) => s.index === from)) return set;
-  return {
-    ...set,
-    slots: set.slots
-      .map((s) => {
-        if (s.index !== from && s.index !== to) return s;
-        const labels = shownLabels(s);
-        return { ...s, index: s.index === from ? to : from, ...(labels && { labels }) };
-      })
-      .sort((a, b) => a.index - b.index),
-  };
+  const slots = set.slots
+    .map((s) => {
+      if (s.index !== from && s.index !== to) return s;
+      const labels = shownLabels(s);
+      return { ...s, index: s.index === from ? to : from, ...(labels && { labels }) };
+    })
+    .sort((a, b) => a.index - b.index);
+  return withEmptySlots({ ...set, slots }, keptEmptySlots(set).map((i) => (i === to ? from : i)));
 }
 
 /**
@@ -145,6 +177,7 @@ export function activitySetsForCharacter(
 export function sameActivitySet(a: ActivitySet, b: ActivitySet): boolean {
   return (
     a.name.trim() === b.name.trim() &&
+    keptEmptySlots(a).join() === keptEmptySlots(b).join() &&
     a.slots.length === b.slots.length &&
     a.slots.every(
       (s, i) =>

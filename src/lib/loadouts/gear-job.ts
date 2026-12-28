@@ -14,8 +14,17 @@ export type GearMoveTarget =
   | { kind: "slot"; characterId: string; index: number };
 
 export type SetSlotProgress =
-  | { index: number; name: string; status: "pending" | "active" | "updated" | "relabeled" | "matched" }
+  | { index: number; name: string; status: "pending" | "active" | "updated" | "relabeled" | "emptied" | "matched" }
   | { index: number; name: string; status: "failed"; reason: string };
+
+/** What became of a slot; the run keeps its warnings for the summary. */
+export type SlotOutcome =
+  | { status: "pending" | "active" | "emptied" }
+  | { status: "updated" | "relabeled" | "matched"; warnings: string[] }
+  | { status: "failed"; reason: string };
+
+export const slotSucceeded = (status: SetSlotProgress["status"]) =>
+  status === "updated" || status === "relabeled" || status === "emptied" || status === "matched";
 
 export interface SetRunJob {
   kind: "set-run";
@@ -30,6 +39,8 @@ export interface SetRunJob {
   slots: readonly SetSlotProgress[];
   /** Stops after the slot being saved now. */
   stop?: () => void;
+  /** What the Stop button says, when stopping only skips a later step. */
+  stopLabel?: string;
   stopping: boolean;
 }
 

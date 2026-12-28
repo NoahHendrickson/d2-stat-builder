@@ -11,14 +11,15 @@ import {
   FloppyDiskIcon,
   PaintBrush01Icon,
   PencilEdit02Icon,
+  UnavailableIcon,
 } from "@hugeicons/core-free-icons";
 import {
   slotAppearanceInSet,
   type InGameLoadoutIdentifiers,
   type InGameLoadoutSlot,
-  type SlotIdentifiers,
 } from "@/lib/bungie/ingame-loadouts";
 import type { Manifest } from "@/lib/manifest/load";
+import type { SetSlot } from "@/lib/loadouts/activity-sets";
 import type { GearMoveTarget } from "@/lib/loadouts/gear-job";
 import { inGameSlotAsLoadout } from "@/lib/loadouts/ingame-import";
 import { resolveLoadout } from "@/lib/loadouts/resolve";
@@ -298,9 +299,8 @@ function LoadoutPickPopover({
 export function SetSlotDetail({
   slot,
   identifiers,
-  loadoutId,
+  inSet,
   loadouts,
-  labels,
   classType,
   peek,
   onPeekChange,
@@ -310,6 +310,7 @@ export function SetSlotDetail({
   disabled,
   copyDisabled,
   onAssign,
+  onKeepEmpty,
   moveAction,
   onCopySlot,
   onCustomize,
@@ -318,9 +319,8 @@ export function SetSlotDetail({
 }: GearLookups & {
   slot: InGameLoadoutSlot;
   identifiers: InGameLoadoutIdentifiers;
-  loadoutId: string | undefined;
-  /** The name, icon and colour the set chose for this slot, if any. */
-  labels: SlotIdentifiers | undefined;
+  /** What the set does with this slot; undefined when it leaves it alone. */
+  inSet: SetSlot | undefined;
   classType: number;
   /** Also show what the game holds in this slot now, if the set leaves it alone. */
   peek: boolean;
@@ -337,7 +337,9 @@ export function SetSlotDetail({
   disabled: boolean;
   /** Gear is still provisional, so a copy made now could lose its mods. */
   copyDisabled: boolean;
+  /** Undefined leaves the slot alone. */
   onAssign: (loadoutId: string | undefined) => void;
+  onKeepEmpty: () => void;
   /** Moves what's here to another slot; shown while the set fills this one. */
   moveAction: ReactNode;
   onCopySlot: () => void;
@@ -346,6 +348,7 @@ export function SetSlotDetail({
   onEditLoadout: (saved: SavedLoadout) => void;
 }) {
   const { pieceMap, weaponMap, manifest } = lookups;
+  const { loadoutId, labels, keptEmpty = false } = inSet ?? {};
   const name = inGameSlotName(slot, identifiers);
   const shown = slotAppearanceInSet(slot, !!loadoutId, identifiers, labels);
   const subtitle = `Slot ${slot.index + 1}, ${loadoutId ? inGameSlotName(shown, identifiers) : name}`;
@@ -361,10 +364,16 @@ export function SetSlotDetail({
       <SlotDetailFrame
         {...frame}
         title={subtitle}
-        subtitle="Not in this set, so applying it leaves this slot alone"
+        subtitle={
+          !keptEmpty
+            ? "Not in this set, so applying it leaves this slot alone"
+            : slot.empty
+              ? "This set keeps this slot empty"
+              : `This set keeps this slot empty, so applying it deletes ${name} from the game`
+        }
         actions={null}
       >
-        <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
           <div className="flex flex-col gap-1.5">
             <button
               type="button"
@@ -410,6 +419,26 @@ export function SetSlotDetail({
               }
             />
           </LoadoutPickPopover>
+          <button
+            type="button"
+            className={SLOT_CTA_CLASS}
+            onClick={keptEmpty ? () => onAssign(undefined) : onKeepEmpty}
+            disabled={disabled}
+          >
+            {keptEmpty ? (
+              <SlotCtaContent
+                icon={Cancel01Icon}
+                title="Stop keeping this slot empty"
+                description="Applying the set will leave it alone"
+              />
+            ) : (
+              <SlotCtaContent
+                icon={UnavailableIcon}
+                title="Keep this slot empty"
+                description="Applying the set deletes anything saved here"
+              />
+            )}
+          </button>
         </div>
         {peek && !slot.empty && (
           <SlotPeek slot={slot} identifiers={identifiers} classType={classType} {...lookups} />

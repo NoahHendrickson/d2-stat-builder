@@ -7,6 +7,7 @@ import {
   parseActivitySets,
   sameActivitySet,
   withSlotAssignment,
+  withSlotKeptEmpty,
   withSlotLabels,
   withSlotMoved,
   type ActivitySet,
@@ -87,6 +88,40 @@ describe("withSlotAssignment", () => {
 
   test("clears a slot and leaves the others", () => {
     expect(withSlotAssignment(base, 1, undefined).slots).toEqual([{ index: 4, loadoutId: "b" }]);
+  });
+});
+
+describe("slots kept empty", () => {
+  const base = set("1", {
+    slots: [{ index: 1, loadoutId: "a" }, { index: 4, loadoutId: "b" }],
+    emptySlots: [6, 8],
+  }) as ActivitySet;
+
+  test("keeping a slot empty takes its loadout out and counts as a change", () => {
+    const next = withSlotKeptEmpty(base, 4);
+    expect(next.slots).toEqual([{ index: 1, loadoutId: "a" }]);
+    expect(next.emptySlots).toEqual([4, 6, 8]);
+    expect(sameActivitySet(next, base)).toBe(false);
+    expect(sameActivitySet(withSlotKeptEmpty(base, 6), base)).toBe(true);
+  });
+
+  test("assigning a loadout, or leaving the slot alone, stops keeping it empty", () => {
+    expect(withSlotAssignment(base, 6, "c").emptySlots).toEqual([8]);
+    const none = withSlotAssignment(withSlotAssignment(base, 6, undefined), 8, undefined);
+    expect(none).not.toHaveProperty("emptySlots");
+    expect(none.slots).toEqual(base.slots);
+  });
+
+  test("a loadout moved onto one swaps with it", () => {
+    const moved = withSlotMoved(base, 1, 8, () => undefined);
+    expect(moved.slots.map((s) => s.index)).toEqual([4, 8]);
+    expect(moved.emptySlots).toEqual([1, 6]);
+  });
+
+  test("parsing sorts them and drops bad, repeated and assigned ones", () => {
+    const parse = (emptySlots: unknown) => parseActivitySets([{ ...base, emptySlots }])[0];
+    expect(parse([8, 6, 6, 1, -1, 40, "7", 2.5]).emptySlots).toEqual([6, 8]);
+    expect(parse("nope")).not.toHaveProperty("emptySlots");
   });
 });
 

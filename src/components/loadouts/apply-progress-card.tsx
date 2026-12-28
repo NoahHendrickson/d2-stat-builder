@@ -20,7 +20,7 @@ import {
   type ApplyProgressState,
   type ApplyStep,
 } from "@/lib/loadouts/apply-progress";
-import { useGearJob, type SetRunJob, type SetSlotProgress } from "@/lib/loadouts/gear-job";
+import { slotSucceeded, useGearJob, type SetRunJob, type SetSlotProgress } from "@/lib/loadouts/gear-job";
 import { cn } from "@/lib/utils";
 
 const SUCCESS_DISMISS_MS = 2800;
@@ -142,6 +142,7 @@ const SLOT_STATUS_LABEL: Record<SetSlotProgress["status"], string> = {
   active: "applying",
   updated: "saved",
   relabeled: "relabeled",
+  emptied: "emptied",
   matched: "already matched",
   failed: "failed",
 };
@@ -164,8 +165,7 @@ function SetRunHeader({ setRun }: { setRun: SetRunJob }) {
             const detail =
               slot.status === "failed" ? `failed · ${slot.reason}` : SLOT_STATUS_LABEL[slot.status];
             const label = `Slot ${slot.index + 1} · ${slot.name} · ${detail}`;
-            const done =
-              slot.status === "updated" || slot.status === "relabeled" || slot.status === "matched";
+            const done = slotSucceeded(slot.status);
             return (
               <TooltipLabel key={slot.index} label={label}>
                 <span
@@ -342,7 +342,7 @@ export function ApplyProgressSection() {
         {activeSetRun.stopping && (
           <HugeiconsIcon icon={Loading03Icon} className="animate-spin" aria-hidden />
         )}
-        {activeSetRun.stopping ? "Stopping" : "Stop"}
+        {activeSetRun.stopping ? "Stopping" : activeSetRun.stopLabel ?? "Stop"}
       </Button>
     ) : undefined;
 

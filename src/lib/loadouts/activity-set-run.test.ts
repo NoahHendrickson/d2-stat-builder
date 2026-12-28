@@ -9,6 +9,7 @@ import { ARMOR_SLOTS } from "../armory/stats";
 import type { Manifest } from "../manifest/load";
 import { withSlotMoved, type ActivitySet } from "./activity-sets";
 import type { SetSlotPlan, SlotMatchKind } from "./slot-match";
+import type { SetRunJob } from "./gear-job";
 import type { SavedLoadout } from "./types";
 
 const applySavedLoadout = vi.fn();
@@ -16,6 +17,8 @@ const fetchInGameLoadouts = vi.fn();
 const settleSnapshot = vi.fn();
 const relabelInGameSlot = vi.fn();
 const equipInGameSlot = vi.fn();
+const clearInGameSlots = vi.fn();
+const rereadInGameSlots = vi.fn();
 const isSlotsFreshForSkip = vi.fn();
 const recordSlotWrite = vi.fn();
 const slotSnapshotLanded = vi.fn();
@@ -26,6 +29,19 @@ const offCharacterItem = vi.fn();
 const orderSlots = vi.fn();
 const toastMock = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
 
+/** The run's latest progress, Stop included. */
+let live: Partial<SetRunJob> = {};
+vi.mock("./gear-job", async (original) => {
+  const real = await original<typeof import("./gear-job")>();
+  return {
+    ...real,
+    runGearJob: (job: SetRunJob, work: (update: (patch: Partial<SetRunJob>) => void) => Promise<unknown>) =>
+      real.runGearJob(job, (update) => work((patch) => {
+        live = { ...live, ...patch };
+        update(patch);
+      })),
+  };
+});
 vi.mock("../sleep", () => ({ sleep: async () => {} }));
 vi.mock("./apply-client", () => ({
   applySavedLoadout: (...args: unknown[]) => applySavedLoadout(...args),
@@ -43,6 +59,8 @@ vi.mock("./ingame-save", async (original) => ({
   settleSnapshot: (...args: unknown[]) => settleSnapshot(...args),
   relabelInGameSlot: (...args: unknown[]) => relabelInGameSlot(...args),
   equipInGameSlot: (...args: unknown[]) => equipInGameSlot(...args),
+  clearInGameSlots: (...args: unknown[]) => clearInGameSlots(...args),
+  rereadInGameSlots: (...args: unknown[]) => rereadInGameSlots(...args),
   isSlotsFreshForSkip: (...args: unknown[]) => isSlotsFreshForSkip(...args),
   recordSlotWrite: (...args: unknown[]) => recordSlotWrite(...args),
   slotSnapshotLanded: (...args: unknown[]) => slotSnapshotLanded(...args),
@@ -133,6 +151,8 @@ describe("runActivitySet", () => {
     settleSnapshot.mockReset();
     relabelInGameSlot.mockReset();
     equipInGameSlot.mockReset();
+    clearInGameSlots.mockReset();
+    rereadInGameSlots.mockReset();
     isSlotsFreshForSkip.mockReset();
     recordSlotWrite.mockReset();
     slotSnapshotLanded.mockReset();
@@ -206,6 +226,113 @@ describe("runActivitySet", () => {
     expect(applySavedLoadout).not.toHaveBeenCalled();
     expect(equipInGameSlot).not.toHaveBeenCalled();
     expect(toastMock.warning).toHaveBeenCalledOnce();
+  });
+
+  describe("slots kept empty", () => {
+    // Slot 3 holds a loadout in-game; slot 4 is already empty.
+    const emptying: ActivitySet = { ...set, emptySlots: [2, 3] };
+    const inGame = (slot3 = {}) => {
+      const read = defaultInGame();
+      const empty = { ...read.slots[0], index: 3, empty: true };
+      return { ...read, slots: [...read.slots.map((s) => (s.index === 2 ? { ...s, ...slot3 } : s)), empty] };
+    };
+    const args = async () => {
+      const request = baseArgs();
+      return { ...request, preview: await checkActivitySet(request) };
+    };
+    const baseArgs = () => ({
+      set: emptying, loadouts, armory: lagging, manifest: {} as Manifest, queryClient: new QueryClient(), forceAll: false,
+      refreshArmory: async () => ({ isSuccess: true, data: lagging, mintedAt: Date.now(), error: null }),
+    });
+    beforeEach(() => {
+      live = {};
+      fetchInGameLoadouts.mockResolvedValue(inGame());
+      rereadInGameSlots.mockImplementation(async () => inGame());
+      clearInGameSlots.mockImplementation(async ({ indexes, onProgress }) => {
+        indexes.forEach((_: number, i: number) => onProgress(i + 1));
+        return { cleared: indexes.length };
+      });
+    });
+
+    test("deletes only what's in them, after the loadouts are saved", async () => {
+      clearInGameSlots.mockImplementationOnce(async ({ onProgress }) => {
+        expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+        onProgress(1);
+        return { cleared: 1 };
+      });
+      expect(await runActivitySet(await args())).toBe(true);
+      expect(clearInGameSlots).toHaveBeenCalledOnce();
+      expect(clearInGameSlots.mock.calls[0][0]).toMatchObject({ characterId: CHAR, indexes: [2] });
+      expect(toastMock.success).toHaveBeenCalledWith("Raid saved in-game", "2 slots updated, 1 emptied, 1 already matched");
+    });
+
+    test("still deletes when every loadout already matches", async () => {
+      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+      vi.mocked(wearing).mockReturnValueOnce(true);
+      expect(await runActivitySet(await args())).toBe(true);
+      expect(applySavedLoadout).not.toHaveBeenCalled();
+      expect(toastMock.success).toHaveBeenCalledWith("Raid saved in-game", "1 emptied, 3 already matched");
+    });
+
+    test("a run that stops early deletes nothing", async () => {
+      applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], unknown: true });
+      await runActivitySet(await args());
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+      expect(toastMock.success).not.toHaveBeenCalled();
+    });
+
+    test("a slot that failed keeps every loadout from being deleted", async () => {
+      applySavedLoadout.mockResolvedValueOnce({ plan: {}, equip: [], plugs: [], inPlace: [], items: {}, snapshot: { ok: false, error: "Bungie said no" } });
+      await runActivitySet(await args());
+      expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+      expect(toastMock.warning).toHaveBeenCalledWith("Raid: 2 of 4 slots ready", expect.stringContaining("Slot 3: Not deleted"));
+    });
+
+    test("so does a final equip that failed", async () => {
+      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+      equipInGameSlot.mockResolvedValueOnce({ ok: false, error: "Bungie said no" });
+      await runActivitySet(await args());
+      expect(equipInGameSlot).toHaveBeenCalledOnce();
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+    });
+
+    test("Cancel pressed too late to stop the final equip still stops the deletes", async () => {
+      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+      offCharacterItem.mockReturnValue("boots");
+      applySavedLoadout.mockResolvedValueOnce({ equip: [], plugs: [], cancelRequested: true });
+      await runActivitySet(await args());
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+      // The equip itself worked, so only the delete is missing.
+      expect(toastMock.warning).toHaveBeenCalledWith("Raid: 3 of 4 slots ready", "3 already matched. Stopped before 1 more");
+    });
+
+    test("Stop still works while the set is verified", async () => {
+      const request = await args();
+      const refresh = request.refreshArmory;
+      await runActivitySet({ ...request, refreshArmory: async () => {
+        if (live.phase?.startsWith("Verifying")) {
+          expect(live.stopLabel).toBe("Skip deleting");
+          live.stop?.();
+        }
+        return refresh();
+      } });
+      expect(applySavedLoadout).toHaveBeenCalledTimes(2);
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+    });
+
+    test("a loadout the preview didn't name needs a new preview", async () => {
+      planSetSlots.mockReturnValue(planFor(["exact", "exact"]));
+      const request = baseArgs();
+      for (const before of [{ empty: true }, { nameHash: 9 }]) {
+        fetchInGameLoadouts.mockResolvedValueOnce(inGame(before));
+        const preview = await checkActivitySet(request);
+        await runActivitySet({ ...request, armory: { ...lagging }, preview });
+      }
+      expect(clearInGameSlots).not.toHaveBeenCalled();
+      expect(toastMock.warning).toHaveBeenCalledTimes(2);
+      expect(toastMock.warning).toHaveBeenCalledWith("Check the set again", expect.any(String));
+    });
   });
 
   test("losing a stream prevents even a matching final equip", async () => {
